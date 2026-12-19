@@ -1,0 +1,34 @@
+-- Copyright 2026
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The twin of src/spawn.rt's status decoding, checked by the prebuilt antt:
+-- `antt check specs/spawn.antt` admits it. Rung 1 of the ladder — the
+-- contract speaks in AnTT, and the checker accepts it against the monorepo's
+-- own libraries.
+--
+-- Linux's wait encoding, the shell's reading of it: an exit leaves 0 in the
+-- low 7 bits and the code in bits 8..15; a signal ends the child with the
+-- signal in the low 7 bits, and the shell reports 128 plus it.
+--
+-- The Nat operators are written in their prefix form (◌%◌ a b), because an
+-- infix use needs a fixity declaration in scope and these imported ones carry
+-- none; prefix is always in scope.
+
+from RattleGenerated.Prelude use Bool, cond, eqb, true
+from Prim.Native.Nat use ℕ, ◌+◌, ◌%◌, ◌/◌
+
+-- The code a status word decodes to. ◌%◌ status 128 is the low 7 bits: 0
+-- marks an exit, anything else is a signal number.
+abbrev pub decode_status : ℕ → ℕ
+decode_status status =
+  cond (eqb (◌%◌ status 128) 0) (◌%◌ (◌/◌ status 256) 256) (◌+◌ 128 (◌%◌ status 128))
+
+-- An exit status (a word whose low 7 bits are 0) decodes to its exit code,
+-- in bits 8..15. The twin states the fact the .rt file's branch encodes.
+pub exit_codes : ℕ → Bool
+exit_codes status = eqb (decode_status status) (◌%◌ (◌/◌ status 256) 256)
+
+-- A signal status (low 7 bits non-zero) decodes to 128 plus the signal.
+pub signal_codes : ℕ → Bool
+signal_codes status =
+  cond (eqb (◌%◌ status 128) 0) true (eqb (decode_status status) (◌+◌ 128 (◌%◌ status 128)))

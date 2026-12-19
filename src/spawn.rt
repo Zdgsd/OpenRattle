@@ -1,0 +1,158 @@
+// Copyright 2026
+// SPDX-License-Identifier: Apache-2.0
+
+//! Process spawn: the tool loop runs a tool as a child process, collects what
+//! it writes, and waits for it to end. `library/std` has `process::exit`,
+//! `ExitCode` and `id`, but no `Command`, no `spawn` and no `wait` — this is
+//! the library gap STRATEGY.md queues first (rung 1). The contracts of rung 2
+//! and the proofs of rung 3 come with the proof loop, on the rig.
+//!
+//! The child is made by C's `fork`, given the tool's output by a pipe, given
+//! the program by `execvp` (which searches PATH and inherits the environment,
+//! so the module never touches `environ` itself), and collected by `waitpid`.
+//! Every syscall the child makes is the child's own; this module's verdict
+//! covers the parent's half.
+
+use std::ffi::{c_char, c_int, CString};
+use std::io;
+use std::os::linux;
+use std::process;
+use std::string::String;
+
+/// The three C calls the module needs. `fork` makes the child and returns its
+/// pid to the parent. `execvp` replaces the calling image with the program at
+/// `path`, run with `argv` (a null-terminated array of C strings); it returns
+/// only on error. `waitpid` blocks until the child ends and reports its
+/// status, in Linux's wait encoding: 0 means the low 7 bits are 0 and the
+/// exit code is bits 8..15.
+unsafe extern "C" {
+    safe fn fork() -> c_int;
+    safe fn execvp(path: *const c_char, argv: *const *const c_char) -> c_int;
+    safe fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+}
+
+/// What a tool left behind: its exit code, and everything it wrote to its
+/// standard output. A code of 127 means `execvp` failed — the program was not
+/// found, or not executable.
+pub struct Outcome {
+    pub code: u32,
+    pub stdout: String,
+}
+
+/// Runs `program` with `arguments` as a child process, reads all its standard
+/// output, and waits for it to end. The child inherits the parent's
+/// environment and its standard input; only its standard output is captured.
+///
+/// # Errors
+///
+/// An `io::Error` when `fork` fails, when a descriptor cannot be closed, or
+/// when `waitpid` is interrupted and then fails. A child that a signal ends
+/// reports its code as the shell does: `128` plus the signal number.
+#[partial]
+#[unconfined]
+pub fn run(program: &str, arguments: &[&str]) -> io::Result<Outcome>
+{
+    // The child's argv: the program, then each argument, then the null that
+    // ends the array. Each C string lives here until execvp reads it.
+    let mut argv: Vec<*const c_char> = Vec::new();
+    let mut owned: Vec<CString> = Vec::new();
+    let head = CString::new(program).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    argv.push(head.as_c_str().as_ptr());
+    owned.push(head);
+    let mut index = 0;
+    while index < arguments.len() {
+        let argument = CString::new(arguments[index]).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        argv.push(argument.as_c_str().as_ptr());
+        owned.push(argument);
+        index += 1;
+    }
+    argv.push(null());
+
+    // The pipe the child writes its output into. O_CLOEXEC keeps it out of
+    // the child's own descriptor table — the child gets it by dup2, which
+    // clears the flag.
+    let mut both = [0u8; 8];
+    let made = linux::pipe2(&mut both, O_CLOEXEC);
+    if made < 0 {
+        return Err(io::Error::from(io::Errno((-made) as u16)));
+    }
+    let [a, b, c, d, e, f, g, h] = both;
+    let read_end = u32::from_le_bytes([a, b, c, d]);
+    let write_end = u32::from_le_bytes([e, f, g, h]);
+
+    let pid = unsafe { fork() };
+    if pid < 0 {
+        unsafe { linux::close(read_end) };
+        unsafe { linux::close(write_end) };
+        return Err(io::Error::from(io::Errno((-pid) as u16)));
+    }
+    if pid == 0 {
+        // The child: its standard output is the pipe's write end, its standard
+        // input the pipe's read end (nothing reads it, but it is a valid
+        // descriptor), and the program replaces the image. The two pipe ends
+        // close with the exec, CLOEXEC or not.
+        unsafe { linux::dup2(read_end, 0) };
+        unsafe { linux::dup2(write_end, 1) };
+        unsafe { linux::close(read_end) };
+        unsafe { linux::close(write_end) };
+        unsafe { execvp(argv.as_slice()[0], argv.as_slice().as_ptr()) };
+        // execvp returns only on error: the program was not found, or not
+        // executable. The shell's convention is 127.
+        process::exit(127);
+    }
+
+    // The parent: its copy of the write end closes, so the read end gives 0
+    // once the child's own copy is gone.
+    unsafe { linux::close(write_end) };
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let answer = io::read(read_end, &mut buffer);
+        match answer {
+            Ok(0) => break,
+            Ok(count) => {
+                let mut index = 0;
+                while index < count {
+                    bytes.push(buffer[index]);
+                    index += 1;
+                }
+            }
+            Err(errno) => {
+                if errno.0 == EINTR as u16 {
+                    continue;
+                }
+                unsafe { linux::close(read_end) };
+                return Err(io::Error::from(errno));
+            }
+        }
+    }
+    unsafe { linux::close(read_end) };
+
+    // Collect the child. EINTR restarts the wait; any other failure ends it.
+    let mut status: c_int = 0;
+    loop {
+        let answer = unsafe { waitpid(pid, &mut status, 0) };
+        if answer >= 0 {
+            break;
+        }
+        if answer != -EINTR {
+            return Err(io::Error::from(io::Errno((-answer) as u16)));
+        }
+    }
+
+    // Linux's wait encoding, the shell's reading of it: an exit leaves 0 in
+    // the low 7 bits and the code in bits 8..15; a signal ends the child with
+    // the signal in the low 7 bits, and the shell reports 128 plus it.
+    if status & 0x7f == 0 {
+        Ok(Outcome { code: ((status >> 8) & 0xff) as u32, stdout: String::from_utf8_lossy(&bytes).into_owned() })
+    } else {
+        Ok(Outcome { code: 128 + (status & 0x7f) as u32, stdout: String::from_utf8_lossy(&bytes).into_owned() })
+    }
+}
+
+const O_CLOEXEC: u32 = 0x8_0000;
+const EINTR: c_int = 4;
+
+fn null() -> *const c_char {
+    core::ptr::null::<c_char>()
+}
