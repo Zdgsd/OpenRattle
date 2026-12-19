@@ -1,6 +1,8 @@
 #![targets("x86_64-linux")]
 
-//! The fully verified AI agent: opencode, ported to Rattle and verified module by
-//! module. Every module carries a verdict; the verdicts are the display.
+//! Independent coding-agent experiment inspired by OpenCode.
+//! This crate is not a runnable end-to-end agent and is not fully verified.
+//! The package remains proved = false. Only message is currently exported;
+//! process spawning is an unintegrated, unconfined FFI prototype.
 
 pub mod message;
