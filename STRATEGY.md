@@ -55,8 +55,8 @@ implementation-to-specification relationship is established.
 
 ## Session plan
 
-1. **Current** — message data model and `text_of`; AnTT definitions exist, while the package remains unproved.
-2. Process spawn (rung 1) — an explicit external boundary needed to run tools.
-3. tool-loop (rung 1→2) — implement a pure state machine, then specify call/result invariants and termination.
+1. **Message model** — `Role`, `Part`, `Message` and `text_of`; AnTT declarations are checked, but the package remains unproved.
+2. **Process-spawn prototype** — `src/spawn.rt` now sketches Linux `fork`/`execvp`/`waitpid` behind an explicit `partial`/`unconfined` boundary. It is not exported by the crate root and is not claimed as proved; `specs/spawn.antt` checks wait-status arithmetic only.
+3. **Tool loop** — the current AnTT file checks tool-name membership only. The next implementation step is a pure state machine with call/result invariants and bounded termination.
 4. provider (rung 1→2) — HTTP and streaming behind an explicit boundary.
 5. tui (rung 0–1) — optional terminal interface; it may remain unproved.
