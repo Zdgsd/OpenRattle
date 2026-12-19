@@ -1,5 +1,7 @@
 # rattle-agent
 
+[![Stars](https://img.shields.io/github/stars/Zdgsd/rattle-agent?style=social)](https://github.com/Zdgsd/rattle-agent) [![Rung 1](https://img.shields.io/badge/proved-rung%201-yellow)](#current-state) [![Rattle](https://img.shields.io/badge/rattle-agent-experiment-blue)](https://github.com/anthropics/rattle)
+
 An early experiment in building a coding agent in [Rattle](https://github.com/anthropics/rattle), with proof status kept explicit instead of implied.
 
 The design is **inspired by [OpenCode](https://github.com/anomalyco/opencode)**. This is an independent project, not an official port, and is not affiliated with or endorsed by the OpenCode maintainers.
