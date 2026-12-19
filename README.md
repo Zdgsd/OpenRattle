@@ -29,14 +29,17 @@ twin, an AnTT declaration of the same contract, and the prebuilt checker admits 
 against the monorepo's own libraries:
 
 ```console
-$ antt check specs/message.antt
-specs/message.antt: 1 declaration(s) admitted, 0 rejected, 0 with holes;
-259 of 259 imported module(s) whole (12107 kernel items)
+$ rattle-pm check
+rattle-pm: ✓ specs/message.antt — 1 admitted, 0 rejected, 0 holes; 259/259 modules whole (12107 kernel items)
+rattle-pm: ✓ specs/tool-loop.antt — 3 admitted, 0 rejected, 0 holes; 259/259 modules whole (12107 kernel items)
+rattle-pm: receipt recorded in rattle.toml
 ```
 
-The agent's spec is checked by the language's own checker before any `.rt` code lands —
-the first module to do it. Contracts and proofs land with the proof loop, on the rig.
-The library gaps an agent hits first (process spawn, HTTP) are queued in STRATEGY.md.
+Two twins checked by the prebuilt antt before their `.rt` code lands — the message layer
+(`text_of`) and the tool loop's dispatch step (`dispatched`/`dispatches`: every tool call the
+model makes reaches a tool in the table). `rattle-pm check` is the verifier: it runs the
+checker, records the receipts in `rattle.toml`, and exits 1 on any rejection so CI can gate
+on it. The library gaps an agent hits first (process spawn, HTTP) are queued in STRATEGY.md.
 
 ## Part of the Rattle ecosystem
 
