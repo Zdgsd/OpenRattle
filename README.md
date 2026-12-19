@@ -25,6 +25,8 @@ Process execution, provider HTTP and the terminal UI will remain explicit extern
 
 ## Contribute
 
+See [AGENTS.md](AGENTS.md) for instructions to coding agents and [CONTRIBUTING.md](CONTRIBUTING.md) for the review and contribution rules.
+
 The first task is open: [design and specify the core tool-call state machine](https://github.com/Zdgsd/rattle-agent/issues/1).
 
 A useful first contribution could be a state-transition table, a review of the proposed invariants, an edge-case test, or an AnTT specification. The project is early enough that a good design review can still change the shape of the implementation.
