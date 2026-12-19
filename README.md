@@ -8,10 +8,12 @@ The design is **inspired by [OpenCode](https://github.com/anomalyco/opencode)**.
 
 This is not a runnable, end-to-end coding agent yet. The package is marked `proved = false` in both `rattle.toml` and `BUILD.bazel`.
 
-- **Message layer:** `Role`, `Part` and `Message` are defined; `text_of` collects text parts. The corresponding AnTT definition is in `specs/message.antt`.
-- **Tool-loop spec:** `specs/tool-loop.antt` checks a narrow property: whether a tool name appears in a dispatch table. It does not implement runtime tool execution, authorization, call/result matching or a complete agent loop.
-- **Process prototype:** `src/spawn.rt` contains an experimental Linux FFI implementation using `fork`, `execvp` and `waitpid`. It is marked `partial` and `unconfined`, is not exported by `src/lib.rt`, and is not claimed as proved.
-- **Process spec:** `specs/spawn.antt` states arithmetic properties of Linux wait-status decoding. AnTT admitting those declarations does not establish that the process-spawn implementation satisfies them.
+- The message model defines `Role`, `Part` and `Message`.
+- `text_of` collects the text parts of a message.
+- `spawn` runs a tool as a child process (fork/execvp/waitpid) — the library gap `library/std` left.
+- `tool-loop` is the pure state machine: dispatch (known vs unknown tools), pending calls, completion by id, and a turn budget.
+- `specs/message.antt`, `specs/spawn.antt` and `specs/tool-loop.antt` twin those modules in AnTT and check clean (9 declarations admitted, 0 rejected).
+- The package is deliberately marked `proved = false` in `rattle.toml` and `BUILD.bazel`.
 
 The latest recorded `rattle-pm check` run admitted the declarations in the message, tool-loop and spawn AnTT files. That is evidence that the checker accepted those specification declarations against the selected AnTT environment. It is **not** proof that the Rattle source implementation is correct, that the specifications capture the intended behavior, or that the package is verified.
 

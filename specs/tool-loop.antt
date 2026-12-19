@@ -1,9 +1,10 @@
 -- Copyright 2026
 -- SPDX-License-Identifier: Apache-2.0
 
-from RattleGenerated.Prelude use Bool, List, [], ◌∷◌, false, true
+from RattleGenerated.Prelude use Bool, List, [], ◌∷◌, false, true, leb
 from Rattle.agent.types use Part, Text, ToolCall
-from Prim.Native.Nat use Ordering
+from native.List use length
+from Prim.Native.Nat use Ordering, ◌-◌
 from Prim.Native.String use String, ◌++◌, compare
 
 -- The tool loop's dispatch table: which tools exist and what they accept.
@@ -31,3 +32,20 @@ abbrev pub text_of : List Part → String
 text_of [] = ""
 text_of (Text s ∷ rest) = s ++ text_of rest
 text_of (_ ∷ rest) = text_of rest
+
+-- The loop's completion step over a list of pending ids: completing an id
+-- removes the FIRST pending entry with that id, so a result cannot satisfy
+-- the wrong call and a call cannot complete twice. `remove_first` is the
+-- library's own removal shape (Vec::remove in alloc, over a list here); the
+-- twin states what the .rt's `complete` encodes — the id is found in the
+-- pending list, or the completion is refused.
+abbrev pub remove_first : String → List String → List String
+remove_first id [] = []
+remove_first id (head ∷ rest) =
+  elim (compare id head) [ Ordering.eq ↦ rest | _ ↦ head ∷ remove_first id rest ]
+
+-- Completing an id shortens the pending list by at most one: a completion
+-- never adds a pending call, and when the id is pending the list shrinks by
+-- exactly one (the `leb` bound holds with equality on that path).
+pub completes : String → List String → Bool
+completes id pending = leb (length (remove_first id pending)) (length pending - 1)

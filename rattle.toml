@@ -8,4 +8,4 @@ proved = false
 proved = []
 open = ["message text_of", "tool-loop dispatch", "provider streaming"]
 axioms = []
-checked = "specs/message.antt: 1 admitted, 0 rejected, 0 holes; 259/259 modules whole (12107 kernel items); specs/spawn.antt: 3 admitted, 0 rejected, 0 holes; 258/258 modules whole (12082 kernel items); specs/tool-loop.antt: 3 admitted, 0 rejected, 0 holes; 259/259 modules whole (12107 kernel items)"
+checked = "specs/message.antt: 1 admitted, 0 rejected, 0 holes; 259/259 modules whole (12107 kernel items); specs/spawn.antt: 3 admitted, 0 rejected, 0 holes; 258/258 modules whole (12082 kernel items); specs/tool-loop.antt: 5 admitted, 0 rejected, 0 holes; 259/259 modules whole (12107 kernel items)"

@@ -1,0 +1,136 @@
+// Copyright 2026
+// SPDX-License-Identifier: Apache-2.0
+
+//! The agent's tool loop: a pure state machine over tool calls. This is the
+//! module opencode calls `core` — it dispatches tool calls, matches results
+//! back to their calls, and keeps the conversation's budget. No process, no
+//! network: `spawn` runs the tool when the loop says so, and the provider
+//! layer owns the model's turns. The state machine is pure so its invariants
+//! (the four the README lists) are ordinary Rattle properties, provable at
+//! rung 2 or 3.
+//!
+//! The invariants this module's shape encodes:
+//!
+//! - an unknown tool cannot run — `dispatch` answers `Unknown` for it;
+//! - a result cannot satisfy the wrong call — `complete` matches on the id;
+//! - a call cannot complete twice — completing removes the pending call;
+//! - the loop cannot exceed its budget — every turn consumes one.
+
+use std::string::String;
+use crate::message::Part;
+
+/// A tool the loop knows: its name (what the model calls it by) and the
+/// program that runs it (what `spawn` executes).
+pub struct Tool {
+    pub name: String,
+    pub program: String,
+}
+
+/// A tool call in flight: the loop dispatched it and awaits its result.
+pub struct Pending {
+    pub id: String,
+}
+
+/// What a tool call asks the loop to do, once the loop has looked at it.
+pub enum Verdict {
+    /// The tool is known: run this program with these arguments; the result
+    /// comes back under this call's id.
+    Run { id: String, program: String, arguments: String },
+    /// No registered tool has this name: the call fails without running.
+    Unknown { id: String, name: String },
+}
+
+/// The loop's state: the registry of tools it knows, the calls it has
+/// dispatched but not yet completed, the turns it has spent, and the budget
+/// of turns it allows.
+pub struct Loop {
+    pub tools: Vec<Tool>,
+    pub pending: Vec<Pending>,
+    pub spent: usize,
+    pub budget: usize,
+}
+
+impl Loop {
+    /// A new loop over `tools` with a budget of `budget` turns: nothing
+    /// pending, no turns spent.
+    pub fn new(tools: Vec<Tool>, budget: usize) -> Loop {
+        Loop { tools, pending: Vec::new(), spent: 0, budget }
+    }
+
+    /// Looks a tool up by name. The registry is linear — a loop holds a few
+    /// tools, and the twin in specs/tool-loop.antt states the lookup over a
+    /// list, which is the same shape.
+    fn lookup(&self, name: &str) -> Option<&Tool> {
+        let mut index = 0;
+        while index < self.tools.len() {
+            if self.tools[index].name.as_str() == name {
+                return Some(&self.tools[index]);
+            }
+            index += 1;
+        }
+        None
+    }
+
+    /// The loop's dispatch step, pure: a tool call becomes `Run` if the
+    /// registry has its tool, `Unknown` if it does not. Nothing runs here —
+    /// the verdict is what `turn` records and `spawn` executes.
+    pub fn dispatch(&self, id: &str, name: &str, arguments: &str) -> Verdict {
+        match self.lookup(name) {
+            Some(tool) => Verdict::Run { id: id.clone(), program: tool.program.clone(), arguments: arguments.clone() },
+            None => Verdict::Unknown { id: id.clone(), name: name.clone() },
+        }
+    }
+
+    /// The loop's turn: one tool call, dispatched and spent. The turn is
+    /// consumed whatever the verdict — a call the loop cannot serve still
+    /// costs its turn, so the budget bounds the whole conversation. A served
+    /// call becomes pending, awaiting its result.
+    pub fn turn(&mut self, id: &str, name: &str, arguments: &str) -> Verdict {
+        self.spent += 1;
+        let verdict = self.dispatch(id, name, arguments);
+        if let Verdict::Run { id, .. } = verdict {
+            self.pending.push(Pending { id });
+        }
+        verdict
+    }
+
+    /// Every tool call in a part list, in order, each decided against the
+    /// registry. Text and reasoning parts pass through untouched — the loop
+    /// only decides calls. Pure: it spends no turns, it only reads.
+    pub fn decide_turn(&self, parts: &[Part]) -> Vec<Verdict> {
+        let mut verdicts: Vec<Verdict> = Vec::new();
+        let mut index = 0;
+        while index < parts.len() {
+            match &parts[index] {
+                Part::ToolCall { id, name, arguments } => {
+                    verdicts.push(self.dispatch(id, name, arguments));
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        verdicts
+    }
+
+    /// The loop's completion step: a result joins the conversation under its
+    /// call's id. The id must name a call this loop dispatched and not yet
+    /// completed — a result for the wrong call, or a second result for the
+    /// same call, is refused (`false`), so a call cannot complete twice.
+    pub fn complete(&mut self, id: &str) -> bool {
+        let mut index = 0;
+        while index < self.pending.len() {
+            if self.pending[index].id.as_str() == id {
+                self.pending.remove(index);
+                return true;
+            }
+            index += 1;
+        }
+        false
+    }
+
+    /// The budget invariant: the loop has spent at least its budget. `spent`
+    /// only grows, so once this holds the conversation is over.
+    pub fn over_budget(&self) -> bool {
+        self.spent >= self.budget
+    }
+}

@@ -6,3 +6,5 @@
 //! process spawning is an unintegrated, unconfined FFI prototype.
 
 pub mod message;
+pub mod spawn;
+pub mod tool-loop;

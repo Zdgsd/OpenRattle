@@ -8,5 +8,5 @@
     "native": "../../rattle-fork/antt/lib/native",
     "std": "../../rattle-fork/antt/lib"
   },
-  "native-extensions": ["nat", "char", "string"]
+  "native-extensions": ["nat", "char", "string", "list"]
 }
