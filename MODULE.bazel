@@ -1,7 +1,7 @@
 # Copyright 2026
 # SPDX-License-Identifier: Apache-2.0
 
-"""The rattle-agent package: the fully verified AI agent (opencode, ported)."""
+"""The rattle-agent package: an early, unproved coding-agent experiment inspired by OpenCode."""
 
 module(name = "rattle-agent")
 
