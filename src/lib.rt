@@ -1,0 +1,6 @@
+#![targets("x86_64-linux")]
+
+//! The fully verified AI agent: opencode, ported to Rattle and verified module by
+//! module. Every module carries a verdict; the verdicts are the display.
+
+pub mod message;

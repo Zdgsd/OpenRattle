@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "agent",
+    proved = False,  # rung 1 of STRATEGY.md: proofs land with the proof loop, on the rig
+    deps = ["@rattle//library/std"],
+)

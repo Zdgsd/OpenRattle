@@ -1,0 +1,45 @@
+// Copyright 2026
+// SPDX-License-Identifier: Apache-2.0
+
+//! The agent's message layer: what flows between the user, the model, and the tools.
+//!
+//! Pure data — no sockets, no processes — so it is the first module to climb the
+//! ladder. Rung 1 ports it and runs it; rung 2 adds the contracts; rung 3 the proofs.
+
+/// Who a message is from.
+pub enum Role {
+    User,
+    Assistant,
+    Tool,
+}
+
+/// One piece of a message. A message is a list of parts.
+pub enum Part {
+    Text(String),
+    Reasoning(String),
+    ToolCall { id: String, name: String, arguments: String },
+    ToolResult { id: String, content: String },
+}
+
+/// A message in the conversation: a role and its parts.
+pub struct Message {
+    pub role: Role,
+    pub parts: Vec<Part>,
+}
+
+/// The text a message shows: the concatenation of its `Text` parts, in order.
+#[total]
+pub fn text_of(message: &Message) -> String
+    ensures { result ≡ specs.text_of message.parts.now }
+{
+    let mut out = String::new();
+    let mut i = 0;
+    while i < message.parts.len() {
+        match &message.parts[i] {
+            Part::Text(s) => out.push_str(s),
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}

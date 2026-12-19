@@ -1,0 +1,8 @@
+# bazel build artifacts
+bazel-*
+
+# rattle-pm store
+.rattle/
+
+# python
+__pycache__/

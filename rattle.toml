@@ -1,0 +1,18 @@
+# The rattle-agent manifest.
+#
+# `proved` is the top-level verdict: true once every module that claims a proof has one.
+# `[proof]` holds the receipts — what is proved, what is open, and which axioms the proofs
+# rely on. `rattle-pm proof-status` renders both as the verdict table.
+
+[package]
+name = "rattle-agent"
+version = "0.1.0"
+proved = false
+
+[proof]
+proved = []
+open = ["message text_of", "tool-loop dispatch", "provider streaming"]
+axioms = []
+checked = ""
+
+[dependencies]
