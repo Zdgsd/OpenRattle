@@ -1,0 +1,33 @@
+-- Copyright 2026
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use Bool, List, [], ◌∷◌, false, true
+from Rattle.agent.types use Part, Text, ToolCall
+from Prim.Native.Nat use Ordering
+from Prim.Native.String use String, ◌++◌, compare
+
+-- The tool loop's dispatch table: which tools exist and what they accept.
+-- Rung 1: the loop's shape is checked; the loop itself (process spawn) is
+-- the library gap that blocks rung 2 (STRATEGY.md, session plan item 2).
+
+-- A tool call is dispatched iff its name appears in the dispatch table.
+-- This is the loop's first invariant: every call the model makes reaches a tool.
+-- Strings compare through their `compare`: one match on its answer, the
+-- library's own idiom (logic/guarantees/src/Calls.antt's `is_named`).
+pub dispatched : List String → String → Bool
+dispatched (tool ∷ tools) name =
+  elim (compare tool name) [ Ordering.eq ↦ true | _ ↦ dispatched tools name ]
+dispatched [] _ = false
+
+-- A head tool call reaches a tool in the table. (The loop's dispatch step.)
+pub dispatches : List Part → List String → Bool
+dispatches (ToolCall name _ _ ∷ _) tools = dispatched tools name
+dispatches (_ ∷ rest) tools = dispatches rest tools
+dispatches [] _ = false
+
+-- The text a message shows: the concatenation of its Text parts, in order.
+-- (The message layer's twin, restated here so the loop's file is self-contained.)
+abbrev pub text_of : List Part → String
+text_of [] = ""
+text_of (Text s ∷ rest) = s ++ text_of rest
+text_of (_ ∷ rest) = text_of rest
