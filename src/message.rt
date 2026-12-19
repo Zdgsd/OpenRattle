@@ -7,6 +7,7 @@
 //! ladder. Rung 1 ports it and runs it; rung 2 adds the contracts; rung 3 the proofs.
 
 /// Who a message is from.
+#[derive(Drop)]
 pub enum Role {
     User,
     Assistant,
@@ -14,6 +15,7 @@ pub enum Role {
 }
 
 /// One piece of a message. A message is a list of parts.
+#[derive(Drop)]
 pub enum Part {
     Text(String),
     Reasoning(String),
@@ -22,6 +24,7 @@ pub enum Part {
 }
 
 /// A message in the conversation: a role and its parts.
+#[derive(Drop)]
 pub struct Message {
     pub role: Role,
     pub parts: Vec<Part>,

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `src/provider.rt` (rung 1): the network boundary — the OpenAI chat-completions wire in plain HTTP, `content_of` reads reply text, `tool_call_parts` reads tool calls, with a `[call ...]` text-dialect fallback for models without a tool wire.
+- `src/session.rt` (the runtime): `user_turn` wires provider, tool-loop and spawn into one conversation — ask, show, serve calls, feed results back, answer in text. `default_tools` offers `run` (sh) and `read` (cat).
+- `src/main.rt` and the `repl` binary: the agent REPL over the model, the tool loop and the tools, configured by `RATTLE_AGENT_URL`, `RATTLE_AGENT_MODEL`, `RATTLE_AGENT_KEY`, `RATTLE_AGENT_SYSTEM` and `RATTLE_AGENT_BUDGET`.
 - Experimental, unintegrated Linux process-spawn prototype in src/spawn.rt and a narrow AnTT model for wait-status arithmetic; neither is claimed as verified.
 - AGENTS.md and CONTRIBUTING.md with project boundaries, proof-status rules and contributor tasks.
 - Contributor issues for the pure tool-call state machine (#1) and reproducible AnTT checks in clean CI (#2).

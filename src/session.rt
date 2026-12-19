@@ -1,0 +1,153 @@
+// Copyright 2026
+// SPDX-License-Identifier: Apache-2.0
+
+//! The runtime: the glue that turns a user prompt into a conversation.
+//! One user turn is a loop — ask the model, show its text, run its tool
+//! calls as child processes, feed the results back — until the model
+//! answers in text alone, or the tool loop's budget runs out.
+//!
+//! The wiring, in the order STRATEGY.md queues it:
+//!
+//! - `provider` owns the network (rung 1: plain HTTP, the local model);
+//! - `tool_loop` is the pure state machine that decides and budgets;
+//! - `spawn` runs each served call as a child process and collects it.
+//!
+//! The wire dialect of rung 1 is text-only: the request body flattens
+//! every message to its content, so the assistant's tool calls and the
+//! tool results travel as `[call ...]` and `[result ...]` annotations the
+//! model reads as text. The `Part` variants `ToolCall` and `ToolResult`
+//! wait for the real dialect (rung 2), when the provider speaks the
+//! OpenAI tool wire format.
+
+use std::io;
+use std::string::String;
+
+use crate::message::{Message, Part, Role};
+use crate::provider::{self, Settings};
+use crate::spawn;
+use crate::tool_loop::{Loop, Tool, Verdict};
+
+/// The tools the agent knows. `run` executes a script through `sh`; `read`
+/// shows a file. Both fit `spawn`'s shape — a program, arguments as argv —
+/// because nothing else does yet: no tool writes a file, and no tool holds
+/// state. The registry is the loop's, not the runtime's; the runtime only
+/// offers these two.
+pub fn default_tools() -> Vec<Tool> {
+    let mut tools: Vec<Tool> = Vec::new();
+    tools.push(Tool { name: String::from("run"), program: String::from("sh") });
+    tools.push(Tool { name: String::from("read"), program: String::from("cat") });
+    tools
+}
+
+/// The running agent: its settings, its tool loop, and its conversation.
+/// One `Runtime` is one session; the history grows until the session ends.
+#[derive(Drop)]
+pub struct Runtime {
+    pub settings: Settings,
+    pub machine: Loop,
+    pub history: Vec<Message>,
+}
+
+impl Runtime {
+    /// A new session over `tools`, with a budget of `budget` tool turns in
+    /// total and an empty conversation.
+    pub fn new(settings: Settings, tools: Vec<Tool>, budget: usize) -> Runtime {
+        Runtime { settings, machine: Loop::new(tools, budget), history: Vec::new() }
+    }
+
+    /// One user turn, all the way to an answer: the prompt joins the
+    /// conversation, the model replies, every tool call it makes runs, and
+    /// the results go back — until the model answers in text alone or the
+    /// budget is spent. The answer is the model's last text, or `""` when
+    /// the budget ran out first.
+    #[partial]
+    #[unconfined]
+    pub fn user_turn(&mut self, prompt: &str) -> io::Result<String> {
+        self.history.push(Message { role: Role::User, parts: vec![Part::Text(String::from(prompt))] });
+        let mut last_text = String::new();
+        while !self.machine.over_budget() {
+            let reply = provider::chat(&self.settings, &self.history)?;
+            let text = provider::content_of(&reply);
+            let calls = provider::tool_call_parts(&reply);
+
+            // The assistant's message: its text, plus one annotation line
+            // per call. The annotations are the rung-1 wire dialect — the
+            // provider flattens messages to content, so the model reads
+            // its own calls back as text.
+            let mut shown = String::new();
+            shown.push_str(&text);
+            let mut index = 0;
+            while index < calls.len() {
+                if shown.len() > 0 {
+                    shown.push('\n');
+                }
+                shown.push_str("[call ");
+                shown.push_str(&calls[index].id);
+                shown.push_str(" ");
+                shown.push_str(&calls[index].name);
+                shown.push_str(" ");
+                shown.push_str(&calls[index].arguments);
+                shown.push_str("]");
+                index += 1;
+            }
+            self.history.push(Message { role: Role::Assistant, parts: vec![Part::Text(shown)] });
+            last_text = text;
+
+            if calls.len() == 0 {
+                return Ok(last_text);
+            }
+
+            // Run every call the model made, in order. Each served call's
+            // result joins the conversation as a tool message; each refused
+            // call says why it was refused. The loop's `turn` spends the
+            // budget and the `complete` closes the pending call, so a
+            // result can only ever satisfy the call that asked for it.
+            let mut index = 0;
+            while index < calls.len() {
+                let id = calls[index].id.clone();
+                let name = calls[index].name.clone();
+                let arguments = calls[index].arguments.clone();
+                let verdict = self.machine.turn(&id, &name, &arguments);
+                match verdict {
+                    Verdict::Run { id: call_id, program, arguments: script } => {
+                        // The child's argv: `sh` takes `-c` and its script, so
+                        // its arguments are exactly those two; every other
+                        // program takes the arguments as whitespace-separated
+                        // words. Rung 1 has no quoting — a script with spaces
+                        // inside one word must quote them the way `sh` would.
+                        let mut arguments: Vec<&str> = Vec::new();
+                        if program.as_str() == "sh" {
+                            arguments.push("-c");
+                            arguments.push(script.as_str());
+                        } else {
+                            for word in script.split_whitespace() {
+                                arguments.push(word);
+                            }
+                        }
+                        let outcome = spawn::run(program.as_str(), arguments.as_slice())?;
+                        let mut result = String::new();
+                        result.push_str("[result ");
+                        result.push_str(&call_id);
+                        result.push_str(" exit ");
+                        result.push_str(&provider::number(outcome.code as usize));
+                        result.push_str("]\n");
+                        result.push_str(&outcome.stdout);
+                        self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
+                        self.machine.complete(&call_id);
+                    }
+                    Verdict::Unknown { id: call_id, name: tool_name } => {
+                        let mut result = String::new();
+                        result.push_str("[result ");
+                        result.push_str(&call_id);
+                        result.push_str(" no such tool: ");
+                        result.push_str(&tool_name);
+                        result.push_str("]");
+                        self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
+                    }
+                }
+                index += 1;
+            }
+        }
+        Ok(last_text)
+    }
+}

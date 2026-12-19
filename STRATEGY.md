@@ -55,8 +55,9 @@ implementation-to-specification relationship is established.
 
 ## Session plan
 
-1. **Message model** — `Role`, `Part`, `Message` and `text_of`; AnTT declarations are checked, but the package remains unproved.
-2. **Process-spawn prototype** — `src/spawn.rt` now sketches Linux `fork`/`execvp`/`waitpid` behind an explicit `partial`/`unconfined` boundary. It is not exported by the crate root and is not claimed as proved; `specs/spawn.antt` checks wait-status arithmetic only.
-3. **Tool loop** — the current AnTT file checks tool-name membership only. The next implementation step is a pure state machine with call/result invariants and bounded termination.
-4. provider (rung 1→2) — HTTP and streaming behind an explicit boundary.
-5. tui (rung 0–1) — optional terminal interface; it may remain unproved.
+1. **Message model** — `Role`, `Part`, `Message` and `text_of`; AnTT declarations are checked, but the package remains unproved. Done.
+2. **Process-spawn prototype** — `src/spawn.rt` sketches Linux `fork`/`execvp`/`waitpid` behind an explicit `partial`/`unconfined` boundary. Done, and now used by the runtime.
+3. **Tool loop** — the pure state machine with call/result invariants and bounded termination, `src/tool-loop.rt`. Done.
+4. **Provider + runtime + REPL** — `src/provider.rt` (HTTP, rung 1), `src/session.rt` (`user_turn`), and the `repl` binary. Done, verified against a live local model.
+5. **Proof pass, rung 2→3** — the tool loop's four invariants are stated in `specs/tool-loop.antt` but not yet proved of the Rattle code. This is the next rung.
+6. **tui (rung 0–1)** — optional terminal interface; it may remain unproved.

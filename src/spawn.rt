@@ -34,6 +34,7 @@ unsafe extern "C" {
 /// What a tool left behind: its exit code, and everything it wrote to its
 /// standard output. A code of 127 means `execvp` failed — the program was not
 /// found, or not executable.
+#[derive(Drop)]
 pub struct Outcome {
     pub code: u32,
     pub stdout: String,

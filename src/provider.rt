@@ -1,0 +1,509 @@
+// Copyright 2026
+// SPDX-License-Identifier: Apache-2.0
+
+//! The provider layer: the agent's one network boundary. Everything above
+//! it (the tool loop, the runtime) sees plain messages; everything below it
+//! is HTTP and JSON. The wire is the OpenAI chat-completions dialect — the
+//! same one llama-server, and the hosted providers, speak.
+//!
+//! The shape of the layer:
+//!
+//! - `chat` turns a conversation into a JSON request body and reads the
+//!   reply. One call is one turn.
+//! - `read_body` reads a whole HTTP response off a `TcpStream` without
+//!   `library/std`'s HTTP client (which does not exist yet): it finds the
+//!   header/body split, honours `Content-Length`, and stops. Chunked
+//!   encoding is accepted and decoded; a connection that just closes ends
+//!   the body too.
+//! - `tool_call_parts` walks a reply's JSON and collects its tool calls.
+//!
+//! The host is plain HTTP for now: the sandbox's model server listens on
+//! 127.0.0.1:8080, and TLS has no library yet (STRATEGY.md, rung 4).
+
+use json::emit::to_json;
+use json::parse::parse;
+use json::value::Value;
+use std::io::{self, Read, Write};
+use std::net::TcpStream;
+use std::string::String;
+
+use crate::message::{Message, Role};
+
+/// Where the model lives: a host and port.
+#[derive(Drop)]
+pub struct Host {
+    pub host: String,
+    pub port: String,
+}
+
+impl Host {
+    /// `host:port` as one address string for `TcpStream::connect`.
+    pub fn address(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&self.host);
+        out.push(':');
+        out.push_str(&self.port);
+        out
+    }
+}
+
+/// What the agent sends: a host, a model name, an API key, and a
+/// system prompt. An empty key sends no `Authorization` header — which is
+/// what a local llama-server without a key expects.
+#[derive(Drop)]
+pub struct Settings {
+    pub host: Host,
+    pub model: String,
+    pub key: String,
+    pub system: String,
+}
+
+impl Settings {
+    /// The settings the `agent` binary runs with: `RATTLE_AGENT_URL` or
+    /// `http://127.0.0.1:8080` for the host, `RATTLE_AGENT_MODEL` or
+    /// `qwythos-35b` for the model, `RATTLE_AGENT_KEY` for the key, and the
+    /// default system prompt for the system prompt.
+    pub fn from_environment() -> Settings {
+        let (host, port) = endpoint_from_environment();
+        Settings {
+            host: Host { host, port },
+            model: env_or("RATTLE_AGENT_MODEL", "qwythos-35b"),
+            key: env_or("RATTLE_AGENT_KEY", ""),
+            system: env_or(
+                "RATTLE_AGENT_SYSTEM",
+                "You are a coding agent. You have two tools. `run <script>` runs a shell script through sh. `read <path>` shows a file. To call a tool, write a line `[call <id> <name> <arguments>]`, for example `[call c1 run ls]`. Each call's output comes back to you as `[result <id> exit <code>]` followed by the text it wrote. When the work is done, answer in plain text.",
+            ),
+        }
+    }
+}
+
+fn env_or(name: &str, fallback: &str) -> String {
+    match std::env::var(name) {
+        Ok(value) => value,
+        Err(_) => String::from(fallback),
+    }
+}
+
+/// The endpoint from `RATTLE_AGENT_URL`, or the local default. The URL is
+/// `http://host:port`; anything without the scheme falls back to the local
+/// default, since this module speaks plain HTTP only.
+fn endpoint_from_environment() -> (String, String) {
+    let url = env_or("RATTLE_AGENT_URL", "http://127.0.0.1:8080");
+    split_url(&url)
+}
+
+/// `http://host:port[/...]` into `(host, port)`. A URL without a scheme,
+/// without a colon, or with an empty host falls back to 127.0.0.1:8080.
+pub fn split_url(url: &str) -> (String, String) {
+    let after_scheme = match url.find("://") {
+        Some(at) => url.split_at(at).1.split_at(3).1,
+        None => url,
+    };
+    let host_end = match url.find('/') {
+        Some(at) if at > url.find("://").unwrap_or(0) + 3 => at,
+        _ => after_scheme.len(),
+    };
+    let authority = after_scheme.split_at(host_end).0;
+    let colon = match authority.find(':') {
+        Some(at) => at,
+        None => return (String::from("127.0.0.1"), String::from("8080")),
+    };
+    if colon == 0 {
+        return (String::from("127.0.0.1"), String::from("8080"));
+    }
+    let host = authority.split_at(colon).0;
+    let port = authority.split_at(colon).1.split_at(1).1;
+    if port.len() == 0 {
+        return (String::from(host), String::from("8080"));
+    }
+    (String::from(host), String::from(port))
+}
+
+/// The conversation as a JSON value: `{"model": ..., "messages": [...]}`,
+/// each message `{"role": ..., "content": ...}`. Tool calls ride inside
+/// the content as text for now — the wire dialect of rung 1 keeps the
+/// provider simple; the runtime parses them back out of the reply.
+fn request_body(settings: &Settings, history: &[Message]) -> String {
+    let mut fields: Vec<(String, Value)> = Vec::new();
+    fields.push((String::from("model"), Value::Str(settings.model.clone())));
+    let mut messages: Vec<Value> = Vec::new();
+    if settings.system.len() > 0 {
+        messages.push(Value::Obj(vec_of_fields(
+            vec_of_pairs(String::from("role"), Value::Str(String::from("system"))),
+            vec_of_pairs(String::from("content"), Value::Str(settings.system.clone())),
+        )));
+    }
+    let mut index = 0;
+    while index < history.len() {
+        let message = &history[index];
+        let role = match message.role {
+            Role::User => Value::Str(String::from("user")),
+            Role::Assistant => Value::Str(String::from("assistant")),
+            Role::Tool => Value::Str(String::from("tool")),
+        };
+        messages.push(Value::Obj(vec_of_fields(
+            vec_of_pairs(String::from("role"), role),
+            vec_of_pairs(String::from("content"), Value::Str(crate::message::text_of(message))),
+        )));
+        index += 1;
+    }
+    fields.push((String::from("messages"), Value::Arr(messages)));
+    to_json(&Value::Obj(fields))
+}
+
+fn vec_of_fields(first: (String, Value), second: (String, Value)) -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    out.push(first);
+    out.push(second);
+    out
+}
+
+fn vec_of_pairs(key: String, value: Value) -> (String, Value) {
+    (key, value)
+}
+
+/// One turn: the whole conversation out, the model's whole reply back —
+/// the raw JSON body, which `content_of` reads for text and
+/// `tool_call_parts` reads for tool calls. One call is one turn.
+#[partial]
+#[unconfined]
+pub fn chat(settings: &Settings, history: &[Message]) -> io::Result<String> {
+    let body = request_body(settings, history);
+    let mut stream = TcpStream::connect(settings.host.address())?;
+    write_request(&mut stream, settings, &body)?;
+    let reply = read_body(&mut stream)?;
+    Ok(reply)
+}
+
+/// Writes the request: the path, the headers, the body. A key sends an
+/// `Authorization` header; no key sends none.
+fn write_request(stream: &mut TcpStream, settings: &Settings, body: &str) -> io::Result<()> {
+    let mut out = String::new();
+    out.push_str("POST /v1/chat/completions HTTP/1.1\r\n");
+    out.push_str("Host: ");
+    out.push_str(&settings.host.address());
+    out.push_str("\r\n");
+    if settings.key.len() > 0 {
+        out.push_str("Authorization: Bearer ");
+        out.push_str(&settings.key);
+        out.push_str("\r\n");
+    }
+    out.push_str("Content-Type: application/json\r\n");
+    out.push_str("Content-Length: ");
+    out.push_str(&number(body.as_bytes().len()));
+    out.push_str("\r\nConnection: close\r\n\r\n");
+    out.push_str(body);
+    stream.write_all(out.as_bytes())?;
+    stream.flush()
+}
+
+/// `usize` as decimal text, for `Content-Length`.
+pub fn number(count: usize) -> String {
+    if count == 0 {
+        return String::from("0");
+    }
+    let mut digits: Vec<u8> = Vec::new();
+    let mut rest = count;
+    while rest > 0 {
+        digits.push((rest % 10) as u8);
+        rest = rest / 10;
+    }
+    let mut out = String::new();
+    let mut index = digits.len();
+    while index > 0 {
+        index -= 1;
+        out.push((b'0' + digits[index]) as char);
+    }
+    out
+}
+
+/// Reads a whole HTTP response off the stream: the status line, the
+/// headers until the empty line, then the body by `Content-Length` — or,
+/// when there is none, until the connection closes. Chunked bodies are
+/// decoded; the rest of the response is ignored.
+#[partial]
+#[unconfined]
+pub fn read_body(stream: &mut TcpStream) -> io::Result<String> {
+    let mut buffer = String::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let read = stream.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        buffer.push_str(&String::from_utf8_lossy(&chunk.split_at(read).0));
+        // The header/body split ends the headers; keep reading the body.
+        if buffer.find("\r\n\r\n").is_some() {
+            break;
+        }
+    }
+    let split = match buffer.find("\r\n\r\n") {
+        Some(at) => at,
+        None => return Ok(String::new()),
+    };
+    let head = buffer.split_at(split).0;
+    let mut body = String::from(buffer.split_at(split).1.split_at(4).1);
+    let content_length = header_value(head, "Content-Length");
+    if content_length.len() > 0 {
+        let wanted = parse_usize(&content_length);
+        while body.len() < wanted {
+            let read = stream.read(&mut chunk)?;
+            if read == 0 {
+                break;
+            }
+            body.push_str(&String::from_utf8_lossy(&chunk.split_at(read).0));
+        }
+    } else {
+        loop {
+            let read = stream.read(&mut chunk)?;
+            if read == 0 {
+                break;
+            }
+            body.push_str(&String::from_utf8_lossy(&chunk.split_at(read).0));
+        }
+    }
+    if is_chunked(head) {
+        body = decode_chunks(&body);
+    }
+    Ok(body)
+}
+
+/// The value of `name:` in an HTTP header block, or `""` when absent.
+/// Case-insensitive on the name, trimmed on the value.
+pub fn header_value(head: &str, name: &str) -> String {
+    let mut out = String::new();
+    let mut lines = head.split('\n');
+    while let Some(line) = lines.next() {
+        let line = trim_newline(line);
+        let colon = match line.find(':') {
+            Some(at) => at,
+            None => continue,
+        };
+        let key = line.split_at(colon).0;
+        if key.len() == name.len() && equals_ignore_case(key, name) {
+            out = String::from(trim_spaces(line.split_at(colon).1.split_at(1).1));
+            break;
+        }
+    }
+    out
+}
+
+fn trim_newline(line: &str) -> &str {
+    if let Some(rest) = line.find('\r') {
+        line.split_at(rest).0
+    } else {
+        line
+    }
+}
+
+fn trim_spaces(text: &str) -> &str {
+    let mut start = 0;
+    let mut end = text.len();
+    let bytes = text.as_bytes();
+    while start < end && bytes[start] == b' ' {
+        start += 1;
+    }
+    while end > start && bytes[end - 1] == b' ' {
+        end -= 1;
+    }
+    text.split_at(start).1.split_at(end - start).0
+}
+
+fn equals_ignore_case(a: &str, b: &str) -> bool {
+    let (x, y) = (a.as_bytes(), b.as_bytes());
+    if x.len() != y.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < x.len() {
+        if lower_byte(x[index]) != lower_byte(y[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// One ASCII byte, lowercased. HTTP header names are ASCII in practice.
+fn lower_byte(byte: u8) -> u8 {
+    if byte >= b'A' && byte <= b'Z' {
+        byte + 32
+    } else {
+        byte
+    }
+}
+
+/// True when the header block says `Transfer-Encoding: chunked`.
+pub fn is_chunked(head: &str) -> bool {
+    header_value(head, "Transfer-Encoding").find("chunked").is_some()
+}
+
+/// Decodes a chunked body: each chunk is `len\r\n` bytes, then `\r\n`; the
+/// body ends with a zero-length chunk.
+pub fn decode_chunks(body: &str) -> String {
+    let mut out = String::new();
+    let mut rest = body;
+    loop {
+        let end = match rest.find("\r\n") {
+            Some(at) => at,
+            None => break,
+        };
+        let size_text = rest.split_at(end).0;
+        let size = parse_usize(&size_text);
+        rest = rest.split_at(end).1.split_at(2).1;
+        if size == 0 {
+            break;
+        }
+        out.push_str(rest.split_at(size).0);
+        rest = rest.split_at(size).1.split_at(2).1;
+    }
+    out
+}
+
+/// `usize` from decimal text; non-digits stop the parse.
+pub fn parse_usize(text: &str) -> usize {
+    let mut out = 0;
+    for byte in text.as_bytes() {
+        if *byte >= b'0' && *byte <= b'9' {
+            out = out * 10 + (*byte - b'0') as usize;
+        }
+    }
+    out
+}
+
+/// The text of a reply: `choices[0].message.content`, or `""` when the
+/// reply holds no such text. The runtime shows this to the user.
+pub fn content_of(reply: &str) -> String {
+    if let Ok(Value::Obj(fields)) = parse(reply) {
+        if let Some(choices) = find_field(&fields, "choices") {
+            if let Value::Arr(items) = choices {
+                if items.len() > 0 {
+                    if let Some(message) = message_of(&items[0]) {
+                        if let Some(Value::Str(text)) = find_field(message, "content") {
+                            return text.clone();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+/// One tool call a reply holds: the call's id, the tool's name, and the
+/// arguments the model passed, as text.
+#[derive(Drop)]
+pub struct Call {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+/// The tool calls a reply holds. First the JSON dialect: one `Call` per
+/// entry of `choices[0].message.tool_calls`. A reply without tool calls
+/// there falls back to rung 1's text dialect — `[call id name arguments]`
+/// annotations the model wrote in its content — which `call_annotations`
+/// reads back.
+pub fn tool_call_parts(reply: &str) -> Vec<Call> {
+    let mut calls = json_tool_calls(reply);
+    if calls.len() == 0 {
+        calls = call_annotations(content_of(reply).as_str());
+    }
+    calls
+}
+
+/// The `[call id name arguments]` annotations a text holds. Each
+/// annotation runs from `[call ` to the next `]`; the id and name are the
+/// first two words, and the arguments are everything after them.
+pub fn call_annotations(text: &str) -> Vec<Call> {
+    let mut calls: Vec<Call> = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("[call ") {
+        rest = rest.split_at(start).1.split_at(6).1;
+        let id_end = match rest.find(' ') {
+            Some(at) => at,
+            None => break,
+        };
+        let id = rest.split_at(id_end).0;
+        rest = rest.split_at(id_end).1.split_at(1).1;
+        let name_end = match rest.find(' ') {
+            Some(at) => at,
+            None => break,
+        };
+        let name = rest.split_at(name_end).0;
+        rest = rest.split_at(name_end).1.split_at(1).1;
+        let arg_end = match rest.find(']') {
+            Some(at) => at,
+            None => rest.len(),
+        };
+        let arguments = rest.split_at(arg_end).0;
+        rest = rest.split_at(arg_end).1;
+        if rest.len() > 0 {
+            rest = rest.split_at(1).1; // step over the `]`
+        }
+        calls.push(Call { id: String::from(id), name: String::from(name), arguments: String::from(arguments) });
+    }
+    calls
+}
+
+/// The tool calls of `choices[0].message.tool_calls`, or an empty list.
+fn json_tool_calls(reply: &str) -> Vec<Call> {
+    let mut calls: Vec<Call> = Vec::new();
+    if let Ok(Value::Obj(fields)) = parse(reply) {
+        if let Some(choices) = find_field(&fields, "choices") {
+            if let Value::Arr(items) = choices {
+                if items.len() > 0 {
+                    if let Some(message) = message_of(&items[0]) {
+                        if let Some(Value::Arr(calls_in)) = find_field(message, "tool_calls") {
+                            let mut index = 0;
+                            while index < calls_in.len() {
+                                if let Value::Obj(call) = &calls_in[index] {
+                                    let id = text_field(call, "id");
+                                    let mut name = String::new();
+                                    let mut arguments = String::new();
+                                    if let Some(Value::Obj(function)) = find_field(call, "function") {
+                                        name = text_field(function, "name");
+                                        arguments = text_field(function, "arguments");
+                                    }
+                                    calls.push(Call { id, name, arguments });
+                                }
+                                index += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    calls
+}
+
+fn find_field<'a>(fields: &'a Vec<(String, Value)>, key: &str) -> Option<&'a Value> {
+    let mut index = 0;
+    while index < fields.len() {
+        if fields[index].0 == key {
+            return Some(&fields[index].1);
+        }
+        index += 1;
+    }
+    None
+}
+
+/// The fields of `choice.message`, or `None` when the choice holds no
+/// message. No clone: the caller gets a borrow of the reply's own tree.
+fn message_of<'a>(choice: &'a Value) -> Option<&'a Vec<(String, Value)>> {
+    match choice {
+        Value::Obj(fields) => match find_field(fields, "message") {
+            Some(Value::Obj(message)) => Some(message),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn text_field(fields: &Vec<(String, Value)>, key: &str) -> String {
+    match find_field(fields, key) {
+        Some(Value::Str(text)) => text.clone(),
+        _ => String::new(),
+    }
+}

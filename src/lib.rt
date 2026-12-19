@@ -1,10 +1,12 @@
 #![targets("x86_64-linux")]
 
 //! Independent coding-agent experiment inspired by OpenCode.
-//! This crate is not a runnable end-to-end agent and is not fully verified.
-//! The package remains proved = false. Only message is currently exported;
-//! process spawning is an unintegrated, unconfined FFI prototype.
+//! The runtime (session) wires the provider, the tool loop and spawn into
+//! one conversation, and `src/main.rt` gives it a REPL. The package is
+//! rung 1: the code runs, the proofs wait for the proof loop.
 
 pub mod message;
+pub mod provider;
+pub mod session;
 pub mod spawn;
-pub mod tool-loop;
+pub mod tool_loop;

@@ -1,7 +1,14 @@
-load("@rattle//bazel:rules.bzl", "rattle_library")
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library")
 
 rattle_library(
     name = "agent",
     proved = False,  # rung 1 of STRATEGY.md: proofs land with the proof loop, on the rig
-    deps = ["@rattle//library/std"],
+    deps = ["@rattle//library/std", "@rattle-json//:json"],
+)
+
+rattle_binary(
+    name = "repl",
+    cc_deps = [],  # spawn's extern block: fork/execvp/waitpid come from libc
+    proved = False,  # the REPL is the binary face of the library; its verdict is unproved too
+    deps = [":agent", "@rattle//library/std"],
 )

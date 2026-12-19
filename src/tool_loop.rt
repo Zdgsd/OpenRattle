@@ -21,17 +21,20 @@ use crate::message::Part;
 
 /// A tool the loop knows: its name (what the model calls it by) and the
 /// program that runs it (what `spawn` executes).
+#[derive(Drop)]
 pub struct Tool {
     pub name: String,
     pub program: String,
 }
 
 /// A tool call in flight: the loop dispatched it and awaits its result.
+#[derive(Drop)]
 pub struct Pending {
     pub id: String,
 }
 
 /// What a tool call asks the loop to do, once the loop has looked at it.
+#[derive(Drop)]
 pub enum Verdict {
     /// The tool is known: run this program with these arguments; the result
     /// comes back under this call's id.
@@ -43,6 +46,7 @@ pub enum Verdict {
 /// The loop's state: the registry of tools it knows, the calls it has
 /// dispatched but not yet completed, the turns it has spent, and the budget
 /// of turns it allows.
+#[derive(Drop)]
 pub struct Loop {
     pub tools: Vec<Tool>,
     pub pending: Vec<Pending>,
@@ -76,8 +80,8 @@ impl Loop {
     /// the verdict is what `turn` records and `spawn` executes.
     pub fn dispatch(&self, id: &str, name: &str, arguments: &str) -> Verdict {
         match self.lookup(name) {
-            Some(tool) => Verdict::Run { id: id.clone(), program: tool.program.clone(), arguments: arguments.clone() },
-            None => Verdict::Unknown { id: id.clone(), name: name.clone() },
+            Some(tool) => Verdict::Run { id: String::from(id), program: tool.program.clone(), arguments: String::from(arguments) },
+            None => Verdict::Unknown { id: String::from(id), name: String::from(name) },
         }
     }
 
@@ -88,8 +92,8 @@ impl Loop {
     pub fn turn(&mut self, id: &str, name: &str, arguments: &str) -> Verdict {
         self.spent += 1;
         let verdict = self.dispatch(id, name, arguments);
-        if let Verdict::Run { id: call_id, .. } = verdict {
-            self.pending.push(Pending { id: call_id });
+        if let Verdict::Run { id: call_id, .. } = &verdict {
+            self.pending.push(Pending { id: call_id.clone() });
         }
         verdict
     }
@@ -127,7 +131,7 @@ impl Loop {
                     self.pending[at] = Pending { id: self.pending[at + 1].id.clone() };
                     at += 1;
                 }
-                self.pending.remove_last();
+                unsafe { self.pending.remove_last() };
                 return true;
             }
             index += 1;

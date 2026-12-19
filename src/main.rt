@@ -1,0 +1,84 @@
+// Copyright 2026
+// SPDX-License-Identifier: Apache-2.0
+
+//! The agent binary: a REPL over the model, the tool loop, and the tools.
+//! One line of input is one user turn: the model answers in text, runs
+//! its tool calls as child processes, and feeds the results back — until
+//! it answers, or the budget runs out.
+//!
+//! The environment names the model's endpoint (`RATTLE_AGENT_URL`, the
+//! `RATTLE_AGENT_MODEL`, the `RATTLE_AGENT_KEY`, the `RATTLE_AGENT_SYSTEM`
+//! prompt); see provider::Settings::from_environment for the defaults.
+//! `RATTLE_AGENT_BUDGET` names the turn budget (default 24).
+
+#![targets("x86_64-linux")]
+
+use agent::provider::Settings;
+use agent::session::{self, Runtime};
+use std::io::{self, Write};
+use std::process::ExitCode;
+use std::string::String;
+
+#[unconfined]
+fn main() -> ExitCode {
+    let settings = Settings::from_environment();
+    let budget = match std::env::var("RATTLE_AGENT_BUDGET") {
+        Ok(text) => parse_usize(text.as_str()),
+        Err(_) => 24,
+    };
+    let mut runtime = Runtime::new(settings, session::default_tools(), budget);
+    let stdin = io::stdin();
+    loop {
+        print!("agent> ");
+        io::stdout().lock().flush();
+        let mut line = String::new();
+        match stdin.read_line(&mut line) {
+            Ok(0) => return ExitCode::SUCCESS, // EOF: the user is done.
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("stdin: {}", error);
+                return ExitCode::FAILURE;
+            }
+        }
+        let prompt = trim_end(line.as_str());
+        if prompt.len() == 0 {
+            continue;
+        }
+        if prompt == "/quit" || prompt == "/exit" {
+            return ExitCode::SUCCESS;
+        }
+        match runtime.user_turn(prompt) {
+            Ok(answer) => {
+                if answer.len() > 0 {
+                    println!("{}", answer);
+                }
+            }
+            Err(error) => eprintln!("the turn failed: {}", error),
+        }
+    }
+}
+
+/// The text with its trailing newline and carriage return removed.
+fn trim_end(text: &str) -> &str {
+    let mut end = text.len();
+    while end > 0 {
+        let byte = text.as_bytes()[end - 1];
+        if byte == b'\n' || byte == b'\r' {
+            end -= 1;
+        } else {
+            break;
+        }
+    }
+    text.split_at(end).0
+}
+
+/// `usize` from decimal text; non-digits stop the parse.
+fn parse_usize(text: &str) -> usize {
+    let mut out = 0;
+    for byte in text.as_bytes() {
+        if *byte >= b'0' && *byte <= b'9' {
+            out = out * 10 + (*byte - b'0') as usize;
+        }
+    }
+    out
+}

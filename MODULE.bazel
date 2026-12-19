@@ -6,6 +6,8 @@
 module(name = "rattle-agent")
 
 bazel_dep(name = "rattle")
+bazel_dep(name = "rattle-json")
 
 # v0: the rattle module is local. A registry entry replaces this override.
 local_path_override(module_name = "rattle", path = "../../rattle-src/rattle")
+local_path_override(module_name = "rattle-json", path = "../rattle-json")
