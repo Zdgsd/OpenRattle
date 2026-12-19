@@ -12,14 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Experimental, unintegrated Linux process-spawn prototype in src/spawn.rt and a narrow AnTT model for wait-status arithmetic; neither is claimed as verified.
 - AGENTS.md and CONTRIBUTING.md with project boundaries, proof-status rules and contributor tasks.
 - Contributor issues for the pure tool-call state machine (#1) and reproducible AnTT checks in clean CI (#2).
+- The port plan (STRATEGY.md): OpenCode-inspired module boundaries, four rungs, and a library-gap queue.
+- The message module at rung 1: the agent vocabulary (Role, Part, Message) and text_of helper.
 
 ### Changed
 
-- README and crate-root comments now state that this is an early, independent OpenCode-inspired experiment, not a completed or fully verified agent. The package remains proved = false.
-
-### Added
-
-- The port plan (STRATEGY.md): opencode's agent into Rattle, four rungs, module by
-  module, with the library-gaps queue.
-- `message` module at rung 1: the agent's vocabulary (`Role`, `Part`, `Message`) — pure
-  data, the first module on the ladder. Contracts and proofs land with the proof loop.
+- README, crate-root comments and MODULE.bazel now state that this is an early, independent OpenCode-inspired experiment, not a completed or fully verified agent. The package remains proved = false.
