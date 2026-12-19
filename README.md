@@ -19,11 +19,9 @@ The latest recorded `rattle-pm check` run admitted the declarations in the messa
 
 ## What we're working toward
 
-The next step is a small, pure tool-call state machine. It should model registered tools, authorization, dispatch, matching results to call IDs, and bounded iteration before any provider or TUI code is added.
+The tool loop is now written: `src/tool-loop.rt` models registered tools, dispatch, call/result matching and the turn budget as a pure state machine, and its twin in `specs/tool-loop.antt` checks clean. What it needs next is the proof pass, rung 2→3: the four invariants (unknown tools cannot run, a result cannot satisfy the wrong call, a call cannot complete twice, the loop cannot exceed its budget) are stated in the twin but not yet proved of the Rattle code.
 
-The properties worth proving are practical ones: unknown tools cannot run, a result cannot satisfy the wrong call, a call cannot be completed twice, and the loop cannot exceed its configured budget.
-
-Process execution, provider HTTP and the terminal UI will remain explicit external boundaries. They do not become verified merely because the core state machine is.
+The process, provider HTTP and terminal UI will remain explicit external boundaries. They do not become verified merely because the core state machine is.
 
 ## Contribute
 
