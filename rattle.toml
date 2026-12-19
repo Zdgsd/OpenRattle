@@ -13,6 +13,6 @@ proved = false
 proved = []
 open = ["message text_of", "tool-loop dispatch", "provider streaming"]
 axioms = []
-checked = ""
+checked = "2026-12-19 — specs/message.antt admitted by the prebuilt antt: 1 declaration, 0 rejected, 259/259 imported modules whole (12107 kernel items)"
 
 [dependencies]

@@ -12,7 +12,7 @@ module is proved — and the verdicts are the display:
 $ rattle-pm proof-status
 
 PACKAGE       VERDICT    PROVED                OPEN
-message       ◌ partial  (contracts written)   text_of proof
+message       ◌ partial  twin checked          text_of proof
 tool-loop     ✗ unproved —                     dispatch, loop measure
 provider      ✗ unproved —                     HTTP, streaming
 tui           ✗ unproved —                     (may stay unproved forever)
@@ -24,8 +24,19 @@ proofs — module by module. The plan is [STRATEGY.md](STRATEGY.md).
 ## Status
 
 Rung 1: the message layer is ported — `Role`, `Part`, `Message` and `text_of`, pure data
-with no sockets and no processes. Contracts and proofs land with the proof loop, on the
-rig. The library gaps an agent hits first (process spawn, HTTP) are queued in STRATEGY.md.
+with no sockets and no processes. And the contract checks: `specs/message.antt` is the
+twin, an AnTT declaration of the same contract, and the prebuilt checker admits it
+against the monorepo's own libraries:
+
+```console
+$ antt check specs/message.antt
+specs/message.antt: 1 declaration(s) admitted, 0 rejected, 0 with holes;
+259 of 259 imported module(s) whole (12107 kernel items)
+```
+
+The agent's spec is checked by the language's own checker before any `.rt` code lands —
+the first module to do it. Contracts and proofs land with the proof loop, on the rig.
+The library gaps an agent hits first (process spawn, HTTP) are queued in STRATEGY.md.
 
 ## Part of the Rattle ecosystem
 
