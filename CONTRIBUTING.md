@@ -13,6 +13,7 @@ Read:
 
 - Write a state-transition table for assistant turns, tool calls, authorization, results and termination.
 - Review the proposed invariants and identify missing edge cases.
+- Make the local AnTT project reproducible from a clean CI checkout ([issue #2](https://github.com/Zdgsd/rattle-agent/issues/2)).
 - Add tests for unknown tools, denied calls, duplicate call IDs, mismatched results, missing results and budget exhaustion.
 - Propose AnTT specifications for one invariant at a time.
 - Improve the explanation of which code and assumptions a checked declaration actually covers.
