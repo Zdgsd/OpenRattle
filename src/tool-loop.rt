@@ -88,8 +88,8 @@ impl Loop {
     pub fn turn(&mut self, id: &str, name: &str, arguments: &str) -> Verdict {
         self.spent += 1;
         let verdict = self.dispatch(id, name, arguments);
-        if let Verdict::Run { id, .. } = verdict {
-            self.pending.push(Pending { id });
+        if let Verdict::Run { id: call_id, .. } = verdict {
+            self.pending.push(Pending { id: call_id });
         }
         verdict
     }
@@ -116,11 +116,18 @@ impl Loop {
     /// call's id. The id must name a call this loop dispatched and not yet
     /// completed — a result for the wrong call, or a second result for the
     /// same call, is refused (`false`), so a call cannot complete twice.
+    /// Vec has no `remove(index)`, so the match shifts the rest of the list
+    /// over it and drops the duplicate last entry.
     pub fn complete(&mut self, id: &str) -> bool {
         let mut index = 0;
         while index < self.pending.len() {
             if self.pending[index].id.as_str() == id {
-                self.pending.remove(index);
+                let mut at = index;
+                while at + 1 < self.pending.len() {
+                    self.pending[at] = Pending { id: self.pending[at + 1].id.clone() };
+                    at += 1;
+                }
+                self.pending.remove_last();
                 return true;
             }
             index += 1;
