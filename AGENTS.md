@@ -27,4 +27,4 @@ Do not change the package to proved = true or describe the agent as fully verifi
 
 ## First contribution
 
-Start with [issue #1](https://github.com/Zdgsd/rattle-agent/issues/1): design and specify the pure tool-call state machine. A state-transition table and edge-case list are useful before implementation.
+Start with [issue #1](https://github.com/Zdgsd/rattle-agent/issues/1): design and specify the pure tool-call state machine. A state-transition table and edge-case list are useful before implementation. For reproducible checker setup, see [issue #2](https://github.com/Zdgsd/rattle-agent/issues/2).
