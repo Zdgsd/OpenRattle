@@ -31,6 +31,8 @@ The provider, the runtime and the terminal UI will remain explicit external boun
 
 See [AGENTS.md](AGENTS.md) for instructions to coding agents and [CONTRIBUTING.md](CONTRIBUTING.md) for the review and contribution rules.
 
+**Try it from a fresh clone** — the tool needs it, and ten real users do more for this project than a hundred stars. Clone, `bazel build //:repl`, point `RATTLE_AGENT_URL` at any OpenAI-wire server, and tell it what to do. If the build or the first turn surprises you, that is a bug worth an issue: the fresh-clone path is the one nobody tests until someone else walks it.
+
 The first task is open: [design and specify the core tool-call state machine](https://github.com/Zdgsd/rattle-agent/issues/1). A second task covers [reproducible AnTT checks in clean CI](https://github.com/Zdgsd/rattle-agent/issues/2).
 
 A useful first contribution could be a state-transition table, a review of the proposed invariants, an edge-case test, or an AnTT specification. The project is early enough that a good design review can still change the shape of the implementation.
