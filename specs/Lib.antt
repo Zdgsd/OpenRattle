@@ -4,3 +4,8 @@
 pub mod message
 pub mod tool-loop
 pub mod spawn
+
+-- The names the .rt contracts speak of, re-exported at the root so they can
+-- be named from a contract as `specs.text_of` (the monorepo's own idiom:
+-- tests/programs/cp/specs/Lib.antt re-exports Claim and Steps the same way).
+pub from Rattle.agent.specs.message use text_of

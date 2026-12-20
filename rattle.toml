@@ -1,5 +1,5 @@
 [package]
-name = "rattle-agent"
+name = "openrattle"
 version = "0.1.0"
 targets = ["x86_64-linux"]
 proved = false

@@ -59,18 +59,18 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// The settings the `agent` binary runs with: `RATTLE_AGENT_URL` or
-    /// `http://127.0.0.1:8080` for the host, `RATTLE_AGENT_MODEL` or
-    /// `qwythos-35b` for the model, `RATTLE_AGENT_KEY` for the key, and the
+    /// The settings the `agent` binary runs with: `OPENRATTLE_URL` or
+    /// `http://127.0.0.1:8080` for the host, `OPENRATTLE_MODEL` or
+    /// `qwythos-35b` for the model, `OPENRATTLE_KEY` for the key, and the
     /// default system prompt for the system prompt.
     pub fn from_environment() -> Settings {
         let (host, port) = endpoint_from_environment();
         Settings {
             host: Host { host, port },
-            model: env_or("RATTLE_AGENT_MODEL", "qwythos-35b"),
-            key: env_or("RATTLE_AGENT_KEY", ""),
+            model: env_or("OPENRATTLE_MODEL", "qwythos-35b"),
+            key: env_or("OPENRATTLE_KEY", ""),
             system: env_or(
-                "RATTLE_AGENT_SYSTEM",
+                "OPENRATTLE_SYSTEM",
                 "You are a coding agent. You have two tools. `run <script>` runs a shell script through sh. `read <path>` shows a file. To call a tool, write a line `[call <id> <name> <arguments>]`, for example `[call c1 run ls]`. Each call's output comes back to you as `[result <id> exit <code>]` followed by the text it wrote. When the work is done, answer in plain text.",
             ),
         }
@@ -84,11 +84,11 @@ fn env_or(name: &str, fallback: &str) -> String {
     }
 }
 
-/// The endpoint from `RATTLE_AGENT_URL`, or the local default. The URL is
+/// The endpoint from `OPENRATTLE_URL`, or the local default. The URL is
 /// `http://host:port`; anything without the scheme falls back to the local
 /// default, since this module speaks plain HTTP only.
 fn endpoint_from_environment() -> (String, String) {
-    let url = env_or("RATTLE_AGENT_URL", "http://127.0.0.1:8080");
+    let url = env_or("OPENRATTLE_URL", "http://127.0.0.1:8080");
     split_url(&url)
 }
 

@@ -2,7 +2,12 @@ load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library")
 
 rattle_library(
     name = "agent",
-    proved = False,  # rung 1 of STRATEGY.md: proofs land with the proof loop, on the rig
+    proved = True,  # the proof pass: tool_loop and message carry proofs; FFI and network do not
+    unproved = [
+        "provider",  # the network boundary: rung 1 HTTP, its wire format is unproved
+        "session",   # the runtime loop: it reads the network's output, so its verdict follows provider
+        "spawn",     # fork/execvp/waitpid: the FFI boundary, proved by hand at rung 3
+    ],
     deps = ["@rattle//library/std", "@rattle-json//:json"],
 )
 

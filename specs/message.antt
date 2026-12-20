@@ -4,14 +4,20 @@
 -- The twin of src/message.rt's text_of, checked by the prebuilt antt against
 -- the monorepo's own libraries (rattle-fork): `antt check specs/message.antt`
 -- admits it. Rung 1 of the ladder — the contract speaks in AnTT, and the
--- checker accepts it against 264 imported modules (12,285 kernel items).
+-- checker accepts it.
+--
+-- The text a message shows lives in the MODEL world: a String's model is its
+-- list of bytes (`List ℕ`), which is what the generated constructors carry and
+-- what the .rt's `ensures` compares `result` against.
 
-from Prim.Native.String use String, ◌++◌
-from RattleGenerated.Prelude use List, [], ◌∷◌
-from Rattle.agent.types use Part, Text
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use List, [], ◌++◌, ◌∷◌
+-- The generated types module namespaces each type by the src file that
+-- declares it (`message-Part`); the hand twin in rattle-fork mirrors it.
+from Rattle.agent.types use message-Part as Part, Text
 
 -- the text a message shows: the concatenation of its Text parts, in order
-abbrev pub text_of : List Part → String
-text_of [] = ""
+abbrev pub text_of : List Part → List ℕ
+text_of [] = []
 text_of (Text s ∷ rest) = s ++ text_of rest
 text_of (_ ∷ rest) = text_of rest

@@ -6,10 +6,10 @@
 //! its tool calls as child processes, and feeds the results back — until
 //! it answers, or the budget runs out.
 //!
-//! The environment names the model's endpoint (`RATTLE_AGENT_URL`, the
-//! `RATTLE_AGENT_MODEL`, the `RATTLE_AGENT_KEY`, the `RATTLE_AGENT_SYSTEM`
+//! The environment names the model's endpoint (`OPENRATTLE_URL`, the
+//! `OPENRATTLE_MODEL`, the `OPENRATTLE_KEY`, the `OPENRATTLE_SYSTEM`
 //! prompt); see provider::Settings::from_environment for the defaults.
-//! `RATTLE_AGENT_BUDGET` names the turn budget (default 24).
+//! `OPENRATTLE_BUDGET` names the turn budget (default 24).
 
 #![targets("x86_64-linux")]
 
@@ -22,7 +22,7 @@ use std::string::String;
 #[unconfined]
 fn main() -> ExitCode {
     let settings = Settings::from_environment();
-    let budget = match std::env::var("RATTLE_AGENT_BUDGET") {
+    let budget = match std::env::var("OPENRATTLE_BUDGET") {
         Ok(text) => parse_usize(text.as_str()),
         Err(_) => 24,
     };

@@ -1,9 +1,9 @@
 # Copyright 2026
 # SPDX-License-Identifier: Apache-2.0
 
-"""The rattle-agent package: an early, unproved coding-agent experiment inspired by OpenCode."""
+"""The OpenRattle package: an early, unproved coding-agent experiment inspired by OpenCode."""
 
-module(name = "rattle-agent")
+module(name = "openrattle")
 
 bazel_dep(name = "rattle")
 bazel_dep(name = "rattle-json")

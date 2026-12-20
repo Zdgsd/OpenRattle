@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Renamed rattle-agent to **OpenRattle** (repo, module, package, env prefix OPENRATTLE_*). The rename is cosmetic; proof status is unchanged (still rung 1, proved = false).
+
 ### Added
 
 - `src/provider.rt` (rung 1): the network boundary — the OpenAI chat-completions wire in plain HTTP, `content_of` reads reply text, `tool_call_parts` reads tool calls, with a `[call ...]` text-dialect fallback for models without a tool wire.

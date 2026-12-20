@@ -33,7 +33,7 @@ pub struct Message {
 /// The text a message shows: the concatenation of its `Text` parts, in order.
 #[total]
 pub fn text_of(message: &Message) -> String
-    ensures { result ≡ specs.text_of message.parts.now }
+    ensures { result ≡ specs.text_of message.now.parts }
 {
     let mut out = String::new();
     let mut i = 0;

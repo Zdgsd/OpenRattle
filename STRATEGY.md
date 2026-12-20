@@ -1,4 +1,4 @@
-# rattle-agent — the port plan
+# OpenRattle — the port plan
 
 An independent experiment in building a coding agent in Rattle, inspired by the module
 boundaries and workflow of [OpenCode](https://github.com/anomalyco/opencode). It is not

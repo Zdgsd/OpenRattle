@@ -1,35 +1,41 @@
 -- Copyright 2026
 -- SPDX-License-Identifier: Apache-2.0
 
-from RattleGenerated.Prelude use Bool, List, [], ◌∷◌, false, true, leb
-from Rattle.agent.types use Part, Text, ToolCall
-from native.List use length
-from Prim.Native.Nat use Ordering, ◌-◌
-from Prim.Native.String use String, ◌++◌, compare
+-- The tool loop's twin, in the MODEL world: every String field is carried as
+-- its model (`List ℕ`, its bytes), which is what the compiler-generated types
+-- module carries and what the contracts compare against. Rung 1: the loop's
+-- shape is checked; the loop itself (process spawn) is the library gap that
+-- blocks rung 2 (STRATEGY.md).
 
--- The tool loop's dispatch table: which tools exist and what they accept.
--- Rung 1: the loop's shape is checked; the loop itself (process spawn) is
--- the library gap that blocks rung 2 (STRATEGY.md, session plan item 2).
+from RattleGenerated.Prelude use Bool, List, [], ◌++◌, ◌∷◌, cond, eqb, false, true, leb
+from Rattle.agent.types use message-Part as Part, Text, ToolCall
+from native.List use length
+from Prim.Native.Nat use ℕ, ◌-◌
+
+-- Structural equality over the model world: there is no `compare` on a list of
+-- bytes, so equality is ordinary structural recursion over `eqb`.
+pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same (_ ∷ _) [] = false
+same [] (_ ∷ _) = false
+same (x ∷ xs) (y ∷ ys) = cond (eqb x y) (same xs ys) false
 
 -- A tool call is dispatched iff its name appears in the dispatch table.
 -- This is the loop's first invariant: every call the model makes reaches a tool.
--- Strings compare through their `compare`: one match on its answer, the
--- library's own idiom (logic/guarantees/src/Calls.antt's `is_named`).
-pub dispatched : List String → String → Bool
-dispatched (tool ∷ tools) name =
-  elim (compare tool name) [ Ordering.eq ↦ true | _ ↦ dispatched tools name ]
+pub dispatched : List (List ℕ) → List ℕ → Bool
+dispatched (tool ∷ tools) name = cond (same tool name) true (dispatched tools name)
 dispatched [] _ = false
 
 -- A head tool call reaches a tool in the table. (The loop's dispatch step.)
-pub dispatches : List Part → List String → Bool
+pub dispatches : List Part → List (List ℕ) → Bool
 dispatches (ToolCall name _ _ ∷ _) tools = dispatched tools name
 dispatches (_ ∷ rest) tools = dispatches rest tools
 dispatches [] _ = false
 
 -- The text a message shows: the concatenation of its Text parts, in order.
 -- (The message layer's twin, restated here so the loop's file is self-contained.)
-abbrev pub text_of : List Part → String
-text_of [] = ""
+abbrev pub text_of : List Part → List ℕ
+text_of [] = []
 text_of (Text s ∷ rest) = s ++ text_of rest
 text_of (_ ∷ rest) = text_of rest
 
@@ -39,13 +45,13 @@ text_of (_ ∷ rest) = text_of rest
 -- library's own removal shape (Vec::remove in alloc, over a list here); the
 -- twin states what the .rt's `complete` encodes — the id is found in the
 -- pending list, or the completion is refused.
-abbrev pub remove_first : String → List String → List String
+abbrev pub remove_first : List ℕ → List (List ℕ) → List (List ℕ)
 remove_first id [] = []
 remove_first id (head ∷ rest) =
-  elim (compare id head) [ Ordering.eq ↦ rest | _ ↦ head ∷ remove_first id rest ]
+  cond (same id head) rest (head ∷ remove_first id rest)
 
 -- Completing an id shortens the pending list by at most one: a completion
 -- never adds a pending call, and when the id is pending the list shrinks by
 -- exactly one (the `leb` bound holds with equality on that path).
-pub completes : String → List String → Bool
+pub completes : List ℕ → List (List ℕ) → Bool
 completes id pending = leb (length (remove_first id pending)) (length pending - 1)
