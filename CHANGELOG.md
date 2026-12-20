@@ -10,10 +10,16 @@ All notable changes to OpenRattle are documented here. The format follows [Keep 
 - Contributor guidance for human contributors and coding agents.
 - Pull-request and issue templates for bugs, feature proposals and proof gaps.
 - Code of conduct and security policy.
+- The message model (Role, Part, Message) and text extraction helper.
+- The provider HTTP boundary, session runtime and terminal REPL.
+- A Linux process-spawn prototype used by the runtime, with the FFI boundary still unproved.
+- Initial AnTT files for message, spawn and tool-loop declarations.
 
 ### Changed
 
+- Renamed rattle-agent to OpenRattle, including the repository, module, package and OPENRATTLE environment-variable prefix.
 - Clarified that OpenRattle is an independent coding-agent experiment, distinct from the Open Rattle community language fork and unrelated to OpenCode's maintainers.
 - Corrected the documented implementation status: the REPL and session loop run, while the package and REPL binary remain unproved.
 - Distinguished checker-admitted AnTT declarations from implementation-level proof claims.
 - Documented the current shell execution boundary and missing sandbox/approval controls.
+- Replaced the stale port-plan wording with the current architecture, staged roadmap and verification rules.
