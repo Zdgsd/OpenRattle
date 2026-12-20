@@ -1,7 +1,7 @@
 name: Proof or invariant gap
 description: Report a missing invariant, weak specification or unclear proof boundary.
 title: "proof: "
-labels: ["formal-methods", "help wanted"]
+labels: ["help wanted"]
 body:
   - type: textarea
     id: property
