@@ -1,0 +1,38 @@
+name: Proof or invariant gap
+description: Report a missing invariant, weak specification or unclear proof boundary.
+title: "proof: "
+labels: ["formal-methods", "help wanted"]
+body:
+  - type: textarea
+    id: property
+    attributes:
+      label: Intended property
+      description: State the property precisely, including quantifiers or state conditions where relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: implementation
+    attributes:
+      label: Relevant implementation
+      description: Paths, functions and the behavior that should satisfy the property.
+    validations:
+      required: true
+  - type: textarea
+    id: current_spec
+    attributes:
+      label: Current specification or proof
+      description: Link the AnTT declaration, Rattle contract, checker output or proof obligation.
+    validations:
+      required: true
+  - type: textarea
+    id: counterexample
+    attributes:
+      label: Counterexample or missing case
+      description: Give an input/state transition that violates the property, or explain what the current statement omits.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence and assumptions
+      description: Exact checker command/output, holes, axioms, pinned source revision and any external assumptions.

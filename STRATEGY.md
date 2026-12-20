@@ -1,63 +1,96 @@
-# OpenRattle — the port plan
+# Architecture and verification strategy
 
-An independent experiment in building a coding agent in Rattle, inspired by the module
-boundaries and workflow of [OpenCode](https://github.com/anomalyco/opencode). It is not
-an official port and is not affiliated with or endorsed by the OpenCode maintainers.
+OpenRattle is a coding-agent experiment built with Rattle. This document describes the architecture and the rules used to decide what can be claimed about it. For ordered work and acceptance gates, see [ROADMAP.md](ROADMAP.md).
 
-The goal is to make proof status explicit module by module. A status label is not itself
-a proof: this repository currently marks the package unproved, and the runtime tool loop
-has not been implemented.
+## Product thesis
 
-## The target
+Model output is probabilistic. The program that interprets and executes that output does not have to be equally ambiguous.
 
-opencode's agent, taken from its real package structure:
+OpenRattle puts a pure control layer between the model and external effects. That layer should decide which tools exist, whether calls are valid and authorized, which result belongs to which call, and when work must stop. Rattle contracts and AnTT proofs are candidates for making those decisions explicit and checkable.
 
-| opencode package   | Rattle module | What it is                                            |
-|--------------------|---------------|-------------------------------------------------------|
-| `schema`/`protocol`| `message`     | Messages, parts, tool calls — the agent's vocabulary  |
-| `ai`               | `provider`    | Provider API calls (HTTP, streaming)                  |
-| `core`             | `tool-loop`   | The agent loop: dispatch tools, feed results back     |
-| `tui`              | `tui`         | The terminal UI (may stay unproved forever)           |
+The expected benefit is narrower than "AI code is correct": reduce failures caused by agent orchestration and control logic. Whether this improves end-to-end coding outcomes is an empirical question.
 
-## The four-rung ladder
+## System shape
 
-| Rung             | What                                                                                     | Stop here when                                        |
-|------------------|------------------------------------------------------------------------------------------|-------------------------------------------------------|
-| 0. FFI shim      | Call the Rust crate as-is; contract is an axiom; `proved = False`                        | The crate is stable, large, or not worth porting      |
-| 1. Dialect port  | Copy as `.rs`; compiles and runs today, unproved, with ordinary verdicts                 | You want it in Rattle now, with fast code             |
-| 2. Contracts     | Rename to `.rt`, add `ensures`/`requires`; generated proofs cover safe code              | Behaviour matters beyond its tests                    |
-| 3. Full proofs   | `specs/` + `proofs/`, invariants and lemmas; `proved = true`                             | It is core — anything a million runs pass through     |
+~~~text
+Provider HTTP
+    |
+    v
+Message parsing and normalization
+    |
+    v
+Pure control state machine
+    |
+    v
+Permission and approval policy
+    |
+    v
+External executor
+    |
+    v
+Result validation and state transition
+    |
+    +------> Provider
+~~~
 
-The intended path is rung by rung, **module by module**. The pure tool-loop state machine
-is a candidate for strong specifications and proofs; process, provider and TUI boundaries
-may remain partly or entirely unproved. That is a target, not the current state.
+The provider and executor are effectful boundaries. The state machine should remain pure so its behavior can be reasoned about independently.
 
-## What the agent needs first (the library gaps)
+## Current modules
 
-The standard library lacks what an agent runs on. Port in this order:
+| Module | Responsibility | Current boundary |
+|---|---|---|
+| src/message.rt | Message roles, parts and text extraction | Rattle implementation; an AnTT twin exists and is checker-admitted. |
+| src/tool_loop.rt | Tool lookup, dispatch, pending call IDs, completion, budget counter | Pure Rattle implementation; full invariant proof and complete model are not done. |
+| src/spawn.rt | Linux child process execution and wait-status handling | FFI / OS boundary; prototype, not a sandbox. |
+| src/provider.rt | HTTP request and provider response parsing | Network and protocol boundary; prototype. |
+| src/session.rt | Conversation loop connecting provider, state machine and process runner | Runtime orchestration; unproved boundary. |
+| src/main.rt | Terminal REPL and environment configuration | User-facing entry point; REPL binary is configured unproved. |
 
-| Need           | Rung | Why                                                                    |
-|----------------|------|------------------------------------------------------------------------|
-| JSON parse/emit| 2    | Small and pure; every provider-API call passes through it. **Done: rattle-json.** |
-| Process spawn  | 1    | The tool loop runs tools as processes; `library/std` cannot spawn today |
-| HTTP client    | 1→2  | Needs sockets; `os::linux` has no `mmap` or `io_uring` yet             |
-| TTY / raw mode | 0–1  | The TUI may stay unproved forever                                      |
+The default tool registry currently offers run and read. run invokes sh -c; it can execute arbitrary commands with the permissions of the process. This is not safe isolation.
 
-## Proof status
+## Verification levels
 
-`rattle-pm proof-status` currently reads the declarations in `rattle.toml`; it does not
-re-run AnTT or independently certify dependencies. `rattle-pm check` runs the checker
-over the local AnTT files and records a receipt. Those checks do not prove that the
-corresponding runtime implementation is correct.
+Use these terms precisely. They describe different evidence and are not interchangeable.
 
-Keep the package marked unproved until the actual obligations are discharged and the
-implementation-to-specification relationship is established.
+| Level | Meaning | What it does not mean |
+|---|---|---|
+| Source exists | The module is present in the repository. | It compiles or behaves correctly. |
+| Compiles / runs | The relevant build or smoke test succeeded. | The behavior is formally established. |
+| Tests pass | The stated tests pass for the tested inputs. | All inputs or schedules are covered. |
+| AnTT declarations admitted | AnTT accepted the listed declarations in the checked files. | The Rattle implementation satisfies them or that they express the user's intent. |
+| Rattle verdict | The compiler's configured proof obligations passed for the target being built, under the compiler's documented trusted base and exclusions. | Every module, binary, dependency, provider or OS effect is covered. |
+| Independently reproduced | Another clean environment reran the same checks against pinned inputs. | The checker, compiler, specification or environment is infallible. |
 
-## Session plan
+The repository currently records nine admitted AnTT declarations across message.antt, spawn.antt and tool-loop.antt, with no rejected declarations or holes in that recorded run. That is useful evidence about those files. It is not an implementation-level proof of the whole agent.
 
-1. **Message model** — `Role`, `Part`, `Message` and `text_of`; AnTT declarations are checked, but the package remains unproved. Done.
-2. **Process-spawn prototype** — `src/spawn.rt` sketches Linux `fork`/`execvp`/`waitpid` behind an explicit `partial`/`unconfined` boundary. Done, and now used by the runtime.
-3. **Tool loop** — the pure state machine with call/result invariants and bounded termination, `src/tool-loop.rt`. Done.
-4. **Provider + runtime + REPL** — `src/provider.rt` (HTTP, rung 1), `src/session.rt` (`user_turn`), and the `repl` binary. Done, verified against a live local model.
-5. **Proof pass, rung 2→3** — the tool loop's four invariants are stated in `specs/tool-loop.antt` but not yet proved of the Rattle code. This is the next rung.
-6. **tui (rung 0–1)** — optional terminal interface; it may remain unproved.
+The top-level package manifest remains proved = false. The repl binary is configured unproved. BUILD.bazel also explicitly excludes provider, session and spawn from the library's proof set. Keep these boundaries visible.
+
+## Core invariants to establish
+
+The first target is the control state machine, not the model or terminal UI.
+
+1. A tool is executable only if it is registered and authorized.
+2. Call identifiers are non-empty and unique in the relevant outstanding-call scope.
+3. A result can only complete its matching outstanding call.
+4. A call can complete at most once.
+5. A denied, unknown, malformed or stale call cannot reach the executor.
+6. Budget limits are enforced before accepting and executing each call, including within a batch.
+7. Every accepted transition preserves the state invariants.
+
+The current code is a foundation, not proof that these properties all hold. In particular, duplicate-ID behavior must be defined, and the budget must be enforced for each call in a batch rather than only before the next model round.
+
+## Proof discipline
+
+- Put the property in a contract or a specification before claiming it.
+- Make the relationship between the Rattle implementation and AnTT model explicit. A separately admitted model does not automatically establish the implementation.
+- Run negative controls: intentionally remove or weaken an invariant and confirm that the relevant test or proof fails.
+- Record exact commands, tool versions, source revisions, output, holes, axioms and exclusions.
+- A checker run with holes allowed is exploratory evidence, not proof completion.
+- Never weaken a contract solely to get a green build.
+- Keep proved = false until the package-level and binary-level claims are justified by the actual compiler verdict and documented scope.
+
+## External trust boundaries
+
+The model, provider API, response parser, process runner, shell, filesystem, Linux kernel, build system, compiler frontend and any foreign functions are not magically verified by the existence of AnTT files. Each boundary must be documented, constrained and tested.
+
+A proof that a control function follows its contract does not establish that the contract captures the user's goal. A proof does not make a hostile shell command harmless. A successful model response does not authorize a tool call. These distinctions guide the roadmap.

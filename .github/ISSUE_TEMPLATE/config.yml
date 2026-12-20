@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Project roadmap and contribution guide
+    url: https://github.com/Zdgsd/OpenRattle/blob/main/ROADMAP.md
+    about: Read current priorities, acceptance gates and contribution rules before opening a broad proposal.

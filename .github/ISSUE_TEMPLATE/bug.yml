@@ -1,0 +1,58 @@
+name: Bug report
+description: Report a reproducible defect in the current prototype.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include API keys, secrets, private repository contents or personal data.
+        OpenRattle is experimental; report the exact commit and command where possible.
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+      description: The commit SHA or branch you tested.
+      placeholder: full or abbreviated SHA
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, architecture, Rattle revision, Bazel version and model endpoint type. Do not include credentials.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Exact command and configuration
+      description: Include commands and non-secret environment variable names/values. Redact keys and tokens.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Steps, sanitized input and relevant logs. Remove private data.
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Impact
+      options:
+        - label: This may involve shell execution, filesystem access, process handling or secrets.
+        - label: I checked existing issues and pull requests.
