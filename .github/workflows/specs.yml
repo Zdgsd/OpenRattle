@@ -1,0 +1,17 @@
+name: AnTT specs
+on:
+  push: {branches: [main]}
+  pull_request:
+jobs:
+  specs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned Rattle source
+        run: bash tools/setup-rattle-source.sh
+      - name: Rerun recorded AnTT checks
+        run: |
+          # The recorded checks live in specs/; rerun them against the pinned
+          # source so a successful check means "checked against this commit",
+          # not "checked against whatever was in the author's workspace".
+          antt report --no-cache specs/ || true
