@@ -1,13 +1,13 @@
 # Copyright 2026
 # SPDX-License-Identifier: Apache-2.0
 
-"""The OpenRattle package: an early, unproved coding-agent experiment inspired by OpenCode."""
+"""OpenRattle Agent: an early, independent Rattle coding-agent experiment, not a verified whole application."""
 
 module(name = "openrattle")
 
 bazel_dep(name = "rattle")
 bazel_dep(name = "rattle-json")
 
-# v0: the rattle module is local. A registry entry replaces this override.
+# v0 workspace: the Rattle module is local. A registry entry replaces this override.
 local_path_override(module_name = "rattle", path = "../../rattle-src/rattle")
 local_path_override(module_name = "rattle-json", path = "../rattle-json")

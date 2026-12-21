@@ -1,0 +1,173 @@
+# OpenRattle roadmap
+
+This roadmap is ordered by dependency, not by calendar date. A later phase should not be treated as complete because an earlier phase has a working demo. Each milestone has an acceptance gate.
+
+## Product direction
+
+OpenRattle is a coding agent built with Rattle. Its differentiator is not that the model is infallible or that every part of the program is already verified. The aim is to make the deterministic control plane explicit, testable and progressively machine-checkable.
+
+The research question is whether those guarantees measurably reduce specific agent failures: invalid tool execution, confused call/result pairing, duplicate execution, budget overruns and unsafe approval transitions.
+
+## Status key
+
+- **Done:** present in the repository and described accurately below.
+- **In progress:** implementation or reproducibility work exists, but the acceptance gate is not complete.
+- **Planned:** not implemented yet.
+- **Research:** requires design or empirical evidence before a commitment.
+
+## Phase 0 — Runnable skeleton
+
+**Status: prototype exists.**
+
+- [x] Message types and text extraction.
+- [x] A pure tool-loop module with tool lookup, dispatch, pending call IDs, completion and a turn counter.
+- [x] Linux process-spawn prototype using FFI.
+- [x] HTTP provider boundary and session loop.
+- [x] Terminal REPL.
+- [x] Smoke test against a local model, including text response, shell execution, file read and a multi-turn conversation.
+
+**Gate:** a maintainer can reproduce the smoke test from a clean checkout. The current repository still has local Bazel overrides; this gate is not complete.
+
+## Phase 1 — Reproducible development and evidence
+
+**Status: in progress.**
+
+- [ ] Make source and checker setup work from a fresh checkout without undocumented sibling directories.
+- [ ] Pin the Rattle source revision and AnTT checker artifact used by CI.
+- [ ] Verify downloaded checker artifacts by SHA-256 before execution.
+- [ ] Run the same AnTT checks locally and in CI.
+- [ ] Emit a machine-readable check record with checker identity, source revision, files, admitted declarations, rejected declarations, holes, flags and exit status.
+- [ ] Fail CI when an expected declaration is rejected, an unexpected hole appears, or a command fails.
+- [ ] Keep checker admission, compiler verdicts, process exit codes and signed attestations as separate status types.
+
+**Acceptance gate:** a contributor can clone the repository, run the documented command, and reproduce the recorded check against the same pinned inputs. Deliberately breaking a specification makes CI fail. The report states what it did not prove.
+
+Related work: [PR #3 — reproducible AnTT checks](https://github.com/Zdgsd/OpenRattle/pull/3).
+
+## Phase 2 — Specify and verify the tool-call state machine
+
+**Status: implementation exists; complete specification and proof are planned.**
+
+The core should be a pure state machine. It should not perform network, filesystem or process I/O.
+
+Required properties:
+
+1. **Known tools only:** an unknown name cannot produce a runnable dispatch.
+2. **Unique call identity:** duplicate or empty call IDs are rejected within a turn and while calls remain outstanding.
+3. **Exact result matching:** a result is accepted only for an outstanding call with the same identifier.
+4. **Single completion:** once completed, an identifier cannot complete again.
+5. **Bounded work:** the budget is checked before accepting each call and before starting each model round. A batch larger than the remaining budget is rejected or truncated by a documented policy; it must not silently overrun.
+6. **Authorization:** a known tool is not automatically an authorized tool. Policy denial must not reach the runner.
+7. **Terminal states:** success, refusal, tool failure, model failure and budget exhaustion have explicit, non-ambiguous transitions.
+
+The current implementation has useful pieces, but these cases still need work. In particular, the session checks the budget before asking the model for a round; it does not yet establish that a multi-call response cannot exceed the remaining budget. Duplicate call-ID policy also needs to be explicit.
+
+Work:
+
+- [ ] Write a state-transition table covering every accepted and rejected transition.
+- [ ] Define behavior for empty IDs, duplicate IDs, unknown tools, denied tools, late results, duplicate results, missing results, tool failures and oversized batches.
+- [ ] Make the AnTT model cover the complete state, not only tool-name membership and a list-removal property.
+- [ ] Connect the Rattle implementation's contracts to the intended state-machine properties.
+- [ ] Add positive tests and negative controls for every invariant.
+- [ ] Prove the required obligations with no unexpected holes or axioms.
+- [ ] Keep the package and REPL status unproved until the actual compiler verdict and implementation-to-contract relationship justify a stronger claim.
+
+**Acceptance gate:** a reviewer can map every invariant to (a) a Rattle contract, (b) a checked proof obligation, and (c) a failing negative test when the invariant is intentionally broken.
+
+Related work: [issue #1 — core tool-call state machine](https://github.com/Zdgsd/OpenRattle/issues/1).
+
+## Phase 3 — Permission and execution boundary
+
+**Status: planned. Do this before expanding shell capabilities.**
+
+A formally specified dispatcher is not a sandbox. Rattle does not automatically make an external command safe.
+
+- [ ] Separate tool registration from authorization.
+- [ ] Add explicit per-tool capabilities and default-deny behavior.
+- [ ] Require human approval for high-impact operations.
+- [ ] Bind approval to the exact command, arguments, working directory and relevant file changes; edits after approval require fresh approval.
+- [ ] Confine filesystem access to an explicit workspace root, including symlink and path-traversal handling.
+- [ ] Avoid sh -c for ordinary tools; prefer structured argv and narrowly scoped executables.
+- [ ] Make shell use an explicit capability with a visible risk boundary.
+- [ ] Filter environment variables and prevent accidental secret disclosure.
+- [ ] Add process timeouts, output limits, cancellation and reliable child reaping.
+- [ ] Record tool request, authorization decision, execution identity and result separately.
+
+**Acceptance gate:** tests demonstrate that unregistered, denied, path-escaping, expired-approval and over-budget actions do not execute. The documentation accurately states which operating-system protections are still outside the program's guarantees.
+
+## Phase 4 — Coding workspace
+
+**Status: planned.**
+
+Build coding-agent features on top of the policy and execution boundary:
+
+- [ ] Workspace discovery and repository status.
+- [ ] File listing and bounded file reads.
+- [ ] Structured patch generation and application.
+- [ ] Diff preview before approval.
+- [ ] Atomic writes, backup or rollback behavior, and conflict detection.
+- [ ] Explicit test/build command execution.
+- [ ] Git diff and status summaries.
+- [ ] Multi-file task plans with per-step completion records.
+
+**Acceptance gate:** a change is reviewable before it is applied, approval is bound to the exact patch, failed application leaves the workspace recoverable, and the agent reports the actual resulting diff.
+
+## Phase 5 — Provider and protocol hardening
+
+**Status: planned.**
+
+- [ ] Define a provider-neutral request and response model.
+- [ ] Support structured tool-call payloads without relying on a text annotation fallback.
+- [ ] Add streaming with explicit partial-message and cancellation states.
+- [ ] Test malformed JSON, duplicate IDs, partial responses, provider timeouts and retry behavior.
+- [ ] Keep provider parsing outside the verified core where possible; verify the validated data passed into the state machine.
+- [ ] Make tool-call handling deterministic for a fixed provider response.
+
+**Acceptance gate:** protocol tests cover malformed and adversarial responses, and no provider response can bypass the pure dispatcher or authorization gate.
+
+## Phase 6 — Terminal experience
+
+**Status: research / later.**
+
+- [ ] Interactive TUI with task history and tool-call visibility.
+- [ ] Diff review and approval interface.
+- [ ] Clear display of proof status, assumptions and unverified boundaries.
+- [ ] Session resume and cancellation.
+
+The UI may remain partly or entirely outside the verified core. It must never display a stronger verification claim than the underlying evidence supports.
+
+## Phase 7 — Evaluation and error-rate research
+
+**Status: planned.**
+
+A lower error rate is a claim that needs an evaluation, not a slogan.
+
+Build a fixed benchmark with versioned tasks and expected outcomes. Compare OpenRattle to a clearly identified baseline using the same model, prompts, repository snapshots, tool permissions and resource limits.
+
+Track at least:
+
+- task success and regression rate;
+- invalid or unauthorized tool attempts;
+- mismatched, duplicate or late tool results;
+- budget overruns;
+- failed or partial file edits;
+- build/test failures after edits;
+- proof-check outcomes and unresolved holes;
+- human interventions and recovery success.
+
+Report sample size, task mix, model/version, configuration and raw failure categories. Separate errors prevented by deterministic code from errors merely caught by tests or a human reviewer.
+
+**Acceptance gate:** publish reproducible benchmark scripts and raw results. Do not claim that AnTT reduces coding errors until results support that specific claim.
+
+## Non-goals
+
+- Reimplement every OpenCode feature for feature.
+- Claim that a language, compiler, model or proof assistant is bug-free.
+- Treat a manifest flag, badge, successful process exit or admitted AnTT declaration as a proof certificate.
+- Execute arbitrary model-generated shell commands in a production or sensitive workspace.
+- Claim that a proof validates the user's intent or the adequacy of a specification.
+- Hide FFI, OS, provider, build-system or other trusted assumptions.
+
+## Propose a roadmap change
+
+Open an issue with the problem, the boundary it affects, a small testable proposal, relevant invariants and how success would be demonstrated. A roadmap item is not accepted merely because a model can generate a plausible implementation.
