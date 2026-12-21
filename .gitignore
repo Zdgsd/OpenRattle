@@ -6,3 +6,6 @@ bazel-*
 
 # python
 __pycache__/
+
+# CI-local evidence artifact
+evidence-record.json

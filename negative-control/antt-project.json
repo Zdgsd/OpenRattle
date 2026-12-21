@@ -1,0 +1,12 @@
+{
+  "name": "NegativeControl",
+  "src": ".",
+  "mounts": {
+    "Rattle": "../../rattle-fork/rattle/library",
+    "RattleGenerated": "../../rattle-fork/rattle/logic/generated",
+    "RattleSpecs": "../../rattle-fork/rattle/logic/specs",
+    "native": "../../rattle-fork/antt/lib/native",
+    "std": "../../rattle-fork/antt/lib"
+  },
+  "native-extensions": ["nat", "char", "string", "list"]
+}

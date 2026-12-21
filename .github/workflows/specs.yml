@@ -7,11 +7,56 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Fetch pinned Rattle source
+        # Clones anthropics/rattle at the pinned full SHA (public, no
+        # credentials), overlays the five wiring files the pinned commit does
+        # not carry, and fetches the pinned rattle-json for the Bazel layout.
         run: bash tools/setup-rattle-source.sh
-      - name: Rerun recorded AnTT checks
+
+      - name: Cache the checker build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/rattle-agent-src/rattle/antt/target
+            ~/.cargo/registry
+          key: antt-${{ runner.os }}-${{ hashFiles('tools/setup-rattle-source.sh') }}-v1
+          restore-keys: antt-${{ runner.os }}-v1
+
+      - name: Build the AnTT checker from the pinned source
+        # anthropics/rattle publishes no releases or tags, so the source build
+        # is the official distribution. The toolchain is pinned in
+        # antt/rust-toolchain.toml (nightly-2026-08-15); rustup reads it.
         run: |
-          # The recorded checks live in specs/; rerun them against the pinned
-          # source so a successful check means "checked against this commit",
-          # not "checked against whatever was in the author's workspace".
-          antt report --no-cache specs/ || true
+          cd "$HOME/.cache/rattle-agent-src/rattle/antt"
+          cargo build --release -p antt
+
+      - name: Run the specs gate (checks + negative control + evidence)
+        # No `|| true`: a missing checker, a failed check, a rejected
+        # declaration, an unexpected hole or a malformed report fails CI.
+        # The negative-control files must be REJECTED; if the checker ever
+        # admitted them, the gate fails.
+        env:
+          EVIDENCE_OUT: evidence-record.json
+        run: ANTTPATH="$HOME/.cache/rattle-agent-src/rattle/antt/target/release/antt" bash tools/check-specs.sh
+
+      - name: Negative-control failure demo
+        # The acceptance gate demands one passing run AND one negative-control
+        # failure. Mutate a valid spec into a type-broken one, rerun the gate,
+        # and require it to fail; then restore. The mutation keeps its imports
+        # so the gate fails on the type error, not on a scope error.
+        run: |
+          cp specs/message.antt /tmp/message-orig.antt
+          printf 'from RattleGenerated.Prelude use Bool, []\npub broken : Bool\nbroken = []\n' > specs/message.antt
+          if ANTTPATH="$HOME/.cache/rattle-agent-src/rattle/antt/target/release/antt" bash tools/check-specs.sh; then
+            echo "error: gate passed an intentionally invalid spec" >&2
+            exit 1
+          fi
+          echo "negative control: gate failed on the invalid spec, as required"
+          cp /tmp/message-orig.antt specs/message.antt
+
+      - name: Upload the evidence record
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-record
+          path: evidence-record.json

@@ -1,0 +1,8 @@
+-- Copyright 2026
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Invalid: an unsolved hole. Must be reported as a hole, not admitted.
+from Prim.Native.Nat use ℕ
+
+pub holey : ℕ
+holey = ?x
