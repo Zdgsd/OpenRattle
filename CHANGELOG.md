@@ -6,6 +6,7 @@ All notable changes to OpenRattle are documented here. The format follows [Keep 
 
 ### Added
 
+- The rounded R/terminal/rattle brand icon and a branded README header.
 - A staged roadmap with explicit acceptance gates for reproducibility, state-machine proofs, execution safety, coding workflows and evaluation.
 - Contributor guidance for human contributors and coding agents.
 - Pull-request and issue templates for bugs, feature proposals and proof gaps.
