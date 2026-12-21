@@ -10,7 +10,7 @@
 //! (benchmark/), not this file's.
 
 use crate::provider::{Host, Settings};
-use crate::session::{self, Runtime, TurnEnd};
+use crate::session::{self, Control, Runtime, TurnEnd};
 use crate::tool_loop::{Loop, Tool, Verdict};
 use std::string::String;
 
@@ -151,7 +151,30 @@ fn provider_failure_ends_turn_failure()
         key: String::from(""),
         system: String::from(""),
     };
-    let mut r = Runtime::new(settings, session::default_tools(), 4);
+    let mut r = Runtime::new(settings, session::default_tools(), 4, Control::Controlled);
+    match r.user_turn("hello") {
+        Err(_) => {}
+        Ok(_) => assert!(false),
+    }
+    match r.end {
+        Some(TurnEnd::Failure) => {}
+        _ => assert!(false),
+    }
+}
+
+/// The conventional arm builds: `Runtime::new` takes a `Control`, and the
+/// `Conventional` arm is a distinct value — the baseline is a real arm of
+/// the session, not a flag the machine reads. This test pins that both
+/// arms construct and that the failure path records `Failure` in either.
+#[test]
+fn conventional_arm_constructs() {
+    let settings = Settings {
+        host: Host { host: String::from("127.0.0.1"), port: String::from("1") },
+        model: String::from("m"),
+        key: String::from(""),
+        system: String::from(""),
+    };
+    let mut r = Runtime::new(settings, session::default_tools(), 4, Control::Conventional);
     match r.user_turn("hello") {
         Err(_) => {}
         Ok(_) => assert!(false),

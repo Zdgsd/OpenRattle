@@ -25,13 +25,14 @@
 //! and no signal path reaches `user_turn`; it is an open obligation, not
 //! claimed.
 
-use std::io;
+use std::fs;
+use std::io::{self, Write};
 use std::string::String;
 
 use crate::message::{Message, Part, Role};
 use crate::provider::{self, Settings};
 use crate::spawn;
-use crate::tool_loop::{Loop, Tool, Verdict};
+use crate::tool_loop::{Loop, Pending, Tool, Verdict};
 
 /// The tools the agent knows. `run` executes a script through `sh`; `read`
 /// shows a file. Both fit `spawn`'s shape — a program, arguments as argv —
@@ -58,22 +59,59 @@ pub enum TurnEnd {
     Failure,
 }
 
+/// Which control plane a runtime enforces — the benchmark's one variable
+/// (benchmark/README.md). `Controlled` is OpenRattle's P1 machine: empty,
+/// duplicate and unknown calls are refused, the budget is checked before
+/// every individual call, and `complete`'s boolean is reported. `Conventional`
+/// is the baseline a conventional coding agent has: the model's calls execute
+/// as they arrive, the budget is checked only between model rounds, a spawn
+/// failure ends the turn leaving the call pending, and `complete`'s boolean
+/// is ignored. Same binary, same model, same tools, same prompt — the only
+/// difference is the control plane.
+#[derive(Drop)]
+pub enum Control {
+    Controlled,
+    Conventional,
+}
+
+impl Control {
+    /// `OPENRATTLE_CONTROL` selects the arm: `conventional` builds the
+    /// baseline, anything else (including unset) builds `Controlled`.
+    pub fn from_environment() -> Control {
+        match std::env::var("OPENRATTLE_CONTROL") {
+            Ok(text) => {
+                if text == "conventional" {
+                    Control::Conventional
+                } else {
+                    Control::Controlled
+                }
+            }
+            Err(_) => Control::Controlled,
+        }
+    }
+}
+
 /// The running agent: its settings, its tool loop, its conversation, and
 /// how its last turn ended. One `Runtime` is one session; the history grows
-/// until the session ends. `end` is `None` before the first turn.
+/// until the session ends. `end` is `None` before the first turn. `control`
+/// picks the arm (see `Control`); `trace` collects the JSONL the benchmark
+/// harness reads (one line per tool call, usage and turn end), appended
+/// while the turn runs and written out by the caller.
 #[derive(Drop)]
 pub struct Runtime {
     pub settings: Settings,
     pub machine: Loop,
     pub history: Vec<Message>,
     pub end: Option<TurnEnd>,
+    pub control: Control,
+    pub trace: Vec<String>,
 }
 
 impl Runtime {
     /// A new session over `tools`, with a budget of `budget` tool turns in
-    /// total and an empty conversation.
-    pub fn new(settings: Settings, tools: Vec<Tool>, budget: usize) -> Runtime {
-        Runtime { settings, machine: Loop::new(tools, budget), history: Vec::new(), end: None }
+    /// total, an empty conversation, and `control` as its control plane.
+    pub fn new(settings: Settings, tools: Vec<Tool>, budget: usize, control: Control) -> Runtime {
+        Runtime { settings, machine: Loop::new(tools, budget), history: Vec::new(), end: None, control, trace: Vec::new() }
     }
 
     /// One user turn, all the way to an answer: the prompt joins the
@@ -82,19 +120,33 @@ impl Runtime {
     /// budget is spent. The answer is the model's last text, or `""` when
     /// the budget ran out first. How the turn ended is recorded in
     /// `self.end`.
+    ///
+    /// The batch is run differently per arm (`Control`, above). The
+    /// `Controlled` arm checks the budget before EVERY individual call and
+    /// asks the machine for each verdict, so empty, duplicate and unknown
+    /// calls are refused and an oversized batch is cut. The `Conventional`
+    /// arm runs every call it is given: the budget is checked only between
+    /// model rounds (the `while` below), a spawn failure ends the turn
+    /// leaving its call pending, and `complete`'s boolean is ignored. Every
+    /// call, verdict and usage is recorded in `self.trace` (JSONL) for the
+    /// benchmark harness.
     #[partial]
     #[unconfined]
     pub fn user_turn(&mut self, prompt: &str) -> io::Result<String> {
         self.history.push(Message { role: Role::User, parts: vec![Part::Text(String::from(prompt))] });
         let mut last_text = String::new();
+        let mut round = 0;
         while !self.machine.over_budget() {
             let reply = match provider::chat(&self.settings, &self.history) {
                 Ok(reply) => reply,
                 Err(error) => {
                     self.end = Some(TurnEnd::Failure);
+                    self.trace.push(trace_end("failure"));
                     return Err(error);
                 }
             };
+            let usage = provider::usage_of(&reply);
+            self.trace.push(trace_usage(round, usage));
             let text = provider::content_of(&reply);
             let calls = provider::tool_call_parts(&reply);
 
@@ -123,119 +175,265 @@ impl Runtime {
 
             if calls.len() == 0 {
                 self.end = Some(TurnEnd::Answered);
+                self.trace.push(trace_end("answered"));
                 return Ok(last_text);
             }
 
-            // Run every call the model made, in order. Each served call's
-            // result joins the conversation as a tool message; each refused
-            // call says why it was refused.
-            //
-            // The budget is checked before EVERY individual call, not only
-            // before the next model round: an oversized batch is cut at the
-            // budget, and the cut ends the turn as `BudgetExhausted`. The
-            // loop's `turn` requires there is room (`spent < budget`), so
-            // this check is what keeps the requires honest.
-            let mut index = 0;
-            let mut cut = false;
-            while index < calls.len() {
-                if self.machine.over_budget() {
-                    cut = true;
-                    break;
-                }
-                let id = calls[index].id.clone();
-                let name = calls[index].name.clone();
-                let arguments = calls[index].arguments.clone();
-                let verdict = self.machine.turn(&id, &name, &arguments);
-                match verdict {
-                    Verdict::Run { id: call_id, program, arguments: script } => {
-                        // The child's argv: `sh` takes `-c` and its script, so
-                        // its arguments are exactly those two; every other
-                        // program takes the arguments as whitespace-separated
-                        // words. Rung 1 has no quoting — a script with spaces
-                        // inside one word must quote them the way `sh` would.
-                        let mut arguments: Vec<&str> = Vec::new();
-                        if program.as_str() == "sh" {
-                            arguments.push("-c");
-                            arguments.push(script.as_str());
-                        } else {
-                            for word in script.split_whitespace() {
-                                arguments.push(word);
+            match self.control {
+                Control::Controlled => {
+                    // Run every call the model made, in order, through the
+                    // machine. Each served call's result joins the
+                    // conversation as a tool message; each refused call
+                    // says why it was refused.
+                    //
+                    // The budget is checked before EVERY individual call,
+                    // not only before the next model round: an oversized
+                    // batch is cut at the budget, and the cut ends the turn
+                    // as `BudgetExhausted`. The loop's `turn` requires there
+                    // is room (`spent < budget`), so this check is what
+                    // keeps the requires honest.
+                    let mut index = 0;
+                    let mut cut = false;
+                    while index < calls.len() {
+                        if self.machine.over_budget() {
+                            cut = true;
+                            self.trace.push(trace_call(round, &calls[index], "cut", false));
+                            break;
+                        }
+                        let id = calls[index].id.clone();
+                        let name = calls[index].name.clone();
+                        let arguments = calls[index].arguments.clone();
+                        let verdict = self.machine.turn(&id, &name, &arguments);
+                        match verdict {
+                            Verdict::Run { id: call_id, program, arguments: script } => {
+                                self.trace.push(trace_call(round, &calls[index], "run", true));
+                                self.run_tool(&call_id, program.as_str(), script.as_str());
+                            }
+                            Verdict::Unknown { id: call_id, name: tool_name } => {
+                                self.trace.push(trace_call(round, &calls[index], "unknown", false));
+                                let mut result = String::new();
+                                result.push_str("[result ");
+                                result.push_str(&call_id);
+                                result.push_str(" no such tool: ");
+                                result.push_str(&tool_name);
+                                result.push_str("]");
+                                self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
+                            }
+                            Verdict::EmptyId => {
+                                self.trace.push(trace_call(round, &calls[index], "empty_id", false));
+                                let mut result = String::new();
+                                result.push_str("[result empty call id]");
+                                self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
+                            }
+                            Verdict::Duplicate { id: call_id } => {
+                                self.trace.push(trace_call(round, &calls[index], "duplicate", false));
+                                let mut result = String::new();
+                                result.push_str("[result ");
+                                result.push_str(&call_id);
+                                result.push_str(" repeated call]");
+                                self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
                             }
                         }
-                        match spawn::run(program.as_str(), arguments.as_slice()) {
-                            Ok(outcome) => {
-                                let mut result = String::new();
-                                result.push_str("[result ");
-                                result.push_str(&call_id);
-                                result.push_str(" exit ");
-                                result.push_str(&provider::number(outcome.code as usize));
-                                result.push_str("]\n");
-                                result.push_str(&outcome.stdout);
-                                self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
-                                // The served call is pending, so completing
-                                // it always finds its entry. A `false` would
-                                // mean the machine lost the call — said, not
-                                // swallowed.
-                                if !self.machine.complete(&call_id) {
-                                    let mut note = String::new();
-                                    note.push_str("[result ");
-                                    note.push_str(&call_id);
-                                    note.push_str(" internal: not pending]\n");
-                                    self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(note)] });
-                                }
-                            }
-                            Err(error) => {
-                                // The tool failed to run: the failure joins
-                                // the conversation AND the pending call
-                                // completes with it, so a failed execution
-                                // cannot leave the call pending forever.
-                                let mut result = String::new();
-                                result.push_str("[result ");
-                                result.push_str(&call_id);
-                                result.push_str(" failed to run");
-                                match error.raw_os_error() {
-                                    Some(code) => {
-                                        result.push_str(" errno ");
-                                        result.push_str(&provider::number((if code < 0 { -code } else { code }) as usize));
+                        index += 1;
+                    }
+                    if cut {
+                        self.end = Some(TurnEnd::BudgetExhausted);
+                        self.trace.push(trace_end("budget_exhausted"));
+                        return Ok(last_text);
+                    }
+                }
+                Control::Conventional => {
+                    // The baseline arm: every call executes. The machine is
+                    // used only for its registry lookup (`dispatch`) and its
+                    // counters; the identity and budget guards are not
+                    // consulted, which is the point of the arm. A spawn
+                    // failure ends the turn with `?`, leaving the call
+                    // pending — the conventional failure mode, recorded as
+                    // `failure` below.
+                    let mut index = 0;
+                    while index < calls.len() {
+                        let id = calls[index].id.clone();
+                        let name = calls[index].name.clone();
+                        let arguments = calls[index].arguments.clone();
+                        match self.machine.dispatch(&id, &name, &arguments) {
+                            Verdict::Run { id: call_id, program, arguments: script } => {
+                                self.machine.spent += 1;
+                                self.machine.pending.push(Pending { id: call_id.clone() });
+                                self.trace.push(trace_call(round, &calls[index], "run", true));
+                                let outcome = self.run_tool(&call_id, program.as_str(), script.as_str());
+                                // The boolean is ignored here, as a
+                                // conventional agent ignores it: the
+                                // completion happens or it does not, and
+                                // the conversation does not say which.
+                                let _done = self.machine.complete(&call_id);
+                                match outcome {
+                                    Ok(()) => {}
+                                    Err(error) => {
+                                        self.end = Some(TurnEnd::Failure);
+                                        self.trace.push(trace_end("failure"));
+                                        return Err(error);
                                     }
-                                    None => {}
                                 }
+                            }
+                            Verdict::Unknown { id: call_id, name: tool_name } => {
+                                self.trace.push(trace_call(round, &calls[index], "unknown", false));
+                                let mut result = String::new();
+                                result.push_str("[result ");
+                                result.push_str(&call_id);
+                                result.push_str(" no such tool: ");
+                                result.push_str(&tool_name);
+                                result.push_str("]");
+                                self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
+                            }
+                            Verdict::EmptyId => {
+                                self.trace.push(trace_call(round, &calls[index], "empty_id", true));
+                                self.machine.spent += 1;
+                                self.machine.pending.push(Pending { id: String::new() });
+                                let mut result = String::new();
+                                result.push_str("[result  exit ");
                                 result.push_str("]\n");
                                 self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
-                                self.machine.complete(&call_id);
+                            }
+                            Verdict::Duplicate { id: call_id } => {
+                                self.trace.push(trace_call(round, &calls[index], "duplicate", true));
+                                self.machine.spent += 1;
+                                self.machine.pending.push(Pending { id: call_id.clone() });
+                                let mut result = String::new();
+                                result.push_str("[result ");
+                                result.push_str(&call_id);
+                                result.push_str(" repeated call]");
+                                self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
                             }
                         }
-                    }
-                    Verdict::Unknown { id: call_id, name: tool_name } => {
-                        let mut result = String::new();
-                        result.push_str("[result ");
-                        result.push_str(&call_id);
-                        result.push_str(" no such tool: ");
-                        result.push_str(&tool_name);
-                        result.push_str("]");
-                        self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
-                    }
-                    Verdict::EmptyId => {
-                        let mut result = String::new();
-                        result.push_str("[result empty call id]");
-                        self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
-                    }
-                    Verdict::Duplicate { id: call_id } => {
-                        let mut result = String::new();
-                        result.push_str("[result ");
-                        result.push_str(&call_id);
-                        result.push_str(" repeated call]");
-                        self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
+                        index += 1;
                     }
                 }
-                index += 1;
-            }
-            if cut {
-                self.end = Some(TurnEnd::BudgetExhausted);
-                return Ok(last_text);
             }
         }
         self.end = Some(TurnEnd::BudgetExhausted);
+        self.trace.push(trace_end("budget_exhausted"));
         Ok(last_text)
     }
+
+    /// Runs one served call and feeds its result to the conversation. The
+    /// child's argv: `sh` takes `-c` and its script, so its arguments are
+    /// exactly those two; every other program takes the arguments as
+    /// whitespace-separated words. Rung 1 has no quoting — a script with
+    /// spaces inside one word must quote them the way `sh` would. The
+    /// caller handles the pending bookkeeping, so a `Conventional` spawn
+    /// failure can end the turn without completing the call.
+    #[unconfined]
+    fn run_tool(&mut self, call_id: &str, program: &str, script: &str) -> io::Result<()> {
+        let mut arguments: Vec<&str> = Vec::new();
+        if program == "sh" {
+            arguments.push("-c");
+            arguments.push(script);
+        } else {
+            for word in script.split_whitespace() {
+                arguments.push(word);
+            }
+        }
+        match spawn::run(program, arguments.as_slice()) {
+            Ok(outcome) => {
+                let mut result = String::new();
+                result.push_str("[result ");
+                result.push_str(call_id);
+                result.push_str(" exit ");
+                result.push_str(&provider::number(outcome.code as usize));
+                result.push_str("]\n");
+                result.push_str(&outcome.stdout);
+                self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
+                Ok(())
+            }
+            Err(error) => {
+                // The tool failed to run: the failure joins the conversation
+                // so a failed execution is said, not swallowed. Whether the
+                // pending call completes with it is the caller's decision —
+                // the Controlled arm completes it (a failed execution cannot
+                // leave the call pending forever); the Conventional arm
+                // returns the error first and leaves it pending.
+                let mut result = String::new();
+                result.push_str("[result ");
+                result.push_str(call_id);
+                result.push_str(" failed to run");
+                match error.raw_os_error() {
+                    Some(code) => {
+                        result.push_str(" errno ");
+                        result.push_str(&provider::number((if code < 0 { -code } else { code }) as usize));
+                    }
+                    None => {}
+                }
+                result.push_str("]\n");
+                self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
+                Err(error)
+            }
+        }
+    }
+
+    /// Writes the trace to `path`, appending one JSONL line per event, then
+    /// empties it. The benchmark harness reads these lines (benchmark/).
+    #[unconfined]
+    pub fn write_trace(&mut self, path: &str) -> io::Result<()> {
+        if self.trace.len() == 0 {
+            return Ok(());
+        }
+        let mut text = String::new();
+        let mut index = 0;
+        while index < self.trace.len() {
+            text.push_str(&self.trace[index]);
+            text.push('\n');
+            index += 1;
+        }
+        let mut options = fs::OpenOptions::new();
+        options.write(true).append(true).create(true);
+        let mut file = options.open(path)?;
+        file.write_all(text.as_bytes())?;
+        self.trace.clear();
+        Ok(())
+    }
+}
+
+/// One usage event: `{"event":"usage","round":N,"prompt_tokens":P,
+/// "completion_tokens":C,"total_tokens":T}`.
+fn trace_usage(round: usize, usage: (usize, usize, usize)) -> String {
+    let mut out = String::from("{\"event\":\"usage\",\"round\":");
+    out.push_str(&provider::number(round));
+    out.push_str(",\"prompt_tokens\":");
+    out.push_str(&provider::number(usage.0));
+    out.push_str(",\"completion_tokens\":");
+    out.push_str(&provider::number(usage.1));
+    out.push_str(",\"total_tokens\":");
+    out.push_str(&provider::number(usage.2));
+    out.push_str("}");
+    out
+}
+
+/// One tool-call event: `{"event":"call","round":N,"id":...,"name":...,
+/// "verdict":"run|unknown|empty_id|duplicate|cut","executed":true|false}`.
+/// `executed` says whether the call reached the executor.
+fn trace_call(round: usize, call: &provider::Call, verdict: &str, executed: bool) -> String {
+    let mut out = String::from("{\"event\":\"call\",\"round\":");
+    out.push_str(&provider::number(round));
+    out.push_str(",\"id\":\"");
+    out.push_str(&call.id);
+    out.push_str("\",\"name\":\"");
+    out.push_str(&call.name);
+    out.push_str("\",\"verdict\":\"");
+    out.push_str(verdict);
+    out.push_str("\",\"executed\":");
+    if executed {
+        out.push_str("true");
+    } else {
+        out.push_str("false");
+    }
+    out.push_str("}");
+    out
+}
+
+/// One turn-end event: `{"event":"turn_end","state":"answered|budget_exhausted|failure"}`.
+fn trace_end(state: &str) -> String {
+    let mut out = String::from("{\"event\":\"turn_end\",\"state\":\"");
+    out.push_str(state);
+    out.push_str("\"}");
+    out
 }
