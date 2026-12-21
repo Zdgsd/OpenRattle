@@ -61,7 +61,7 @@ Use these terms precisely. They describe different evidence and are not intercha
 | Rattle verdict | The compiler's configured proof obligations passed for the target being built, under the compiler's documented trusted base and exclusions. | Every module, binary, dependency, provider or OS effect is covered. |
 | Independently reproduced | Another clean environment reran the same checks against pinned inputs. | The checker, compiler, specification or environment is infallible. |
 
-The repository currently records nine admitted AnTT declarations across message.antt, spawn.antt and tool-loop.antt, with no rejected declarations or holes in that recorded run. That is useful evidence about those files. It is not an implementation-level proof of the whole agent.
+The repository currently records ten admitted AnTT declarations across message.antt, spawn.antt and tool-loop.antt, with no rejected declarations or holes in that recorded run. That is useful evidence about those files. It is not an implementation-level proof of the whole agent.
 
 The top-level package manifest remains proved = false. The repl binary is configured unproved. BUILD.bazel also explicitly excludes provider, session and spawn from the library's proof set. Keep these boundaries visible.
 

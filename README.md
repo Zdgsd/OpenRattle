@@ -27,7 +27,7 @@ The current terminal REPL can talk to an OpenAI-compatible chat-completions endp
 | Area | Current state | What that means |
 |---|---|---|
 | Message model | Implemented | Role, Part, Message and text extraction exist in src/message.rt. |
-| Tool loop | Implemented; proof work incomplete | Pure dispatch and pending-call state exist in src/tool_loop.rt. The full invariant set is not established. |
+| Tool loop | Implemented; dispatch and identity proofs discharged | Pure dispatch and pending-call state exist in src/tool_loop.rt. The crate's proof pass discharges the tool-loop and message obligations (BUILD.bazel proved = True for those modules); the boundary modules stay unproved. |
 | Process execution | Prototype | src/spawn.rt uses Linux process FFI. It is an external, unconfined boundary. |
 | Provider | Prototype | src/provider.rt handles the current HTTP/model protocol. Streaming and provider hardening remain future work. |
 | Session and REPL | Runnable prototype | src/session.rt connects the provider, tool loop and process runner; src/main.rt exposes a terminal REPL. |
@@ -91,12 +91,12 @@ The state machine and policy decisions are the first targets for contracts and p
 
 ## Try the current prototype
 
-The build currently uses local Bazel overrides in MODULE.bazel:
+The build currently uses local Bazel overrides in MODULE.bazel. `tools/setup-rattle-source.sh` creates the sibling layout a fresh clone needs: it clones `anthropics/rattle` at the pinned commit, fetches `rattle-json`, applies the vendored AnTT wiring, and places the siblings where the relative mounts resolve:
 
-- Rattle: ../../rattle-src/rattle
+- Rattle: ../rattle-src/rattle
 - rattle-json: ../rattle-json
 
-A fresh clone does not yet have a self-contained dependency setup. See [PR #3](https://github.com/Zdgsd/OpenRattle/pull/3) for the in-progress clean-checkout AnTT workflow. Do not assume that a clean clone is ready to build until that work is merged and verified.
+The clean-checkout CI workflow is tracked in [PR #5](https://github.com/Zdgsd/OpenRattle/pull/5). Do not assume that a clean clone is ready to build until that work is merged and verified.
 
 In a workspace with those dependencies present:
 
