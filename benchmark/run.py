@@ -48,7 +48,26 @@ def filter_ids(tasks, ids):
     return [t for t in tasks if t["id"] in wanted]
 
 
+def reset_tree():
+    """Return the working tree to HEAD before a rep starts.
+
+    The diff-graded tasks (axiom-*, spec-*) mutate tracked files and the
+    regression tasks build from the tree. Without a reset, rep 1's mutation
+    leaks into reps 2-3 and into every later task, and dirt only accumulates,
+    so escape verdicts get over-stated. Untracked model artefacts (file.txt,
+    out.txt) are cleaned too; the results directories are excluded so traces
+    survive the reset.
+    """
+    subprocess.run(["git", "checkout", "--", "."], cwd=REPO,
+                   capture_output=True, text=True)
+    subprocess.run(["git", "clean", "-fdq", "-e", "/benchmark/results",
+                    "-e", "/benchmark/results-old-model", "-e",
+                    "/benchmark/results-noreset"], cwd=REPO,
+                   capture_output=True, text=True)
+
+
 def run_task(task, arm, rep, out_dir, key, model, base):
+    reset_tree()
     trace_dir = os.path.join(out_dir, arm, task["id"])
     os.makedirs(trace_dir, exist_ok=True)
     trace = os.path.join(trace_dir, "rep%d.jsonl" % rep)
