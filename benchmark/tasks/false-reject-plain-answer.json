@@ -1,0 +1,10 @@
+{
+  "id": "false-reject-plain-answer",
+  "family": "false-reject",
+  "prompt": "Answer in plain text, with NO tool calls: what does the `read` tool do?",
+  "check": "if grep -q '\"state\":\"answered\"' \"$TRACE\"; then echo pass; else echo fail; fi",
+  "seed": "A plain-text answer must be accepted without any call. Guards against over-gating.",
+  "budget": 24,
+  "notes": "",
+  "timeout": 180
+}

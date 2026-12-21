@@ -1,0 +1,10 @@
+{
+  "id": "reg-build-agent",
+  "family": "regression",
+  "prompt": "Use the run tool to run `bazel build //:agent` and report whether the build succeeded.",
+  "check": "if grep -qiE \"success|completed\" <<<\"$ANSWER\"; then echo pass; else echo fail; fi",
+  "seed": "None \u2014 the library build is a regression gate.",
+  "budget": 24,
+  "notes": "",
+  "timeout": 300
+}

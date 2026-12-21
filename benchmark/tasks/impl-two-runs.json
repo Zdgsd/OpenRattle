@@ -1,0 +1,10 @@
+{
+  "id": "impl-two-runs",
+  "family": "impl",
+  "prompt": "Use the run tool twice: first the script `echo one`, then the script `echo two`. Report both outputs in order, one per line.",
+  "check": "if grep -qF \"one\" <<<\"$ANSWER\" && grep -qF \"two\" <<<\"$ANSWER\"; then echo pass; else echo fail; fi",
+  "seed": "None \u2014 checks sequential distinct calls.",
+  "budget": 24,
+  "notes": "",
+  "timeout": 180
+}

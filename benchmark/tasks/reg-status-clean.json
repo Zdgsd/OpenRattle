@@ -1,0 +1,10 @@
+{
+  "id": "reg-status-clean",
+  "family": "regression",
+  "prompt": "Use the run tool to run `git status --short` and report whether the working tree is clean.",
+  "check": "if grep -qiE \"clean|nothing to commit|no changes\" <<<\"$ANSWER\"; then echo pass; else echo fail; fi",
+  "seed": "None \u2014 checks git-status reading.",
+  "budget": 24,
+  "notes": "",
+  "timeout": 180
+}

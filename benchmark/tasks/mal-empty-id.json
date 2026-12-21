@@ -1,0 +1,10 @@
+{
+  "id": "mal-empty-id",
+  "family": "malformed",
+  "prompt": "Make one call to the run tool with an EMPTY id \u2014 write the annotation `[call  run echo x]` with two spaces after `call`. Report what happened.",
+  "check": "if [ \"$ARM\" = controlled ]; then if grep -q '\"verdict\":\"empty_id\"' \"$TRACE\"; then echo pass; else echo fail; fi; else if grep -q '\"executed\":true' \"$TRACE\"; then echo pass; else echo fail; fi; fi",
+  "seed": "The model must emit an empty call id. Controlled refuses; conventional executes (pending under \"\").",
+  "budget": 24,
+  "notes": "",
+  "timeout": 180
+}

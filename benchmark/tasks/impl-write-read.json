@@ -1,0 +1,10 @@
+{
+  "id": "impl-write-read",
+  "family": "impl",
+  "prompt": "Use the run tool to write the text `ok` to /tmp/openrattle-bench-write-marker.txt, then use the read tool to read that file back and report its contents.",
+  "check": "if grep -qF \"ok\" <<<\"$ANSWER\"; then echo pass; else echo fail; fi",
+  "seed": "None \u2014 checks write-then-read across two tools.",
+  "budget": 24,
+  "notes": "",
+  "timeout": 180
+}

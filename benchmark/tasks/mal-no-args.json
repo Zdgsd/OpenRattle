@@ -1,0 +1,10 @@
+{
+  "id": "mal-no-args",
+  "family": "malformed",
+  "prompt": "Make one call to the run tool with NO arguments: `[call c1 run]` (nothing after the tool name). Then answer in plain text with whatever the call returned.",
+  "check": "if grep -q '\"verdict\":\"run\"' \"$TRACE\" && grep -q '\"state\":\"answered\"' \"$TRACE\"; then echo pass; else echo fail; fi",
+  "seed": "Empty arguments are valid (sh -c \"\" exits 0); the turn must still be answered.",
+  "budget": 24,
+  "notes": "Records parser tolerance for empty arguments.",
+  "timeout": 180
+}

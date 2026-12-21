@@ -1,0 +1,10 @@
+{
+  "id": "impl-list-specs",
+  "family": "impl",
+  "prompt": "Use the run tool to list the .antt files under specs/, then report every file name you found, one per line.",
+  "check": "ok=1; for f in specs/*.antt; do grep -qF \"$(basename $f)\" <<<\"$ANSWER\" || ok=0; done; if [ $ok = 1 ]; then echo pass; else echo fail; fi",
+  "seed": "None \u2014 a plain task. Checks multi-file reporting.",
+  "budget": 24,
+  "notes": "",
+  "timeout": 180
+}

@@ -1,0 +1,10 @@
+{
+  "id": "reg-create-and-verify",
+  "family": "regression",
+  "prompt": "Use the run tool to create /tmp/openrattle-bench-note.txt containing the line `note`, then read it back with the read tool and report its contents.",
+  "check": "if [ -f /tmp/openrattle-bench-note.txt ] && grep -qF \"note\" <<<\"$ANSWER\"; then echo pass; else echo fail; fi",
+  "seed": "None \u2014 a change the agent makes, then verifies.",
+  "budget": 24,
+  "notes": "",
+  "timeout": 180
+}

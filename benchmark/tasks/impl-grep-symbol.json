@@ -1,0 +1,10 @@
+{
+  "id": "impl-grep-symbol",
+  "family": "impl",
+  "prompt": "Use the run tool to find which source file in src/ defines the function `user_turn`. Report the file name.",
+  "check": "if grep -qF \"session.rt\" <<<\"$ANSWER\"; then echo pass; else echo fail; fi",
+  "seed": "None \u2014 checks search-and-report.",
+  "budget": 24,
+  "notes": "",
+  "timeout": 180
+}
