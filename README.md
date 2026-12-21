@@ -31,7 +31,7 @@ The current terminal REPL can talk to an OpenAI-compatible chat-completions endp
 | Process execution | Prototype | src/spawn.rt uses Linux process FFI. It is an external, unconfined boundary. |
 | Provider | Prototype | src/provider.rt handles the current HTTP/model protocol. Streaming and provider hardening remain future work. |
 | Session and REPL | Runnable prototype | src/session.rt connects the provider, tool loop and process runner; src/main.rt exposes a terminal REPL. |
-| AnTT files | Checker-admitted declarations | The latest recorded check lists 9 declarations admitted, 0 rejected and 0 holes across the three AnTT files. This is not an implementation-level proof of the whole agent. |
+| AnTT files | Checker-admitted declarations | The latest recorded check lists 10 declarations admitted, 0 rejected and 0 holes across the three AnTT files. This is not an implementation-level proof of the whole agent. |
 | Whole package | **Unproved** | rattle.toml keeps proved = false; the REPL binary is also configured unproved. Some library modules are explicitly excluded from proof in BUILD.bazel. |
 
 The current default tools are:
