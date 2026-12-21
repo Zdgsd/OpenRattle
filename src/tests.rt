@@ -1,0 +1,163 @@
+// Copyright 2026
+// SPDX-License-Identifier: Apache-2.0
+
+//! The tool loop's negative tests: one per transition-table row
+//! (docs/TOOL-LOOP-TRANSITIONS.md). Each test pins one invariant of the
+//! state machine — break the invariant in src/tool_loop.rt and its test
+//! fails. They are deterministic: no network, no model, no child process,
+//! so they run anywhere the crate builds. The model-dependent behaviour
+//! (the batch cut, the answer path) is the benchmark harness's job
+//! (benchmark/), not this file's.
+
+use crate::provider::{Host, Settings};
+use crate::session::{self, Runtime, TurnEnd};
+use crate::tool_loop::{Loop, Tool, Verdict};
+use std::string::String;
+
+/// One known tool (`run` -> `sh`), so registry lookups have something to
+/// find. The same shape session::default_tools uses, minus `read`.
+fn tools() -> Vec<Tool> {
+    let mut registry: Vec<Tool> = Vec::new();
+    registry.push(Tool { name: String::from("run"), program: String::from("sh") });
+    registry
+}
+
+/// A1 — a known call is served: `turn` answers `Run` carrying the tool's
+/// program, and the call's id goes pending. Break the push (skip it, or
+/// push before the verdict is decided) and this fails.
+#[test]
+fn turn_known_appends_pending() {
+    let mut l = Loop::new(tools(), 4);
+    match l.turn("c1", "run", "echo hi") {
+        Verdict::Run { id, program, arguments } => {
+            assert!(id == "c1");
+            assert!(program == "sh");
+            assert!(arguments == "echo hi");
+        }
+        _ => assert!(false),
+    }
+    assert!(l.pending.len() == 1);
+    assert!(l.pending[0].id == "c1");
+    assert!(l.spent == 1);
+}
+
+/// R1 — an unregistered name is refused: `turn` answers `Unknown` and the
+/// pending list stays empty. Break it by pushing before the verdict check
+/// and `turn_does_not_push_unknown`-style this test fails (an unknown call
+/// would be pending, awaiting a result that never comes).
+#[test]
+fn turn_does_not_push_unknown() {
+    let mut l = Loop::new(tools(), 4);
+    match l.turn("c1", "nope", "echo hi") {
+        Verdict::Unknown { id, name } => {
+            assert!(id == "c1");
+            assert!(name == "nope");
+        }
+        _ => assert!(false),
+    }
+    assert!(l.pending.len() == 0);
+    assert!(l.spent == 1);
+}
+
+/// R2 — an empty id is refused: a malformed call cannot go pending.
+#[test]
+fn empty_id_not_pending() {
+    let mut l = Loop::new(tools(), 4);
+    match l.turn("", "run", "echo hi") {
+        Verdict::EmptyId => {}
+        _ => assert!(false),
+    }
+    assert!(l.pending.len() == 0);
+}
+
+/// R3 — a duplicate id is refused: the model repeating a call it already
+/// made gets `Duplicate`, and the pending list holds one entry, not two.
+#[test]
+fn duplicate_id_not_appended() {
+    let mut l = Loop::new(tools(), 4);
+    match l.turn("c1", "run", "echo one") {
+        Verdict::Run { .. } => {}
+        _ => assert!(false),
+    }
+    match l.turn("c1", "run", "echo two") {
+        Verdict::Duplicate { id } => assert!(id == "c1"),
+        _ => assert!(false),
+    }
+    assert!(l.pending.len() == 1);
+}
+
+/// A3 — a matching result completes exactly its call: `complete` removes
+/// the FIRST pending entry with that id and returns true; the other calls
+/// keep their order. Break it (remove the last match, or remove by the
+/// wrong index) and this fails.
+#[test]
+fn complete_matching_removes_first() {
+    let mut l = Loop::new(tools(), 4);
+    l.turn("c1", "run", "echo one");
+    l.turn("c2", "run", "echo two");
+    assert!(l.complete("c1") == true);
+    assert!(l.pending.len() == 1);
+    assert!(l.pending[0].id == "c2");
+    assert!(l.complete("c2") == true);
+    assert!(l.pending.len() == 0);
+}
+
+/// A4 / R4 — a stale or duplicate result is refused: an id that names no
+/// pending call completes nothing and answers false, so a call cannot
+/// complete twice and a wrong-id result cannot satisfy a real call.
+#[test]
+fn stale_result_refused() {
+    let mut l = Loop::new(tools(), 4);
+    // No call ever went pending under "c9": its result is stale.
+    assert!(l.complete("c9") == false);
+    assert!(l.pending.len() == 0);
+    // After a completion, a second result for the same call is refused.
+    l.turn("c1", "run", "echo one");
+    assert!(l.complete("c1") == true);
+    assert!(l.complete("c1") == false);
+    assert!(l.pending.len() == 0);
+}
+
+/// A2 — the enforcement boundary is visible: with budget 1, one turn is
+/// served and `over_budget` holds; the session then stops the batch instead
+/// of calling `turn` again, because `turn`'s requires (spent < budget) no
+/// longer holds. Break it (never check over_budget, or check it after
+/// executing) and the budget runs past its bound.
+#[test]
+fn budget_overrun_is_visible() {
+    let mut l = Loop::new(tools(), 1);
+    assert!(l.over_budget() == false);
+    l.turn("c1", "run", "echo one");
+    assert!(l.over_budget() == true);
+    assert!(l.spent == 1);
+    assert!(l.pending.len() == 1);
+}
+
+/// The terminal state `Failure`: a provider I/O error ends the turn as
+/// `TurnEnd::Failure`, not silently. The port is closed (nothing listens
+/// on 1), so the connect fails without any model running. This test does
+/// IO (it opens a TcpStream), so it carries the `io` clauses the compiler
+/// asks for: `requires io { [] ≡ io.old }` says nothing has done IO before
+/// it, and `always io { ⊤ }` allows any IO inside it. That routes it to the
+/// io harness, which has a log of system calls to lend.
+#[test]
+fn provider_failure_ends_turn_failure()
+    requires io { [] ≡ io.old }
+    always io { ⊤ }
+{
+    let settings = Settings {
+        host: Host { host: String::from("127.0.0.1"), port: String::from("1") },
+        model: String::from("m"),
+        key: String::from(""),
+        system: String::from(""),
+    };
+    let mut r = Runtime::new(settings, session::default_tools(), 4);
+    match r.user_turn("hello") {
+        Err(_) => {}
+        Ok(_) => assert!(false),
+    }
+    match r.end {
+        Some(TurnEnd::Failure) => {}
+        _ => assert!(false),
+    }
+}
