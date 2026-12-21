@@ -16,11 +16,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 RATTLE_COMMIT="3237c1496bb7566637d2bacf51c67d8c984d4e56"
-# The kernel_build identity of the checker built from the pinned source.
-# Content-addressed, so it does not depend on the checkout path; this is the
-# reproducible pin. The byte-level sha256 of the binary is recorded in the
-# evidence but is machine-dependent (panic locations embed absolute paths).
-PINNED_KERNEL_BUILD="src-84206f3683e9863fa6b36ad2603925dcde76001f6a97e32112480b8f396e57ec.bid-60fd6180c05eb1458708de978fc1c46e93c203c2"
+# The content-addressed source stamp of the checker built from the pinned
+# source: `antt --version` prints `src-<hash>.bid-<build-id>`. The `src-`
+# hash is reproducible (it is a hash of the pinned sources); the `.bid-`
+# suffix is the linker's build id of the executable, which is
+# machine-dependent, so it is recorded in the evidence but NOT compared.
+# The byte-level sha256 of the binary is likewise recorded only (panic
+# locations embed absolute paths).
+PINNED_SOURCE_STAMP="src-84206f3683e9863fa6b36ad2603925dcde76001f6a97e32112480b8f396e57ec"
 
 # ---------------------------------------------------------------- checker
 ANTT="${ANTTPATH:-}"
@@ -44,13 +47,16 @@ if [ ! -x "$ANTT" ]; then
 fi
 
 ANTT_VERSION="$("$ANTT" --version 2>&1 | head -1)"
+# The full stamp as `antt --version` prints it (recorded in the evidence),
+# and the reproducible `src-<hash>` prefix (what we compare against the pin).
 ANTT_KERNEL_BUILD="$("$ANTT" --version 2>&1 | grep -o 'src-[a-f0-9]*\.bid-[a-f0-9]*' || true)"
+ANTT_SOURCE_STAMP="$("$ANTT" --version 2>&1 | grep -o 'src-[a-f0-9]*' || true)"
 ANTT_SHA256="$(sha256sum "$ANTT" | cut -d' ' -f1)"
 
-if [ "$ANTT_KERNEL_BUILD" != "$PINNED_KERNEL_BUILD" ]; then
-  echo "error: checker kernel_build mismatch" >&2
-  echo "  expected: $PINNED_KERNEL_BUILD" >&2
-  echo "  found:    $ANTT_KERNEL_BUILD" >&2
+if [ "$ANTT_SOURCE_STAMP" != "$PINNED_SOURCE_STAMP" ]; then
+  echo "error: checker source stamp mismatch" >&2
+  echo "  expected: $PINNED_SOURCE_STAMP" >&2
+  echo "  found:    $ANTT_SOURCE_STAMP" >&2
   exit 1
 fi
 
