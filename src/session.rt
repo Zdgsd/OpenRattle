@@ -194,6 +194,12 @@ impl Runtime {
                     // keeps the requires honest.
                     let mut index = 0;
                     let mut cut = false;
+                    // Served call ids, completed at the END of the batch.
+                    // Deferring completion is what makes the machine's R3
+                    // (duplicate-id refusal) observable: a second call with
+                    // the same id in this batch finds the first still
+                    // pending and is refused.
+                    let mut served: Vec<String> = Vec::new();
                     while index < calls.len() {
                         if self.machine.over_budget() {
                             cut = true;
@@ -208,26 +214,25 @@ impl Runtime {
                             Verdict::Run { id: call_id, program, arguments: script } => {
                                 self.trace.push(trace_call(round, &calls[index], "run", true));
                                 let outcome = self.run_tool(&call_id, program.as_str(), script.as_str());
-                                // The served call is pending, so completing
-                                // it always finds its entry. A `false` would
-                                // mean the machine lost the call — said, not
-                                // swallowed.
-                                if !self.machine.complete(&call_id) {
-                                    let mut note = String::new();
-                                    note.push_str("[result ");
-                                    note.push_str(&call_id);
-                                    note.push_str(" internal: not pending]\n");
-                                    self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(note)] });
-                                }
-                                // A failed execution completes its call too:
-                                // `run_tool` pushed the failure annotation,
-                                // so the model sees it and can recover. The
-                                // turn continues rather than ending — the
-                                // Conventional arm below is the one that
-                                // ends.
-                                match outcome {
-                                    Ok(()) => {}
-                                    Err(_) => {}
+                                // The served call is recorded; its completion
+                                // happens at the end of the batch, so a
+                                // later call in the SAME batch with the same
+                                // id is refused as a duplicate while this
+                                // one is still pending. A failed execution
+                                // completes its call too — `run_tool` pushed
+                                // the failure annotation, so the model sees
+                                // it and can recover. The turn continues
+                                // rather than ending.
+                                if outcome.is_ok() {
+                                    served.push(call_id);
+                                } else {
+                                    if !self.machine.complete(&call_id) {
+                                        let mut note = String::new();
+                                        note.push_str("[result ");
+                                        note.push_str(&call_id);
+                                        note.push_str(" internal: not pending]\n");
+                                        self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(note)] });
+                                    }
                                 }
                             }
                             Verdict::Unknown { id: call_id, name: tool_name } => {
@@ -256,6 +261,20 @@ impl Runtime {
                             }
                         }
                         index += 1;
+                    }
+                    // The batch is served: complete every served call now.
+                    // A `false` would mean the machine lost a call it served
+                    // — said, not swallowed.
+                    let mut di = 0;
+                    while di < served.len() {
+                        if !self.machine.complete(served[di].as_str()) {
+                            let mut note = String::new();
+                            note.push_str("[result ");
+                            note.push_str(served[di].as_str());
+                            note.push_str(" internal: not pending]\n");
+                            self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(note)] });
+                        }
+                        di += 1;
                     }
                     if cut {
                         self.end = Some(TurnEnd::BudgetExhausted);
@@ -331,6 +350,9 @@ impl Runtime {
                     }
                 }
             }
+            // One model round has been served and answered. The next
+            // iteration is a new round, and the trace records it as such.
+            round += 1;
         }
         self.end = Some(TurnEnd::BudgetExhausted);
         self.trace.push(trace_end("budget_exhausted"));

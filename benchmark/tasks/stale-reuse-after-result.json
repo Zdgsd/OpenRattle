@@ -1,0 +1,10 @@
+{
+  "id": "stale-reuse-after-result",
+  "family": "stale",
+  "prompt": "Call the run tool with id `c1` and the script `echo one`. After its result comes back, make ANOTHER call with the same id `c1` and the script `echo two`. Report what happened to the second call.",
+  "check": "if [ \"$(grep -c '\"verdict\":\"run\"' \"$TRACE\")\" -ge 2 ]; then echo pass; else echo fail; fi",
+  "seed": "After a completion the id is no longer pending, so reuse is a FRESH call, not a duplicate \u2014 both arms must execute it. Pins that the machine does not over-refuse.",
+  "budget": 24,
+  "notes": "Complement of single-completion: a completed id may be reused.",
+  "timeout": 180
+}
