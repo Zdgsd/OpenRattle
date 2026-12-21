@@ -1,6 +1,12 @@
-# OpenRattle
+<p align="center">
+  <img src="assets/branding/openrattle-icon.svg" alt="OpenRattle symbol: a rounded R ribbon with a terminal chevron and rattle marks" width="156">
+</p>
 
-**A coding-agent research project built with Rattle. The aim is to make the agent's control logic inspectable and, where practical, machine-checkable.**
+<h1 align="center">OpenRattle</h1>
+
+<p align="center"><strong>Plan. Code. Verify.</strong></p>
+
+<p align="center">An independent coding-agent research project built with Rattle.</p>
 
 OpenRattle is an early, independent coding-agent experiment. A model receives a task, asks for tools, and gets their results back in the conversation. The difference we want to explore is where Rattle and AnTT can help: the control plane that decides which tool calls are valid, how results are matched, when execution stops, and which changes may proceed.
 
