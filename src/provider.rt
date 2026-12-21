@@ -177,6 +177,7 @@ pub fn chat(settings: &Settings, history: &[Message]) -> io::Result<String> {
 
 /// Writes the request: the path, the headers, the body. A key sends an
 /// `Authorization` header; no key sends none.
+#[unconfined]
 fn write_request(stream: &mut TcpStream, settings: &Settings, body: &str) -> io::Result<()> {
     let mut out = String::new();
     out.push_str("POST /v1/chat/completions HTTP/1.1\r\n");

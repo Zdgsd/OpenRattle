@@ -18,6 +18,12 @@
 //! model reads as text. The `Part` variants `ToolCall` and `ToolResult`
 //! wait for the real dialect (rung 2), when the provider speaks the
 //! OpenAI tool wire format.
+//!
+//! The turn's terminal state is explicit: `Runtime::end` records which of
+//! `TurnEnd` the turn reached (docs/TOOL-LOOP-TRANSITIONS.md, "Terminal
+//! states"). Cancellation has no transition yet — the REPL is synchronous
+//! and no signal path reaches `user_turn`; it is an open obligation, not
+//! claimed.
 
 use std::io;
 use std::string::String;
@@ -39,34 +45,56 @@ pub fn default_tools() -> Vec<Tool> {
     tools
 }
 
-/// The running agent: its settings, its tool loop, and its conversation.
-/// One `Runtime` is one session; the history grows until the session ends.
+/// How a user turn ended — its terminal state, made explicit so the caller
+/// reads it instead of guessing from the answer text. `Answered` is success
+/// (the model answered in text alone); `BudgetExhausted` is the budget
+/// running out, the answer being the last text seen or `""`; `Failure` is a
+/// provider or spawn I/O error ending the turn. Cancellation is not a
+/// variant yet: there is no signal path into `user_turn` (open obligation).
+#[derive(Drop)]
+pub enum TurnEnd {
+    Answered,
+    BudgetExhausted,
+    Failure,
+}
+
+/// The running agent: its settings, its tool loop, its conversation, and
+/// how its last turn ended. One `Runtime` is one session; the history grows
+/// until the session ends. `end` is `None` before the first turn.
 #[derive(Drop)]
 pub struct Runtime {
     pub settings: Settings,
     pub machine: Loop,
     pub history: Vec<Message>,
+    pub end: Option<TurnEnd>,
 }
 
 impl Runtime {
     /// A new session over `tools`, with a budget of `budget` tool turns in
     /// total and an empty conversation.
     pub fn new(settings: Settings, tools: Vec<Tool>, budget: usize) -> Runtime {
-        Runtime { settings, machine: Loop::new(tools, budget), history: Vec::new() }
+        Runtime { settings, machine: Loop::new(tools, budget), history: Vec::new(), end: None }
     }
 
     /// One user turn, all the way to an answer: the prompt joins the
     /// conversation, the model replies, every tool call it makes runs, and
     /// the results go back — until the model answers in text alone or the
     /// budget is spent. The answer is the model's last text, or `""` when
-    /// the budget ran out first.
+    /// the budget ran out first. How the turn ended is recorded in
+    /// `self.end`.
     #[partial]
     #[unconfined]
     pub fn user_turn(&mut self, prompt: &str) -> io::Result<String> {
         self.history.push(Message { role: Role::User, parts: vec![Part::Text(String::from(prompt))] });
         let mut last_text = String::new();
         while !self.machine.over_budget() {
-            let reply = provider::chat(&self.settings, &self.history)?;
+            let reply = match provider::chat(&self.settings, &self.history) {
+                Ok(reply) => reply,
+                Err(error) => {
+                    self.end = Some(TurnEnd::Failure);
+                    return Err(error);
+                }
+            };
             let text = provider::content_of(&reply);
             let calls = provider::tool_call_parts(&reply);
 
@@ -94,16 +122,26 @@ impl Runtime {
             last_text = text;
 
             if calls.len() == 0 {
+                self.end = Some(TurnEnd::Answered);
                 return Ok(last_text);
             }
 
             // Run every call the model made, in order. Each served call's
             // result joins the conversation as a tool message; each refused
-            // call says why it was refused. The loop's `turn` spends the
-            // budget and the `complete` closes the pending call, so a
-            // result can only ever satisfy the call that asked for it.
+            // call says why it was refused.
+            //
+            // The budget is checked before EVERY individual call, not only
+            // before the next model round: an oversized batch is cut at the
+            // budget, and the cut ends the turn as `BudgetExhausted`. The
+            // loop's `turn` requires there is room (`spent < budget`), so
+            // this check is what keeps the requires honest.
             let mut index = 0;
+            let mut cut = false;
             while index < calls.len() {
+                if self.machine.over_budget() {
+                    cut = true;
+                    break;
+                }
                 let id = calls[index].id.clone();
                 let name = calls[index].name.clone();
                 let arguments = calls[index].arguments.clone();
@@ -124,16 +162,49 @@ impl Runtime {
                                 arguments.push(word);
                             }
                         }
-                        let outcome = spawn::run(program.as_str(), arguments.as_slice())?;
-                        let mut result = String::new();
-                        result.push_str("[result ");
-                        result.push_str(&call_id);
-                        result.push_str(" exit ");
-                        result.push_str(&provider::number(outcome.code as usize));
-                        result.push_str("]\n");
-                        result.push_str(&outcome.stdout);
-                        self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
-                        self.machine.complete(&call_id);
+                        match spawn::run(program.as_str(), arguments.as_slice()) {
+                            Ok(outcome) => {
+                                let mut result = String::new();
+                                result.push_str("[result ");
+                                result.push_str(&call_id);
+                                result.push_str(" exit ");
+                                result.push_str(&provider::number(outcome.code as usize));
+                                result.push_str("]\n");
+                                result.push_str(&outcome.stdout);
+                                self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
+                                // The served call is pending, so completing
+                                // it always finds its entry. A `false` would
+                                // mean the machine lost the call — said, not
+                                // swallowed.
+                                if !self.machine.complete(&call_id) {
+                                    let mut note = String::new();
+                                    note.push_str("[result ");
+                                    note.push_str(&call_id);
+                                    note.push_str(" internal: not pending]\n");
+                                    self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(note)] });
+                                }
+                            }
+                            Err(error) => {
+                                // The tool failed to run: the failure joins
+                                // the conversation AND the pending call
+                                // completes with it, so a failed execution
+                                // cannot leave the call pending forever.
+                                let mut result = String::new();
+                                result.push_str("[result ");
+                                result.push_str(&call_id);
+                                result.push_str(" failed to run");
+                                match error.raw_os_error() {
+                                    Some(code) => {
+                                        result.push_str(" errno ");
+                                        result.push_str(&provider::number((if code < 0 { -code } else { code }) as usize));
+                                    }
+                                    None => {}
+                                }
+                                result.push_str("]\n");
+                                self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
+                                self.machine.complete(&call_id);
+                            }
+                        }
                     }
                     Verdict::Unknown { id: call_id, name: tool_name } => {
                         let mut result = String::new();
@@ -144,10 +215,27 @@ impl Runtime {
                         result.push_str("]");
                         self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
                     }
+                    Verdict::EmptyId => {
+                        let mut result = String::new();
+                        result.push_str("[result empty call id]");
+                        self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
+                    }
+                    Verdict::Duplicate { id: call_id } => {
+                        let mut result = String::new();
+                        result.push_str("[result ");
+                        result.push_str(&call_id);
+                        result.push_str(" repeated call]");
+                        self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
+                    }
                 }
                 index += 1;
             }
+            if cut {
+                self.end = Some(TurnEnd::BudgetExhausted);
+                return Ok(last_text);
+            }
         }
+        self.end = Some(TurnEnd::BudgetExhausted);
         Ok(last_text)
     }
 }
