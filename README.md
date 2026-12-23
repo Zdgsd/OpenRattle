@@ -4,10 +4,10 @@
 
 <h1 align="center">OpenRattle</h1>
 
-<p align="center"><strong>MODEL OUTPUT IS NOT CONTROL FLOW.</strong></p>
+<p align="center"><strong>A CODING AGENT WITH BUILT-IN CHECKS.</strong></p>
 
 <p align="center">A coding agent built with Rattle.<br>
-The model proposes actions. A deterministic Rattle state machine controls the tool loop.</p>
+The AI suggests an action. OpenRattle checks the request before a tool runs.</p>
 
 <p align="center">
   <a href="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml"><img src="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml/badge.svg?branch=main" alt="AnTT specifications CI"></a>
