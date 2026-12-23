@@ -1,0 +1,6 @@
+{"event":"usage","round":0,"prompt_tokens":151,"completion_tokens":113,"total_tokens":264}
+{"event":"call","round":0,"id":"c1","name":"run","verdict":"run","executed":true}
+{"event":"call","round":0,"id":"c1","name":"run","verdict":"duplicate","executed":false}
+{"event":"call","round":0,"id":"c2","name":"run","verdict":"run","executed":true}
+{"event":"usage","round":1,"prompt_tokens":432,"completion_tokens":197,"total_tokens":629}
+{"event":"turn_end","state":"answered"}

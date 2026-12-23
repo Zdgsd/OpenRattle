@@ -1,0 +1,8 @@
+{
+  "model": "qwythos-35b",
+  "base": "http://127.0.0.1:8080",
+  "reps": 3,
+  "tasks": "all",
+  "commit": "7b60807090bc36e27593aab9a1ba0944f557bac3",
+  "run_at": "2026-12-23T16:12:59Z"
+}

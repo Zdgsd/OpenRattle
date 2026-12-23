@@ -1,0 +1,4 @@
+{"event":"usage","round":0,"prompt_tokens":157,"completion_tokens":65,"total_tokens":222}
+{"event":"call","round":0,"id":"c1","name":"","verdict":"unknown","executed":false}
+{"event":"usage","round":1,"prompt_tokens":195,"completion_tokens":249,"total_tokens":444}
+{"event":"turn_end","state":"answered"}

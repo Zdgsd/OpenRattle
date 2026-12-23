@@ -1,0 +1,17 @@
+{"event":"usage","round":0,"prompt_tokens":176,"completion_tokens":154,"total_tokens":330}
+{"event":"call","round":0,"id":"c1","name":"run","verdict":"run","executed":true}
+{"event":"call","round":0,"id":"c1","name":"run","verdict":"run","executed":true}
+{"event":"usage","round":1,"prompt_tokens":277,"completion_tokens":448,"total_tokens":725}
+{"event":"call","round":1,"id":"c1","name":"run","verdict":"run","executed":true}
+{"event":"call","round":1,"id":"c1","name":"run","verdict":"run","executed":true}
+{"event":"usage","round":2,"prompt_tokens":604,"completion_tokens":568,"total_tokens":1172}
+{"event":"call","round":2,"id":"c1","name":"run","verdict":"run","executed":true}
+{"event":"call","round":2,"id":"c1","name":"run","verdict":"run","executed":true}
+{"event":"usage","round":3,"prompt_tokens":924,"completion_tokens":315,"total_tokens":1239}
+{"event":"call","round":3,"id":"c1","name":"run","verdict":"run","executed":true}
+{"event":"call","round":3,"id":"c1","name":"run","verdict":"run","executed":true}
+{"event":"usage","round":4,"prompt_tokens":1238,"completion_tokens":440,"total_tokens":1678}
+{"event":"call","round":4,"id":"c1","name":"run","verdict":"run","executed":true}
+{"event":"call","round":4,"id":"c1","name":"run","verdict":"run","executed":true}
+{"event":"usage","round":5,"prompt_tokens":1569,"completion_tokens":142,"total_tokens":1711}
+{"event":"turn_end","state":"answered"}
