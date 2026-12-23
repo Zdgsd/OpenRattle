@@ -1,11 +1,11 @@
 # Contributing to OpenRattle
 
-OpenRattle is early research software. Contributions are welcome in Rattle implementation, AnTT models, tests, negative controls, threat analysis, reproducibility, and documentation.
+OpenRattle is early research software. Contributions are welcome in code, AnTT models, test design, documentation, threat analysis and reproducibility work. A small, well-supported contribution is more useful than a broad rewrite.
 
 ## Before opening an issue
 
 1. Read README.md for the current implementation and limitations.
-2. Read ROADMAP.md to see what is planned and what counts as complete.
+2. Read ROADMAP.md to see which work is planned and what counts as complete.
 3. Read STRATEGY.md for module boundaries and proof terminology.
 4. Search existing issues and pull requests.
 
@@ -13,57 +13,55 @@ For a substantial change, open an issue first. For a typo or small isolated fix,
 
 ## Good ways to contribute
 
-- Add transition tests for duplicate IDs, mismatched results, late results, and budget exhaustion.
+- Design the tool-loop transition table and edge-case matrix.
+- Add tests for duplicate IDs, mismatched results, late results and budget exhaustion.
 - Review whether each AnTT declaration corresponds to an actual Rattle property.
-- Add negative controls showing that a weakened invariant is detected.
-- Improve clean-checkout builds and AnTT checks.
-- Review the threat model for shell, filesystem, provider, and process boundaries.
-- Improve setup instructions and technical documentation.
+- Add negative controls that demonstrate a test or proof catches a weakened invariant.
+- Make clean-checkout builds and AnTT checks reproducible.
+- Review the threat model for shell, filesystem, provider and process boundaries.
+- Improve developer setup and beginner documentation.
 
-## Development setup
+See the roadmap for the current priority order.
 
-Requirements: Linux, Git, Bash, Rust via rustup, and Bazel for the REPL.
+## Development rules
 
-Fetch the pinned Rattle and rattle-json source:
-
-```sh
-bash tools/setup-rattle-source.sh
-```
-
-Build the AnTT checker and run the same gate used in CI:
-
-```sh
-(
-  cd "$HOME/.cache/rattle-agent-src/rattle/antt"
-  cargo build --release -p antt
-)
-
-ANTTPATH="$HOME/.cache/rattle-agent-src/rattle/antt/target/release/antt" \
-  bash tools/check-specs.sh
-```
-
-Build the terminal prototype:
-
-```sh
-bazel build //:repl
-```
-
-The setup script pins source revisions and restores the sibling layout required by the current Bazel module configuration. The CI workflow runs the checker gate from a clean checkout and uploads the machine-readable evidence record.
+- Keep the control state machine pure. Network, process and filesystem effects belong behind explicit boundaries.
+- Prefer one behavior or invariant per change.
+- Do not add new shell capabilities before the permission and execution boundary has been designed.
+- Do not execute user data or model-generated source during tests unless the test explicitly requires it and uses an isolated fixture.
+- Never put API keys, tokens, private repository data or personal files into commits, logs, test fixtures or issue reports.
+- Keep generated, vendored and binary artifacts out of commits unless the change specifically requires them.
+- Preserve existing behavior unless the pull request explains why it changes.
+- Update README, ROADMAP or STRATEGY when the implementation's status or trust boundary changes.
 
 ## Tests and proof evidence
 
-Run the narrowest relevant test first, then the broader checks available in your environment. Record exact commands and actual output.
+Run the narrowest relevant test first, then the broader checks available in your environment.
+
+For the current Python-side helper tests, where applicable:
+
+~~~sh
+python3 -m unittest discover -s tests -v
+~~~
+
+For the current agent build in a workspace with the local Rattle and rattle-json dependencies configured:
+
+~~~sh
+bazel build //:repl
+~~~
+
+For AnTT files, use the repository's documented checker setup and record the exact command. The clean-checkout CI setup is tracked in [PR #3](https://github.com/Zdgsd/OpenRattle/pull/3); until it is merged, do not assume the setup works from a fresh clone.
 
 In your pull request, report:
 
 - the exact command(s) run;
-- whether each command passed, failed, or was not run;
+- whether each command passed, failed or was not run;
 - the toolchain and Rattle revision where relevant;
-- admitted declarations, rejected declarations, holes, axioms, and exit status;
-- unproved modules, external assumptions, and security impact;
+- admitted declarations, rejected declarations, holes and exit status;
+- any allowed axioms, unproved modules or external assumptions;
 - what the result does not establish.
 
-Do not write "verified" when you mean "the AnTT file parsed" or "the tests passed". Use the evidence categories in STRATEGY.md.
+Do not write "verified" when you mean "the AnTT file parsed" or "the tests passed". Use the evidence labels in STRATEGY.md.
 
 ## Pull-request rules
 
@@ -71,10 +69,10 @@ A good pull request should:
 
 1. Solve one coherent problem and remain reviewable.
 2. Link the issue or explain why no issue was needed.
-3. Describe the behavior or invariant before the implementation.
-4. Include tests or explain why they are not applicable.
+3. Describe the behavior or invariant before describing the implementation.
+4. Include tests or a clear reason why tests are not applicable.
 5. Include proof evidence where the change affects contracts or specifications.
-6. State untested paths, remaining holes, axioms, and trusted boundaries.
+6. State untested paths, remaining holes, axioms and trusted boundaries.
 7. Include documentation updates for user-visible changes.
 8. Avoid unrelated formatting or generated-file churn.
 
@@ -84,10 +82,10 @@ The pull-request template is the checklist for every submission. By submitting, 
 
 ## AI-assisted contributions
 
-AI tools may be used. The person opening the pull request remains responsible for understanding the change, running the available checks, reviewing generated code, and disclosing substantial AI-generated implementation where relevant. Do not submit code that you cannot explain or validate. Never include secrets or private data in prompts, commits, or logs.
+AI tools may be used. The person opening the pull request remains responsible for understanding the change, running the available checks, reviewing generated code and disclosing substantial AI-generated implementation where relevant. Do not submit code that you cannot explain or validate. Never include secrets or private data in prompts, commits or logs.
 
 ## Review and merge
 
-Maintainers may request a smaller scope, tests, a design issue, or clarification of the proof claim. A pull request is not complete until required checks pass and a maintainer has reviewed the scope and evidence. The repository does not promise a particular review time.
+Maintainers may request a smaller scope, tests, a design issue or clarification of the proof claim. A pull request is not complete until required checks pass and a maintainer has reviewed the scope and evidence. The repository does not promise a particular review time.
 
 Be direct and respectful in review. Critique the change, not the contributor. See CODE_OF_CONDUCT.md.
