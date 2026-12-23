@@ -1,146 +1,149 @@
 <p align="center">
-  <img src="assets/branding/openrattle-icon.svg" alt="OpenRattle symbol: a rounded R ribbon with a terminal chevron and rattle marks" width="156">
+  <img src="assets/branding/openrattle-icon.svg" alt="OpenRattle Agent control-flow R mark" width="112">
 </p>
 
-<h1 align="center">OpenRattle</h1>
+<h1 align="center">OpenRattle Agent</h1>
 
-<p align="center"><strong>Plan. Code. Verify.</strong></p>
+<p align="center"><strong>A coding agent built with Rattle.</strong></p>
 
-<p align="center">An independent coding-agent research project built with Rattle.</p>
+<p align="center">The model proposes tool calls. A Rattle state machine owns the control loop that accepts, tracks, and completes them.</p>
 
-OpenRattle is an early, independent coding-agent experiment. A model receives a task, asks for tools, and gets their results back in the conversation. The difference we want to explore is where Rattle and AnTT can help: the control plane that decides which tool calls are valid, how results are matched, when execution stops, and which changes may proceed.
+<p align="center">
+  <a href="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml"><img src="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml/badge.svg?branch=main" alt="AnTT specs"></a>
+  <a href="https://github.com/Zdgsd/OpenRattle/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Zdgsd/OpenRattle" alt="Apache 2.0 license"></a>
+  <a href="https://github.com/Zdgsd/OpenRattle/stargazers"><img src="https://img.shields.io/github/stars/Zdgsd/OpenRattle?style=flat" alt="GitHub stars"></a>
+</p>
 
-The research question:
+---
 
-> Can a coding agent reduce avoidable failures by putting explicit, machine-checkable rules around its own tool execution?
+Most coding agents treat tool execution as glue around a model. OpenRattle takes a different route: the agent's tool-call control logic is written in **Rattle**, with selected invariants expressed in **AnTT**.
 
-That is a hypothesis to test, not a performance claim. AnTT does not make an LLM's suggestions correct, and this repository is not fully verified.
+The model still writes code and proposes actions. OpenRattle is an experiment in making the program between those proposals and external effects explicit, deterministic, and checkable.
 
-OpenRattle is inspired by the workflow and module boundaries of [OpenCode](https://github.com/anomalyco/opencode). It is not an OpenCode port and is not affiliated with or endorsed by OpenCode's maintainers. It is also independent of the [Open Rattle community fork](https://github.com/openrattleorg/rattle), and is not affiliated with or endorsed by Anthropic.
+**The question:** how much of a coding agent's tool loop can be governed by contracts instead of prompt instructions?
 
-## Current state
+This is independent research. It is not an official Anthropic, Rattle, or OpenCode project.
 
-**Research prototype — not for production or untrusted workspaces.**
+## The idea
 
-The current terminal REPL can talk to an OpenAI-compatible chat-completions endpoint, process model tool requests, run a shell command, read a file, return tool output and continue the conversation. The repository records a successful smoke test against a local llama-server.
-
-| Area | Current state | What that means |
-|---|---|---|
-| Message model | Implemented | Role, Part, Message and text extraction exist in src/message.rt. |
-| Tool loop | Implemented; dispatch and identity proofs discharged | Pure dispatch and pending-call state exist in src/tool_loop.rt. The crate's proof pass discharges the tool-loop and message obligations (BUILD.bazel proved = True for those modules); the boundary modules stay unproved. |
-| Process execution | Prototype | src/spawn.rt uses Linux process FFI. It is an external, unconfined boundary. |
-| Provider | Prototype | src/provider.rt handles the current HTTP/model protocol. Streaming and provider hardening remain future work. |
-| Session and REPL | Runnable prototype | src/session.rt connects the provider, tool loop and process runner; src/main.rt exposes a terminal REPL. |
-| AnTT files | Checker-admitted declarations | The latest recorded check lists 14 declarations admitted, 0 rejected and 0 holes across the three AnTT files. This is not an implementation-level proof of the whole agent. |
-| Whole package | **Unproved** | rattle.toml keeps proved = false; the REPL binary is also configured unproved. Some library modules are explicitly excluded from proof in BUILD.bazel. |
-
-The current default tools are:
-
-- read: reads a file using cat.
-- run: executes a command through sh.
-
-**Security warning:** run is shell execution under the permissions of the user running OpenRattle. There is no complete operating-system sandbox, workspace confinement or human approval gate yet. Do not point it at a sensitive repository, expose secrets in its environment, or use it with untrusted tasks.
-
-## Why Rattle and AnTT?
-
-A normal coding agent asks a model what to do and then interprets its response. The model can be wrong, return malformed tool calls, repeat a call, mismatch a result, or keep asking for work after its budget should have ended.
-
-Rattle gives us a way to state properties of program behavior as contracts. AnTT checks mathematical declarations and proofs. That makes the agent's deterministic control logic a promising place to apply formal methods.
-
-The tool loop should enforce properties such as:
-
-1. An unknown tool name never becomes an executable command.
-2. A tool result can only complete the outstanding call with the same identifier.
-3. A call cannot be completed twice.
-4. Duplicate call identifiers are rejected rather than made ambiguous.
-5. The agent cannot exceed its configured execution budget, including when a model returns a batch of calls.
-6. A denied or unapproved action never reaches the process runner.
-
-These rules can make the control plane more dependable. They do not prove that the model's proposed code is useful, that a task specification captures the user's intent, or that external programs are safe.
-
-## Architecture
-
-~~~text
-             User task
-                 |
-                 v
-        Model / provider boundary
-                 |
-                 v
-        Message parsing and normalization
-                 |
-                 v
-       Pure tool-call state machine
-       - lookup and authorization
-       - call identity and lifecycle
-       - result matching
-       - budgets and stop conditions
-                 |
-                 v
-         Permission / approval gate
-                 |
-                 v
-          External tool runner
-       shell, filesystem, processes
-                 |
-                 v
-          Results back to model
+~~~mermaid
+flowchart LR
+    U[Task] --> M[Model]
+    M --> P[Provider and parser]
+    P --> R["Rattle tool-loop state machine"]
+    R -->|accepted call| X[External tool runner]
+    R -->|refused call| N[Reject / stop]
+    X --> O[Tool result]
+    O --> P
 ~~~
 
-The state machine and policy decisions are the first targets for contracts and proofs. Model APIs, the operating system, the shell, filesystem effects and generated source remain external or separately trusted boundaries unless and until they receive their own treatment.
+The model is responsible for proposing actions. The control plane is responsible for the deterministic parts of the interaction:
 
-## Try the current prototype
+- Tool-name lookup and dispatch.
+- Empty and duplicate call-ID rejection.
+- Tracking outstanding calls.
+- Matching a result to the call it completes.
+- Enforcing the configured tool-turn budget.
 
-The build currently uses local Bazel overrides in MODULE.bazel. `tools/setup-rattle-source.sh` creates the sibling layout a fresh clone needs: it clones `anthropics/rattle` at the pinned commit, fetches `rattle-json`, applies the vendored AnTT wiring, and places the siblings where the relative mounts resolve:
+Those boundaries matter because model output is input. A malformed response, unknown tool, repeated identifier, stale result, or exhausted budget should have an explicit outcome rather than becoming ambiguous runtime state.
 
-- Rattle: ../rattle-src/rattle
-- rattle-json: ../rattle-json
+## What is implemented
 
-The clean-checkout CI workflow is in [PR #5](https://github.com/Zdgsd/OpenRattle/pull/5): the specs job builds AnTT from the pinned source and runs the same gate from a fresh clone.
+The current terminal prototype can connect to an OpenAI-compatible chat-completions endpoint, parse tool requests, run the registered tools, return results to the model, and continue the conversation.
 
-In a workspace with those dependencies present:
+| Component | Current state | Boundary |
+|---|---|---|
+| Message model | Implemented | Message roles, parts, and text extraction in Rattle. |
+| Tool loop | Implemented | Pure dispatch, pending-call lifecycle, and budget state in Rattle. |
+| Tool-loop proofs | Selected obligations discharged | The configured proof-enabled library target covers the message and tool-loop modules. |
+| AnTT specifications | CI-checked | The latest recorded gate admitted 14 declarations, with 0 rejected and 0 holes across three spec files. This checks the specification world, not the entire implementation. |
+| Provider | Prototype | HTTP and model-response parsing remain an unproved boundary. |
+| Process runner | Prototype | Linux process FFI; not a sandbox. |
+| Session and REPL | Runnable prototype | Connects provider, state machine, and runner. The terminal interface is a REPL, not a full TUI. |
+| Whole package | **Unproved** | The package manifest and REPL binary remain configured as unproved. |
+
+The clean-checkout AnTT workflow is in CI. It fetches pinned Rattle source, builds the checker, runs the specifications and negative control, and uploads an evidence record.
+
+## What is not claimed
+
+A passing proof obligation does not make the model correct. A checked specification does not automatically prove that the implementation refines it. A deterministic tool loop does not make external commands safe.
+
+The project does **not** currently claim:
+
+- that the whole agent or REPL is formally verified;
+- that model-generated code is correct;
+- that the process runner is isolated;
+- that the agent is safe for untrusted repositories;
+- that it reduces coding errors or beats another agent on a validated benchmark.
+
+The package manifest keeps <code>proved = false</code>. The REPL binary is configured unproved. The provider, session, and process-execution modules are outside the library proof set.
+
+## Security warning
+
+The default tools are deliberately small:
+
+- <code>read</code> reads a file using <code>cat</code>.
+- <code>run</code> executes a command through <code>sh -c</code> with the permissions of the user running OpenRattle.
+
+There is no complete OS sandbox, workspace confinement, or human approval gate yet. Do not run this against sensitive repositories, expose secrets in its environment, or give it untrusted tasks. Use a disposable test workspace.
+
+## Run the prototype
+
+Requirements: Git, Bazel, and an OpenAI-compatible chat-completions endpoint. A local llama-server or another compatible provider can be used.
 
 ~~~sh
+git clone https://github.com/Zdgsd/OpenRattle.git
+cd OpenRattle
+
+# Fetch the pinned Rattle and rattle-json sources and apply the AnTT wiring.
+bash tools/setup-rattle-source.sh
+
+# Build the terminal REPL.
 bazel build //:repl
 ~~~
 
-Configure an OpenAI-compatible endpoint and model, then run:
+Configure the endpoint and model:
 
 ~~~sh
 export OPENRATTLE_URL="http://127.0.0.1:8080/v1/chat/completions"
 export OPENRATTLE_MODEL="your-model"
 export OPENRATTLE_KEY="your-key"
+
 bazel run //:repl
 ~~~
 
 Optional settings:
 
-- OPENRATTLE_SYSTEM: system prompt.
-- OPENRATTLE_BUDGET: maximum tool-turn budget; defaults to 24.
+| Variable | Purpose |
+|---|---|
+| <code>OPENRATTLE_SYSTEM</code> | System prompt. |
+| <code>OPENRATTLE_BUDGET</code> | Maximum tool-turn budget; defaults to 24. |
 
-The current CLI is a REPL, not a full terminal UI. Its tool protocol and quoting behavior are early-stage. Do not treat a successful smoke test as a security review.
+The setup script pins the Rattle and rattle-json source revisions. It places the dependency checkouts beside the repository in the layout expected by the current Bazel overrides.
 
-## Roadmap
+## Where to look
 
-The project roadmap is in [ROADMAP.md](ROADMAP.md). The immediate work is:
+- [Tool-loop transition table](docs/TOOL-LOOP-TRANSITIONS.md) — accepted and refused transitions, contracts, proof obligations, and negative tests.
+- [Strategy](STRATEGY.md) — architecture and verification boundaries.
+- [Roadmap](ROADMAP.md) — staged work and acceptance gates.
+- [Contributing](CONTRIBUTING.md) — contributor workflow and pull-request rules.
+- [Agent instructions](AGENTS.md) — repository-specific instructions for coding agents.
+- [Open issues](https://github.com/Zdgsd/OpenRattle/issues) — current work and review opportunities.
+- [AnTT workflow](https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml) — clean-checkout specification gate.
 
-1. Re-run the bazel proof pass and the negative tests on the current branch — the test target changed after its last recorded run.
-2. Add explicit permission, approval and execution boundaries before expanding the tool surface.
-3. Build repository editing and review workflows on top of those foundations.
+## What comes next
 
-The project will not claim a lower coding error rate until a repeatable evaluation compares OpenRattle with a defined baseline on the same tasks.
+1. Extend the implementation-to-specification connection without expanding proof claims beyond the checked boundary.
+2. Add explicit authorization, approval, and execution isolation before broadening the tool surface.
+3. Improve the provider protocol and terminal interaction.
+4. Publish benchmark runs with task definitions, scripts, raw traces, model identity, and reproducible instructions before making performance claims.
+5. Build repository editing and review workflows on top of those foundations.
 
 ## Contributing
 
-Contributions are welcome in code, specifications, tests, design review and documentation. Start with:
+Contributions are useful in Rattle implementation, AnTT specifications, negative tests, provider boundaries, execution security, and documentation. Start with an issue or a small change that can be tested independently.
 
-- [CONTRIBUTING.md](CONTRIBUTING.md) — contributor workflow and pull-request rules.
-- [AGENTS.md](AGENTS.md) — instructions for coding agents working in this repository.
-- [STRATEGY.md](STRATEGY.md) — architecture and verification boundaries.
-- [ROADMAP.md](ROADMAP.md) — staged goals and acceptance gates.
-- [Open issues](https://github.com/Zdgsd/OpenRattle/issues).
-
-Small, testable changes are preferred. State exactly what was checked and what remains unchecked. Never weaken a contract merely to make a checker pass.
+Every contribution should state what was run, what passed, and what remains unverified. Do not weaken a contract merely to make a checker pass.
 
 ## License
 
