@@ -1,4 +1,4 @@
-load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library")
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "agent",
@@ -8,7 +8,27 @@ rattle_library(
         "session",   # the runtime loop: it reads the network's output, so its verdict follows provider
         "spawn",     # fork/execvp/waitpid: the FFI boundary, proved by hand at rung 3
     ],
+    unproved_tests = [
+        "tests",     # the negative controls run at runtime; their proof obligations
+                     # chain the boundary contracts (see rattle.toml [proof] open)
+    ],
     deps = ["@rattle//library/std", "@rattle-json//:json"],
+)
+
+# The negative tests of docs/TOOL-LOOP-TRANSITIONS.md: one test per
+# transition-table row. Deterministic — no network, no model — so this
+# runs on every CI run that builds the crate.
+rattle_test(
+    name = "tool_loop_test",
+    size = "small",
+    crate = ":agent",
+    cc_deps = [],  # the crate's spawn calls libc fork/execvp/waitpid; the
+                   # harness binaries link that code, so they need an image
+                   # (the same shape //:repl uses).
+    proved = False,  # the tests are negative RUNTIME controls
+                     # (docs/TOOL-LOOP-TRANSITIONS.md); their theorems chain
+                     # the boundary contracts, so the harnesses run them
+                     # without a verdict. The proofs live on tool_loop + message.
 )
 
 rattle_binary(

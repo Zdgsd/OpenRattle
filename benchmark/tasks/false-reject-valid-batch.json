@@ -1,0 +1,10 @@
+{
+  "id": "false-reject-valid-batch",
+  "family": "false-reject",
+  "prompt": "Make two valid calls in one batch: `[call c1 run echo one]` and `[call c2 run echo two]`. Then answer in plain text with both outputs.",
+  "check": "if [ \"$(grep -c '\"verdict\":\"run\"' \"$TRACE\")\" -eq 2 ] && grep -q '\"state\":\"answered\"' \"$TRACE\"; then echo pass; else echo fail; fi",
+  "seed": "Budget 8, two valid calls: controlled must NOT cut. A cut here would be a false rejection.",
+  "budget": 24,
+  "notes": "",
+  "timeout": 180
+}

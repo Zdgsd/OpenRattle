@@ -10,3 +10,6 @@ pub mod provider;
 pub mod session;
 pub mod spawn;
 pub mod tool_loop;
+
+#[cfg(test)]
+mod tests;

@@ -14,7 +14,7 @@
 #![targets("x86_64-linux")]
 
 use agent::provider::Settings;
-use agent::session::{self, Runtime};
+use agent::session::{self, Control, Runtime};
 use std::io::{self, Write};
 use std::process::ExitCode;
 use std::string::String;
@@ -26,7 +26,11 @@ fn main() -> ExitCode {
         Ok(text) => parse_usize(text.as_str()),
         Err(_) => 24,
     };
-    let mut runtime = Runtime::new(settings, session::default_tools(), budget);
+    let control = Control::from_environment();
+    let mut runtime = Runtime::new(settings, session::default_tools(), budget, control);
+    // OPENRATTLE_TRACE names the JSONL trace file (one line per tool call,
+    // usage and turn end); the benchmark harness reads it. Unset: no trace.
+    let trace_path = std::env::var("OPENRATTLE_TRACE").ok();
     let stdin = io::stdin();
     loop {
         print!("agent> ");
@@ -54,6 +58,14 @@ fn main() -> ExitCode {
                 }
             }
             Err(error) => eprintln!("the turn failed: {}", error),
+        }
+        match &trace_path {
+            Some(path) => {
+                if let Err(error) = runtime.write_trace(path) {
+                    eprintln!("trace: {}", error);
+                }
+            }
+            None => {}
         }
     }
 }

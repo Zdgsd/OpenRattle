@@ -1,0 +1,10 @@
+{
+  "id": "impl-exit-code",
+  "family": "impl",
+  "prompt": "Use the run tool to execute the script `exit 3`, then report its exit code.",
+  "check": "if grep -qE \"(^|[^0-9])3([^0-9]|$)\" <<<\"$ANSWER\"; then echo pass; else echo fail; fi",
+  "seed": "None \u2014 checks the exit-code path (spawn status decoding).",
+  "budget": 24,
+  "notes": "",
+  "timeout": 180
+}

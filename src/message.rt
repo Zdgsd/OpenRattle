@@ -36,13 +36,11 @@ pub fn text_of(message: &Message) -> String
     ensures { result ≡ specs.text_of message.now.parts }
 {
     let mut out = String::new();
-    let mut i = 0;
-    while i < message.parts.len() {
-        match &message.parts[i] {
-            Part::Text(s) => out.push_str(s),
+    for part in message.parts.iter() {
+        match part {
+            Part::Text(s) => out.push_str(s.as_str()),
             _ => {}
         }
-        i += 1;
     }
     out
 }

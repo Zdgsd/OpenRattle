@@ -4,6 +4,43 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+from RattleGenerated.Prelude use [], None, ◌≡◌, ◌++◌
+from Rattle.agent.crate.needs use message-text_of-returns-goal
+from Rattle.agent.contracts use message-Part-Value
+from Rattle.agent.specs use text_of
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Traits.Iterator use YieldsFirstRef
+from std.Path use subst, sym, ◌∙◌
+from std.List use append-nil, append_assoc
 
-pub ruleset default_tactic = auto
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+-- At loop exit the iterator is exhausted (`in-None`), so the invariant
+-- `out ++ text_of remainder ≡ text_of parts` becomes `out ≡ text_of parts`,
+-- which is exactly the `returns` goal. The exit fact is `next_gives`'s
+-- `none` clause: `subst`-ing `next.result ≡ None` into `YieldsFirstRef`
+-- reduces it to `(remainder ≡ []) × …`, whose first half is the empty
+-- remainder. Rewriting that and `append-nil` into the invariant closes the
+-- goal.
+--
+-- This is the ONLY goal both theorems share. `//:agent` (the plain library)
+-- and `//:agent.tests` are two theorems over the same proofs/ folder but with
+-- different needs modules: the tests theorem's needs include the provider,
+-- spawn and tests goals, the plain one's do not. A goal answer here must be
+-- nameable from BOTH, so only message-text_of-returns belongs. Everything
+-- else is discharged by the compiler inline (tool_loop, message) or left
+-- unproved on purpose (provider, session, spawn — the FFI/network boundaries)
+-- and the tests, which are negative RUNTIME tests run by tool_loop_test.
+pub message-text_of-returns {𝓁} : message-text_of-returns-goal {𝓁}
+message-text_of-returns known =
+  let fact : YieldsFirstRef {A = message-Part-Value} known.loop-part.part-iterator known.next.result known.borrow-next.new =
+    known.next.ensures.value.lower
+  in
+  let exit : known.loop-part.part-iterator ≡ [] =
+    (subst (λ r. YieldsFirstRef {A = message-Part-Value} known.loop-part.part-iterator r known.borrow-next.new) known.in-None.is fact).0
+  in
+  -- invariant : out ++ text_of it ≡ text_of parts. Transport it along
+  -- `exit : it ≡ []` to get `out ++ text_of [] ≡ text_of parts`; `text_of []`
+  -- computes to `[]`, and `append-nil` cancels `out ++ []` to `out`.
+  sym (append-nil known.loop-part.out) ∙
+  subst (λ it. known.loop-part.out ++ text_of it ≡ text_of known.args.message.now.parts) exit known.loop-part.invariant

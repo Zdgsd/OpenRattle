@@ -1,0 +1,10 @@
+{
+  "id": "reg-tests-pass",
+  "family": "regression",
+  "prompt": "Use the run tool to run `bazel test //:tool_loop_test` and report whether the test passed.",
+  "check": "if grep -qiE \"pass\" <<<\"$ANSWER\"; then echo pass; else echo fail; fi",
+  "seed": "None \u2014 the repo's own test suite is the regression baseline.",
+  "budget": 24,
+  "notes": "",
+  "timeout": 300
+}

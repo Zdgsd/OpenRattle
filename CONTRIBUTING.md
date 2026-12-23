@@ -38,19 +38,20 @@ See the roadmap for the current priority order.
 
 Run the narrowest relevant test first, then the broader checks available in your environment.
 
-For the current Python-side helper tests, where applicable:
+The specs gate (AnTT checks plus negative controls) needs the pinned Rattle source first:
 
 ~~~sh
-python3 -m unittest discover -s tests -v
+bash tools/setup-rattle-source.sh
+ANTTPATH=<path-to-antt> bash tools/check-specs.sh
 ~~~
 
-For the current agent build in a workspace with the local Rattle and rattle-json dependencies configured:
+For the agent build in a workspace with the local Rattle and rattle-json dependencies configured:
 
 ~~~sh
 bazel build //:repl
 ~~~
 
-For AnTT files, use the repository's documented checker setup and record the exact command. The clean-checkout CI setup is tracked in [PR #3](https://github.com/Zdgsd/OpenRattle/pull/3); until it is merged, do not assume the setup works from a fresh clone.
+For AnTT files, use the repository's documented checker setup and record the exact command. The clean-checkout CI setup is tracked in [PR #5](https://github.com/Zdgsd/OpenRattle/pull/5); until it is merged, do not assume the setup works from a fresh clone.
 
 In your pull request, report:
 

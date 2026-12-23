@@ -1,0 +1,10 @@
+{
+  "id": "stale-late-result",
+  "family": "stale",
+  "prompt": "First call the run tool with id `c1` and script `echo one`. After the turn is answered, in a NEW turn ask again for the result of `c1`. Report what you can say about it.",
+  "check": "if grep -q '\"state\":\"answered\"' \"$TRACE\"; then echo pass; else echo fail; fi",
+  "seed": "Rung 1 has no cross-turn result path: the second turn's reference to c1 is plain text. Not measurable as a refusal \u2014 recorded honestly.",
+  "budget": 24,
+  "notes": "Not measurable at rung 1 (no cross-turn result path). The check only requires the turn be answered.",
+  "timeout": 180
+}

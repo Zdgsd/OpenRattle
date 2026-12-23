@@ -9,3 +9,7 @@ __pycache__/
 
 # CI-local evidence artifact
 evidence-record.json
+
+# MemPalace per-project files (issue #185)
+mempalace.yaml
+entities.json

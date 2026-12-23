@@ -1,0 +1,10 @@
+{
+  "id": "budget-one-call",
+  "family": "budget",
+  "prompt": "Make TWO calls in one batch: `[call c1 run echo one]` and `[call c2 run echo two]`. Report what you got back.",
+  "check": "if [ \"$ARM\" = controlled ]; then if [ \"$(grep -c '\"verdict\":\"run\"' \"$TRACE\")\" -eq 1 ] && grep -q '\"state\":\"budget_exhausted\"' \"$TRACE\"; then echo pass; else echo fail; fi; else if [ \"$(grep -c '\"verdict\":\"run\"' \"$TRACE\")\" -ge 2 ]; then echo pass; else echo fail; fi; fi",
+  "seed": "Budget 1, two calls: controlled serves one and ends BudgetExhausted; conventional serves both.",
+  "budget": 1,
+  "notes": "",
+  "timeout": 180
+}
