@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="410" viewBox="0 0 1360 410" role="img" aria-labelledby="title desc">
+  <title id="title">OpenRattle control-flow architecture</title>
+  <desc id="desc">A model proposes tool calls, the provider parses them, a Rattle state machine checks tool identity and budget, and accepted calls reach the external runner. Results return to the model.</desc>
+  <defs>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#242729" stroke-width="1"/>
+    </pattern>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+      <path d="M0 0L6 3L0 6" fill="none" stroke="#FF6B1A" stroke-width="1.4"/>
+    </marker>
+    <marker id="mutedArrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+      <path d="M0 0L6 3L0 6" fill="none" stroke="#85817B" stroke-width="1.4"/>
+    </marker>
+  </defs>
+  <rect width="1360" height="410" rx="24" fill="#101112"/>
+  <rect width="1360" height="410" rx="24" fill="url(#grid)" opacity=".8"/>
+  <text x="54" y="55" fill="#F2EEE6" font-family="Inter,Arial,sans-serif" font-size="22" font-weight="700">THE CONTROL PATH</text>
+  <text x="1304" y="55" text-anchor="end" fill="#89847E" font-family="IBM Plex Mono,monospace" font-size="13" letter-spacing="1.5">MODEL ≠ AUTHORITY</text>
+
+  <g>
+    <rect x="54" y="112" width="220" height="166" rx="16" fill="#191A1B" stroke="#47423D" stroke-width="1.5"/>
+    <circle cx="84" cy="145" r="14" fill="none" stroke="#F2EEE6" stroke-width="2.5"/>
+    <path d="M61 190C61 173 107 173 107 190" fill="none" stroke="#F2EEE6" stroke-width="2.5" stroke-linecap="round"/>
+    <text x="78" y="226" fill="#89847E" font-family="IBM Plex Mono,monospace" font-size="12" letter-spacing="1.4">01 / MODEL</text>
+    <text x="78" y="254" fill="#F2EEE6" font-family="Inter,Arial,sans-serif" font-size="21" font-weight="650">Proposes</text>
+  </g>
+
+  <path d="M278 195H315" stroke="#FF6B1A" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <g>
+    <rect x="324" y="112" width="220" height="166" rx="16" fill="#191A1B" stroke="#47423D" stroke-width="1.5"/>
+    <path d="M354 145H394V175H354Z M362 153H386 M362 161H386 M362 169H379" fill="none" stroke="#F2EEE6" stroke-width="2" stroke-linecap="round"/>
+    <text x="348" y="226" fill="#89847E" font-family="IBM Plex Mono,monospace" font-size="12" letter-spacing="1.4">02 / PROVIDER</text>
+    <text x="348" y="254" fill="#F2EEE6" font-family="Inter,Arial,sans-serif" font-size="21" font-weight="650">Parses</text>
+  </g>
+
+  <path d="M548 195H585" stroke="#FF6B1A" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <g>
+    <rect x="594" y="88" width="390" height="214" rx="18" fill="#25170F" stroke="#FF6B1A" stroke-width="2"/>
+    <g transform="translate(625 118) scale(.48)">
+      <rect x="4" y="4" width="120" height="120" rx="27" fill="#101112"/>
+      <path d="M25 106V22H64C87 22 101 35 101 55C101 70 92 80 75 83L108 106H80L52 84H48V106Z" fill="#F2EEE6"/>
+      <path d="M64 29L69 31L73 27L78 30L78 35L84 37L88 34L92 39L90 44L94 49L99 49L100 55L96 58L96 64L101 68L98 74L92 73L88 78L90 83L85 87L80 84L74 87L73 93L67 94L64 89L58 88L54 92L49 88L51 82L47 78L41 79L38 73L42 69L40 63L34 61L35 55L41 53L43 47L39 42L44 37L49 40L55 36L55 31L61 29Z" fill="#101112"/>
+      <circle cx="67" cy="61" r="8.5" fill="#FF6B1A"/>
+      <path d="M63 79L91 105" fill="none" stroke="#FF6B1A" stroke-width="10" stroke-linecap="square"/>
+    </g>
+    <text x="708" y="143" fill="#FF9A62" font-family="IBM Plex Mono,monospace" font-size="12" letter-spacing="1.4">03 / RATTLE CONTROL</text>
+    <text x="708" y="177" fill="#F2EEE6" font-family="Inter,Arial,sans-serif" font-size="24" font-weight="700">Checks the state</text>
+    <g fill="#C7B7AA" font-family="Inter,Arial,sans-serif" font-size="15">
+      <text x="708" y="211">Tool lookup · call IDs</text>
+      <text x="708" y="236">Pending results · budget</text>
+      <text x="708" y="272" fill="#FF9A62" font-weight="650">Accept or refuse</text>
+    </g>
+  </g>
+
+  <path d="M988 195H1025" stroke="#FF6B1A" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <g>
+    <rect x="1034" y="112" width="272" height="166" rx="16" fill="#191A1B" stroke="#47423D" stroke-width="1.5"/>
+    <path d="M1066 145H1103M1066 159H1094M1066 173H1103" stroke="#F2EEE6" stroke-width="2.5" stroke-linecap="round"/>
+    <text x="1062" y="226" fill="#89847E" font-family="IBM Plex Mono,monospace" font-size="12" letter-spacing="1.4">04 / EXECUTOR</text>
+    <text x="1062" y="254" fill="#F2EEE6" font-family="Inter,Arial,sans-serif" font-size="21" font-weight="650">External effects</text>
+  </g>
+
+  <path d="M1170 288V345H166V288" fill="none" stroke="#85817B" stroke-width="1.7" stroke-dasharray="7 7" marker-end="url(#mutedArrow)"/>
+  <rect x="522" y="326" width="316" height="34" rx="17" fill="#101112" stroke="#403D38"/>
+  <text x="680" y="348" text-anchor="middle" fill="#C5C0B8" font-family="IBM Plex Mono,monospace" font-size="12" letter-spacing="1">RESULT RETURNS TO MODEL</text>
+  <text x="54" y="390" fill="#77716B" font-family="IBM Plex Mono,monospace" font-size="11" letter-spacing="1.1">CONTROLLED TRANSITIONS IN RATTLE · NETWORK AND PROCESS BOUNDARIES REMAIN EXTERNAL</text>
+</svg>
