@@ -1,25 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
-  <title id="title">OpenRattle icon</title>
-  <desc id="desc">A rounded R-shaped ribbon with a terminal chevron and three rattle marks, in violet and orange.</desc>
-  <defs>
-    <linearGradient id="ribbon" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#8B28FF"/>
-      <stop offset="0.48" stop-color="#C45AF0"/>
-      <stop offset="1" stop-color="#FF8A18"/>
-    </linearGradient>
-    <linearGradient id="signal" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#C56AFB"/>
-      <stop offset="1" stop-color="#FF9A24"/>
-    </linearGradient>
-  </defs>
-  <g fill="none" stroke="url(#ribbon)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M19 24H54C75 24 78 39 78 43C78 54 70 60 55 60H44C35 60 30 66 25 73L18 83"/>
-    <path d="M55 60L75 83"/>
-  </g>
-  <path d="M34 34L47 42L34 50" fill="none" stroke="url(#signal)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-  <g fill="#FF8A18">
-    <rect x="84" y="67" width="16" height="7" rx="3.5" transform="rotate(30 84 67)"/>
-    <rect x="88" y="78" width="16" height="7" rx="3.5" transform="rotate(30 88 78)"/>
-    <rect x="91" y="89" width="13" height="7" rx="3.5" transform="rotate(30 91 89)"/>
-  </g>
+  <title id="title">OpenRattle Agent</title>
+  <desc id="desc">A geometric R monogram with an orange execution path and three signal marks.</desc>
+  <rect width="128" height="128" rx="28" fill="#111318"/>
+  <path d="M34 103V25h25c25 0 31 35 2 40H34" fill="none" stroke="#F2EEE6" stroke-width="12" stroke-linecap="square" stroke-linejoin="round"/>
+  <path d="M61 65 95 103" fill="none" stroke="#FF6B35" stroke-width="13" stroke-linecap="square" stroke-linejoin="round"/>
+  <path d="M91 28h8M96 42h13M91 56h8" fill="none" stroke="#FF6B35" stroke-width="5" stroke-linecap="round"/>
 </svg>
