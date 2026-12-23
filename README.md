@@ -96,7 +96,7 @@ The build currently uses local Bazel overrides in MODULE.bazel. `tools/setup-rat
 - Rattle: ../rattle-src/rattle
 - rattle-json: ../rattle-json
 
-The clean-checkout CI workflow is tracked in [PR #5](https://github.com/Zdgsd/OpenRattle/pull/5). Do not assume that a clean clone is ready to build until that work is merged and verified.
+The clean-checkout CI workflow is in [PR #5](https://github.com/Zdgsd/OpenRattle/pull/5): the specs job builds AnTT from the pinned source and runs the same gate from a fresh clone.
 
 In a workspace with those dependencies present:
 
@@ -124,11 +124,10 @@ The current CLI is a REPL, not a full terminal UI. Its tool protocol and quoting
 
 The project roadmap is in [ROADMAP.md](ROADMAP.md). The immediate work is:
 
-1. Make the checker workflow reproducible from a clean checkout.
-2. Specify the complete tool-call state machine and close gaps in the implementation.
-3. Establish proof and test gates for the control plane.
-4. Add explicit permission, approval and execution boundaries before expanding the tool surface.
-5. Build repository editing and review workflows on top of those foundations.
+1. Prove the `completes` membership and uniqueness obligations (Priority 1; the transition table names the open row).
+2. Re-run the bazel proof pass and the negative tests on the current branch — the test target changed after its last recorded run.
+3. Add explicit permission, approval and execution boundaries before expanding the tool surface.
+4. Build repository editing and review workflows on top of those foundations.
 
 The project will not claim a lower coding error rate until a repeatable evaluation compares OpenRattle with a defined baseline on the same tasks.
 
