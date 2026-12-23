@@ -70,7 +70,8 @@ contains id (head ∷ rest) = cond (same id head) true (contains id rest)
 -- returns `true` on this path and removes the first match.
 pub completes_membership : (id : List ℕ) → (pending : List (List ℕ)) →
   contains id pending ≡ true → length (remove_first id pending) + 1 ≡ length pending
-completes_membership id pending h = ?goal
+completes_membership id [] h = ?e-empty
+completes_membership id (head ∷ rest) h = ?e-step
 
 -- Uniqueness/shape: `remove_first` removes the FIRST matching entry and
 -- leaves every other entry in place. When the first match sits at a known
@@ -79,4 +80,5 @@ completes_membership id pending h = ?goal
 pub remove_first_split : (id : List ℕ) → (xs ys : List (List ℕ)) →
   contains id xs ≡ false →
   remove_first id (xs ++ (id ∷ ys)) ≡ xs ++ ys
-remove_first_split id xs ys h = ?goal
+remove_first_split id [] ys h = ?r-nil
+remove_first_split id (x ∷ xs') ys h = ?r-cons
