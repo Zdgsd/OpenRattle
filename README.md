@@ -31,7 +31,7 @@ The current terminal REPL can talk to an OpenAI-compatible chat-completions endp
 | Process execution | Prototype | src/spawn.rt uses Linux process FFI. It is an external, unconfined boundary. |
 | Provider | Prototype | src/provider.rt handles the current HTTP/model protocol. Streaming and provider hardening remain future work. |
 | Session and REPL | Runnable prototype | src/session.rt connects the provider, tool loop and process runner; src/main.rt exposes a terminal REPL. |
-| AnTT files | Checker-admitted declarations | The latest recorded check lists 10 declarations admitted, 0 rejected and 0 holes across the three AnTT files. This is not an implementation-level proof of the whole agent. |
+| AnTT files | Checker-admitted declarations | The latest recorded check lists 14 declarations admitted, 0 rejected and 0 holes across the three AnTT files. This is not an implementation-level proof of the whole agent. |
 | Whole package | **Unproved** | rattle.toml keeps proved = false; the REPL binary is also configured unproved. Some library modules are explicitly excluded from proof in BUILD.bazel. |
 
 The current default tools are:
@@ -124,10 +124,9 @@ The current CLI is a REPL, not a full terminal UI. Its tool protocol and quoting
 
 The project roadmap is in [ROADMAP.md](ROADMAP.md). The immediate work is:
 
-1. Prove the `completes` membership and uniqueness obligations (Priority 1; the transition table names the open row).
-2. Re-run the bazel proof pass and the negative tests on the current branch — the test target changed after its last recorded run.
-3. Add explicit permission, approval and execution boundaries before expanding the tool surface.
-4. Build repository editing and review workflows on top of those foundations.
+1. Re-run the bazel proof pass and the negative tests on the current branch — the test target changed after its last recorded run.
+2. Add explicit permission, approval and execution boundaries before expanding the tool surface.
+3. Build repository editing and review workflows on top of those foundations.
 
 The project will not claim a lower coding error rate until a repeatable evaluation compares OpenRattle with a defined baseline on the same tasks.
 
