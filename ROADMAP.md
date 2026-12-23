@@ -95,6 +95,8 @@ A formally specified dispatcher is not a sandbox. Rattle does not automatically 
 
 **Acceptance gate:** tests demonstrate that unregistered, denied, path-escaping, expired-approval and over-budget actions do not execute. The documentation accurately states which operating-system protections are still outside the program's guarantees.
 
+The trust receipt, the machine-readable record bound to each accepted change, is the next milestone after this phase. Its contents and provenance model are designed in [docs/TRUST-RECEIPT.md](docs/TRUST-RECEIPT.md); implementation follows this phase, and signing is deferred until the contents are correct.
+
 ## Phase 4 — Coding workspace
 
 **Status: planned.**
