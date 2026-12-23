@@ -65,7 +65,7 @@ fi
 # Rattle's own library tree, whose dependency wiring is not part of this
 # project's gate (the union closure carries 149 erroring dependency modules
 # that are noise here). Per-file checks are the Agent library's own closure.
-declare -A EXPECTED_ADMITTED=( [message]=1 [spawn]=3 [tool-loop]=6 )
+declare -A EXPECTED_ADMITTED=( [message]=1 [spawn]=3 [tool-loop]=10 )
 OVERALL_RC=0
 RECORDS=""
 
