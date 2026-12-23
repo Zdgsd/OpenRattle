@@ -52,6 +52,16 @@ instead of the session re-deriving the budget.
 Cancellation has no transition yet: the REPL is synchronous and there is no
 signal path into `user_turn`. Recorded as an open obligation, not claimed.
 
+## Open obligations
+
+- **`completes` membership and uniqueness.** The AnTT twin proves the
+  length-inequality shape (`suc index ≤ len.result`), not pending-ID
+  membership or uniqueness. The earlier `remove_last-requires` goal —
+  connecting `self-pending` to `args.old.pending` in the unsafe shift-over
+  implementation — was superseded when `complete()` was rewritten over the
+  safe `Vec::remove` (f7d7cb2). The obligation is restated against the new
+  shape and remains Priority 1.
+
 ## Unproved / excluded
 
 - `provider`, `session`, `spawn` stay outside the proof set (`BUILD.bazel`
