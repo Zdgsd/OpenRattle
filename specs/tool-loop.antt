@@ -11,6 +11,7 @@ from RattleGenerated.Prelude use Bool, List, [], ◌++◌, ◌∷◌, cond, eqb,
 from Rattle.agent.types use message-Part as Part, Text, ToolCall
 from native.List use length
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from std.Path use ◌≡◌, refl
 
 -- Structural equality over the model world: there is no `compare` on a list of
 -- bytes, so equality is ordinary structural recursion over `eqb`.
@@ -68,7 +69,7 @@ contains id (head ∷ rest) = cond (same id head) true (contains id rest)
 -- is the membership half of `complete_matching_removes`: the .rt's `complete`
 -- returns `true` on this path and removes the first match.
 pub completes_membership : (id : List ℕ) → (pending : List (List ℕ)) →
-  contains id pending = true → length (remove_first id pending) + 1 = length pending
+  contains id pending ≡ true → length (remove_first id pending) + 1 ≡ length pending
 completes_membership id pending h = ?goal
 
 -- Uniqueness/shape: `remove_first` removes the FIRST matching entry and
@@ -76,6 +77,6 @@ completes_membership id pending h = ?goal
 -- split (`xs` holds no match), the result is exactly `xs ++ ys` — the matched
 -- entry gone, the rest preserved in order. No other element changes.
 pub remove_first_split : (id : List ℕ) → (xs ys : List (List ℕ)) →
-  contains id xs = false →
-  remove_first id (xs ++ (id ∷ ys)) = xs ++ ys
+  contains id xs ≡ false →
+  remove_first id (xs ++ (id ∷ ys)) ≡ xs ++ ys
 remove_first_split id xs ys h = ?goal
