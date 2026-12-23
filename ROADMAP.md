@@ -71,10 +71,10 @@ Work:
 
 - [x] Write a state-transition table covering every accepted and refused transition — docs/TOOL-LOOP-TRANSITIONS.md.
 - [x] Define behavior for empty IDs, duplicate IDs, unknown tools, denied tools, late results, duplicate results, missing results, tool failures and oversized batches — the table's refusal rows plus the execution gate.
-- [x] Make the AnTT model cover the complete state — specs/tool-loop.antt declares six obligations; strengthening `completes` to pending-ID membership and uniqueness is open.
+- [x] Make the AnTT model cover the complete state — specs/tool-loop.antt declares six obligations; `completes` membership and uniqueness are now proved in the twin (PR #10).
 - [x] Connect the Rattle implementation's contracts to the intended state-machine properties — the table's Contract column.
 - [x] Add positive tests and negative controls for every invariant — src/tests.rt plus negative-control/.
-- [ ] Prove the required obligations with no unexpected holes or axioms. Open (Priority 1): `completes` membership and uniqueness.
+- [x] Prove the required obligations with no unexpected holes or axioms. `completes` membership and uniqueness are proved in the AnTT twin (PR #10), with no holes or axioms.
 - [x] Keep the package and REPL status unproved until the actual compiler verdict and implementation-to-contract relationship justify a stronger claim.
 
 **Acceptance gate:** a reviewer can map every invariant to (a) a Rattle contract, (b) a checked proof obligation, and (c) a failing negative test when the invariant is intentionally broken. The map is docs/TOOL-LOOP-TRANSITIONS.md; the clean-checkout CI run on PR #5 demonstrates it from a fresh clone.
