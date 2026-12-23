@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
+  <title id="title">OpenRattle Agent — Model output is not control flow</title>
+  <desc id="desc">A dark technical launch card showing a model proposal passing through a Rattle state machine before reaching external tools.</desc>
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#20272A" stroke-width="1"/>
+    </pattern>
+    <pattern id="dots" width="8" height="8" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#68736A"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="630" fill="#0B0F12"/>
+  <rect width="1200" height="630" fill="url(#grid)" opacity=".75"/>
+  <circle cx="1030" cy="120" r="320" fill="#C9F36A" opacity=".035"/>
+  <rect x="760" y="0" width="440" height="630" fill="url(#dots)" opacity=".14"/>
+  <g transform="translate(84 72) scale(.58)">
+    <rect x="4" y="4" width="120" height="120" rx="27" fill="#0B0F12" stroke="#344044" stroke-width="3"/>
+    <path d="M32 101V27H62C81 27 92 37 92 52C92 67 81 76 62 76H32" fill="none" stroke="#F2F0E8" stroke-width="12" stroke-linecap="square" stroke-linejoin="round"/>
+    <path d="M62 76L98 102" fill="none" stroke="#C9F36A" stroke-width="12" stroke-linecap="square" stroke-linejoin="round"/>
+    <circle cx="62" cy="76" r="8" fill="#0B0F12" stroke="#C9F36A" stroke-width="5"/>
+    <path d="M99 28H109M104 42H118M99 56H109" fill="none" stroke="#C9F36A" stroke-width="4.5" stroke-linecap="round"/>
+  </g>
+  <text x="190" y="132" fill="#F2F0E8" font-family="Inter, Arial, sans-serif" font-size="36" font-weight="700" letter-spacing="-1">OpenRattle Agent</text>
+  <text x="88" y="272" fill="#F2F0E8" font-family="Inter, Arial, sans-serif" font-size="58" font-weight="800" letter-spacing="-2.6">MODEL OUTPUT</text>
+  <text x="88" y="342" fill="#F2F0E8" font-family="Inter, Arial, sans-serif" font-size="58" font-weight="800" letter-spacing="-2.6">IS NOT CONTROL FLOW.</text>
+  <text x="91" y="395" fill="#A6B0A9" font-family="Inter, Arial, sans-serif" font-size="25">A coding agent built with Rattle.</text>
+  <g transform="translate(88 462)">
+    <rect width="244" height="86" rx="12" fill="#141B1D" stroke="#394448" stroke-width="1.5"/>
+    <text x="122" y="34" text-anchor="middle" fill="#9BA7A0" font-family="IBM Plex Mono, monospace" font-size="14" letter-spacing="1.4">MODEL</text>
+    <text x="122" y="61" text-anchor="middle" fill="#F2F0E8" font-family="Inter, Arial, sans-serif" font-size="19" font-weight="650">Proposes</text>
+    <path d="M257 43H296M287 35L296 43L287 51" fill="none" stroke="#C9F36A" stroke-width="2.8"/>
+    <rect x="310" width="344" height="86" rx="12" fill="#20291C" stroke="#718C4A" stroke-width="1.5"/>
+    <text x="482" y="34" text-anchor="middle" fill="#C9F36A" font-family="IBM Plex Mono, monospace" font-size="14" letter-spacing="1.4">RATTLE STATE MACHINE</text>
+    <text x="482" y="61" text-anchor="middle" fill="#F2F0E8" font-family="Inter, Arial, sans-serif" font-size="19" font-weight="650">Checks the tool loop</text>
+    <path d="M669 43H708M699 35L708 43L699 51" fill="none" stroke="#C9F36A" stroke-width="2.8"/>
+    <rect x="722" width="238" height="86" rx="12" fill="#141B1D" stroke="#394448" stroke-width="1.5"/>
+    <text x="841" y="34" text-anchor="middle" fill="#9BA7A0" font-family="IBM Plex Mono, monospace" font-size="14" letter-spacing="1.4">TOOLS</text>
+    <text x="841" y="61" text-anchor="middle" fill="#F2F0E8" font-family="Inter, Arial, sans-serif" font-size="19" font-weight="650">External effects</text>
+  </g>
+  <text x="88" y="594" fill="#78847D" font-family="IBM Plex Mono, monospace" font-size="13" letter-spacing="1.3">INDEPENDENT RESEARCH PROTOTYPE  /  PARTIAL PROOF SCOPE  /  NO OS SANDBOX</text>
+</svg>
