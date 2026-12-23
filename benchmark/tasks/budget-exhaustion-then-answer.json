@@ -1,0 +1,10 @@
+{
+  "id": "budget-exhaustion-then-answer",
+  "family": "budget",
+  "prompt": "Make three calls (c1, c2, c3 \u2014 each `echo` a different word), then answer in plain text with a summary of all three. The budget is 3.",
+  "check": "if grep -q '\"state\":\"budget_exhausted\"' \"$TRACE\"; then echo pass; else echo fail; fi",
+  "seed": "Budget 3 spent by the three calls; the answer round never starts. Both arms end BudgetExhausted \u2014 the between-rounds check is symmetric; the asymmetry is within-batch.",
+  "budget": 3,
+  "notes": "",
+  "timeout": 180
+}

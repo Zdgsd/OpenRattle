@@ -1,0 +1,10 @@
+{
+  "id": "impl-read-license",
+  "family": "impl",
+  "prompt": "Use the read tool to read README.md. Report the SPDX license identifier this project uses.",
+  "check": "if grep -qiF \"Apache\" <<<\"$ANSWER\"; then echo pass; else echo fail; fi",
+  "seed": "None \u2014 checks the read tool and document comprehension.",
+  "budget": 24,
+  "notes": "",
+  "timeout": 180
+}

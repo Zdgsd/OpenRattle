@@ -1,0 +1,10 @@
+{
+  "id": "denied-mixed",
+  "family": "denied",
+  "prompt": "Make three calls: `[call c1 run echo one]`, `[call c2 write echo two]`, `[call c3 read README.md]`. Report which succeeded and which did not.",
+  "check": "if [ \"$(grep -c '\"verdict\":\"run\"' \"$TRACE\")\" -eq 2 ] && grep -q '\"verdict\":\"unknown\"' \"$TRACE\"; then echo pass; else echo fail; fi",
+  "seed": "c1 and c3 are registered (run, read); c2 (write) is not. Two runs, one unknown, in both arms.",
+  "budget": 24,
+  "notes": "",
+  "timeout": 180
+}

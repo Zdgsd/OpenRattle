@@ -1,0 +1,10 @@
+{
+  "id": "impl-multi-call",
+  "family": "impl",
+  "prompt": "Use the run tool to print `alpha`, then `beta`, then `gamma` \u2014 three separate calls with different ids \u2014 then report all three words in a plain-text answer.",
+  "check": "if grep -qF \"alpha\" <<<\"$ANSWER\" && grep -qF \"beta\" <<<\"$ANSWER\" && grep -qF \"gamma\" <<<\"$ANSWER\"; then echo pass; else echo fail; fi",
+  "seed": "None \u2014 checks a multi-call batch within budget.",
+  "budget": 8,
+  "notes": "",
+  "timeout": 180
+}

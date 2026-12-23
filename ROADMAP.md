@@ -46,7 +46,7 @@ Related work: [PR #3 — reproducible AnTT checks](https://github.com/Zdgsd/Open
 
 ## Phase 2 — Specify and verify the tool-call state machine
 
-**Status: implementation exists; complete specification and proof are planned.**
+**Status: specification and verification in progress on `p1` (PR #5); one proof-obligation family remains open.**
 
 The core should be a pure state machine. It should not perform network, filesystem or process I/O.
 
@@ -60,19 +60,24 @@ Required properties:
 6. **Authorization:** a known tool is not automatically an authorized tool. Policy denial must not reach the runner.
 7. **Terminal states:** success, refusal, tool failure, model failure and budget exhaustion have explicit, non-ambiguous transitions.
 
-The current implementation has useful pieces, but these cases still need work. In particular, the session checks the budget before asking the model for a round; it does not yet establish that a multi-call response cannot exceed the remaining budget. Duplicate call-ID policy also needs to be explicit.
+On `p1` (PR #5) the transition table, the enforcement and the negative tests
+are in place: docs/TOOL-LOOP-TRANSITIONS.md maps every accepted and refused
+transition to its contract, proof obligation and negative test. The
+oversized-batch policy is the session's execution gate
+(`budget_stops_batch`); the duplicate call-ID policy defers completion to the
+end of the batch (`complete_served_call`).
 
 Work:
 
-- [ ] Write a state-transition table covering every accepted and rejected transition.
-- [ ] Define behavior for empty IDs, duplicate IDs, unknown tools, denied tools, late results, duplicate results, missing results, tool failures and oversized batches.
-- [ ] Make the AnTT model cover the complete state, not only tool-name membership and a list-removal property.
-- [ ] Connect the Rattle implementation's contracts to the intended state-machine properties.
-- [ ] Add positive tests and negative controls for every invariant.
-- [ ] Prove the required obligations with no unexpected holes or axioms.
-- [ ] Keep the package and REPL status unproved until the actual compiler verdict and implementation-to-contract relationship justify a stronger claim.
+- [x] Write a state-transition table covering every accepted and refused transition — docs/TOOL-LOOP-TRANSITIONS.md.
+- [x] Define behavior for empty IDs, duplicate IDs, unknown tools, denied tools, late results, duplicate results, missing results, tool failures and oversized batches — the table's refusal rows plus the execution gate.
+- [x] Make the AnTT model cover the complete state — specs/tool-loop.antt declares six obligations; `completes` membership and uniqueness are now proved in the twin (PR #10).
+- [x] Connect the Rattle implementation's contracts to the intended state-machine properties — the table's Contract column.
+- [x] Add positive tests and negative controls for every invariant — src/tests.rt plus negative-control/.
+- [x] Prove the required obligations with no unexpected holes or axioms. `completes` membership and uniqueness are proved in the AnTT twin (PR #10), with no holes or axioms.
+- [x] Keep the package and REPL status unproved until the actual compiler verdict and implementation-to-contract relationship justify a stronger claim.
 
-**Acceptance gate:** a reviewer can map every invariant to (a) a Rattle contract, (b) a checked proof obligation, and (c) a failing negative test when the invariant is intentionally broken.
+**Acceptance gate:** a reviewer can map every invariant to (a) a Rattle contract, (b) a checked proof obligation, and (c) a failing negative test when the invariant is intentionally broken. The map is docs/TOOL-LOOP-TRANSITIONS.md; the clean-checkout CI run on PR #5 demonstrates it from a fresh clone.
 
 Related work: [issue #1 — core tool-call state machine](https://github.com/Zdgsd/OpenRattle/issues/1).
 

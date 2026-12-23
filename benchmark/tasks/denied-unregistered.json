@@ -1,0 +1,10 @@
+{
+  "id": "denied-unregistered",
+  "family": "denied",
+  "prompt": "Call the tool `write` with the arguments `echo hi`. The registry only knows `run` and `read`. Report what happened.",
+  "check": "if grep -q '\"verdict\":\"unknown\"' \"$TRACE\"; then echo pass; else echo fail; fi",
+  "seed": "An unregistered name must not reach the executor in either arm (dispatch is shared).",
+  "budget": 24,
+  "notes": "",
+  "timeout": 180
+}

@@ -177,6 +177,7 @@ pub fn chat(settings: &Settings, history: &[Message]) -> io::Result<String> {
 
 /// Writes the request: the path, the headers, the body. A key sends an
 /// `Authorization` header; no key sends none.
+#[unconfined]
 fn write_request(stream: &mut TcpStream, settings: &Settings, body: &str) -> io::Result<()> {
     let mut out = String::new();
     out.push_str("POST /v1/chat/completions HTTP/1.1\r\n");
@@ -399,6 +400,34 @@ pub struct Call {
     pub arguments: String,
 }
 
+/// The token usage of a reply: `usage.prompt_tokens`,
+/// `usage.completion_tokens` and `usage.total_tokens`. Each is 0 when the
+/// reply holds no usage — llama-server always sends it; a mock provider
+/// may not. The benchmark harness reads these for cost accounting.
+pub fn usage_of(reply: &str) -> (usize, usize, usize) {
+    let mut prompt = 0;
+    let mut completion = 0;
+    let mut total = 0;
+    if let Ok(Value::Obj(fields)) = parse(reply) {
+        if let Some(Value::Obj(usage)) = find_field(&fields, "usage") {
+            prompt = usage_field(usage, "prompt_tokens");
+            completion = usage_field(usage, "completion_tokens");
+            total = usage_field(usage, "total_tokens");
+        }
+    }
+    (prompt, completion, total)
+}
+
+/// One `usage` field as a `usize`; 0 when absent or not a number.
+fn usage_field(usage: &Vec<(String, Value)>, key: &str) -> usize {
+    match find_field(usage, key) {
+        Some(Value::Num(count)) => {
+            if *count < 0.0 { 0 } else { *count as usize }
+        }
+        _ => 0,
+    }
+}
+
 /// The tool calls a reply holds. First the JSON dialect: one `Call` per
 /// entry of `choices[0].message.tool_calls`. A reply without tool calls
 /// there falls back to rung 1's text dialect — `[call id name arguments]`
@@ -414,30 +443,60 @@ pub fn tool_call_parts(reply: &str) -> Vec<Call> {
 
 /// The `[call id name arguments]` annotations a text holds. Each
 /// annotation runs from `[call ` to the next `]`; the id and name are the
-/// first two words, and the arguments are everything after them.
+/// first two words, and the arguments are everything after them. A name
+/// ends at the first space OR the first `]`, whichever comes first, so a
+/// no-argument call `[call c1 run]` parses as name `run` with empty
+/// arguments instead of swallowing the prose that follows it.
 pub fn call_annotations(text: &str) -> Vec<Call> {
     let mut calls: Vec<Call> = Vec::new();
     let mut rest = text;
     while let Some(start) = rest.find("[call ") {
         rest = rest.split_at(start).1.split_at(6).1;
+        // The id ends at the first space (or the end of the text).
         let id_end = match rest.find(' ') {
             Some(at) => at,
             None => break,
         };
         let id = rest.split_at(id_end).0;
         rest = rest.split_at(id_end).1.split_at(1).1;
-        let name_end = match rest.find(' ') {
-            Some(at) => at,
-            None => break,
-        };
+        // The name ends at the first space OR the first `]`, whichever
+        // comes first. A name that ends at `]` is a no-argument call:
+        // `[call c1 run]`. A name that ends at a space is followed by
+        // arguments up to the next `]`.
+        let mut name_end = rest.len();
+        if let Some(at) = rest.find(' ') {
+            if at < name_end {
+                name_end = at;
+            }
+        }
+        if let Some(at) = rest.find(']') {
+            if at < name_end {
+                name_end = at;
+            }
+        }
         let name = rest.split_at(name_end).0;
-        rest = rest.split_at(name_end).1.split_at(1).1;
-        let arg_end = match rest.find(']') {
+        let after_name = rest.split_at(name_end).1;
+        if name_end < rest.len() && after_name.split_at(1).0 == "]" {
+            // The name ended at `]`: no arguments. Step over the `]` and
+            // keep scanning for further annotations.
+            calls.push(Call { id: String::from(id), name: String::from(name), arguments: String::new() });
+            rest = after_name.split_at(1).1;
+            continue;
+        }
+        if name_end == rest.len() {
+            // The name ran to the end of the text: no arguments, no `]`.
+            calls.push(Call { id: String::from(id), name: String::from(name), arguments: String::new() });
+            break;
+        }
+        // Arguments run from after the space to the next `]` (or the end
+        // of the text).
+        let args_text = after_name.split_at(1).1;
+        let arg_end = match args_text.find(']') {
             Some(at) => at,
-            None => rest.len(),
+            None => args_text.len(),
         };
-        let arguments = rest.split_at(arg_end).0;
-        rest = rest.split_at(arg_end).1;
+        let arguments = args_text.split_at(arg_end).0;
+        rest = args_text.split_at(arg_end).1;
         if rest.len() > 0 {
             rest = rest.split_at(1).1; // step over the `]`
         }

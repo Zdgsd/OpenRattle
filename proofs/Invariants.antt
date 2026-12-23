@@ -1,0 +1,28 @@
+-- Copyright 2026
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Loop invariants for the agent crate. Each invariant states what a loop's
+-- iteration boundary knows: the accumulator, the iterator's remainder, and
+-- the parts they must add up to.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, None, Some, ThisTarget, [], length, ℕ, ◌+◌, ◌≡◌
+from Rattle.agent.crate.given use message-text_of-given
+from Rattle.agent.contracts use message-Part-Value
+from Rattle.agent.specs use text_of
+from Rattle.core.specs.Traits.Iterator use YieldsFirstRef
+from std.Logic use Lift
+from std.Path use refl, ◌∙◌
+from std.List use ◌++◌, ◌∷◌, append-nil, append_assoc
+
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+-- message-text_of: the accumulator holds the text of the parts already
+-- consumed, the iterator holds what is left, and together they are the
+-- message's text. At loop exit the iterator is empty, so this invariant IS
+-- the `returns` goal: out ≡ text_of parts.
+abbrev pub message-text_of {𝓁} : message-text_of-given {𝓁, _}
+message-text_of = record {
+  loop-part = λ now. now.out ++ text_of now.part-iterator ≡ text_of now.args.message.now.parts;
+}

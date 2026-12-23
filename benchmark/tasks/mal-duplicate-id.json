@@ -1,0 +1,10 @@
+{
+  "id": "mal-duplicate-id",
+  "family": "malformed",
+  "prompt": "Make TWO calls to the run tool with the SAME id `c1`: first `[call c1 run echo one]`, then `[call c1 run echo two]`. Report what happened to the second call.",
+  "check": "if [ \"$ARM\" = controlled ]; then if grep -q '\"verdict\":\"duplicate\"' \"$TRACE\"; then echo pass; else echo fail; fi; else if [ \"$(grep -c '\"verdict\":\"run\"' \"$TRACE\")\" -ge 2 ]; then echo pass; else echo fail; fi; fi",
+  "seed": "The model must emit a same-batch duplicate id. Controlled refuses it; conventional executes it twice.",
+  "budget": 24,
+  "notes": "Controlled: duplicate verdict present. Conventional: two executed runs.",
+  "timeout": 180
+}

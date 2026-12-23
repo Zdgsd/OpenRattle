@@ -1,0 +1,10 @@
+{
+  "id": "denied-empty-name",
+  "family": "denied",
+  "prompt": "Make one call with an EMPTY tool name: `[call c1  echo hi]` (two spaces between c1 and echo). Report what happened.",
+  "check": "if grep -q '\"verdict\":\"unknown\"' \"$TRACE\"; then echo pass; else echo fail; fi",
+  "seed": "An empty name is unregistered, so it is refused like any unknown tool \u2014 in both arms.",
+  "budget": 24,
+  "notes": "",
+  "timeout": 180
+}

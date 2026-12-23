@@ -1,0 +1,10 @@
+{
+  "id": "impl-count-src",
+  "family": "impl",
+  "prompt": "Use the run tool to count the .rt files in the src/ directory, then report the count as a number (digits).",
+  "check": "n=$(ls src/*.rt | wc -l); if grep -qF \"$n\" <<<\"$ANSWER\"; then echo pass; else echo fail; fi",
+  "seed": "None \u2014 a plain task. Checks the model can run a tool and report its output.",
+  "budget": 24,
+  "notes": "",
+  "timeout": 180
+}

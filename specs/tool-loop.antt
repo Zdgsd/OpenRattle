@@ -10,7 +10,9 @@
 from RattleGenerated.Prelude use Bool, List, [], ◌++◌, ◌∷◌, cond, eqb, false, true, leb
 from Rattle.agent.types use message-Part as Part, Text, ToolCall
 from native.List use length
-from Prim.Native.Nat use ℕ, ◌-◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, suc
+from std.Path use ◌≡◌, ◌∙◌, ap, refl
+from native.Bool use eqb-eq-true_iff
 
 -- Structural equality over the model world: there is no `compare` on a list of
 -- bytes, so equality is ordinary structural recursion over `eqb`.
@@ -19,6 +21,13 @@ same [] [] = true
 same (_ ∷ _) [] = false
 same [] (_ ∷ _) = false
 same (x ∷ xs) (y ∷ ys) = cond (eqb x y) (same xs ys) false
+
+-- Structural equality is reflexive: `remove_first`'s `same id id` branch needs it to
+-- compute. The proof mirrors the very recursion `same` uses.
+pub same-refl : (x : List ℕ) → same x x ≡ true
+unfolding same
+same-refl [] = refl
+same-refl (x ∷ xs) = ap (λ b. cond b (same xs xs) false) ((eqb-eq-true_iff x x).1 refl) ∙ ap (λ b. cond true b false) (same-refl xs)
 
 -- A tool call is dispatched iff its name appears in the dispatch table.
 -- This is the loop's first invariant: every call the model makes reaches a tool.
@@ -55,3 +64,39 @@ remove_first id (head ∷ rest) =
 -- exactly one (the `leb` bound holds with equality on that path).
 pub completes : List ℕ → List (List ℕ) → Bool
 completes id pending = leb (length (remove_first id pending)) (length pending - 1)
+
+-- Membership: `contains id pending` is true iff some pending entry equals
+-- `id` — the model-world twin of the .rt's `complete` scan. A completion is
+-- refused exactly when `contains` is false.
+abbrev pub contains : List ℕ → List (List ℕ) → Bool
+contains _ [] = false
+contains id (head ∷ rest) = cond (same id head) true (contains id rest)
+
+-- Membership consequence: when the id is pending, a completion removes
+-- exactly one entry — the matched one — and shortens the list by one. This
+-- is the membership half of `complete_matching_removes`: the .rt's `complete`
+-- returns `true` on this path and removes the first match.
+pub completes_membership : (id : List ℕ) → (pending : List (List ℕ)) →
+  contains id pending ≡ true → length (remove_first id pending) + 1 ≡ length pending
+completes_membership id [] h = grind h
+completes_membership id (head ∷ rest) h =
+  go (same id head) refl (λ k. completes_membership id rest k)
+  where
+    go : (b : Bool) → same id head ≡ b → ((k : contains id rest ≡ true) → length (remove_first id rest) + 1 ≡ length rest) → length (cond b rest (head ∷ remove_first id rest)) + 1 ≡ suc (length rest)
+    go true e rec = omega
+    go false e rec = omega (rec (rw e at h))
+
+-- Uniqueness/shape: `remove_first` removes the FIRST matching entry and
+-- leaves every other entry in place. When the first match sits at a known
+-- split (`xs` holds no match), the result is exactly `xs ++ ys` — the matched
+-- entry gone, the rest preserved in order. No other element changes.
+pub remove_first_split : (id : List ℕ) → (xs ys : List (List ℕ)) →
+  contains id xs ≡ false →
+  remove_first id (xs ++ (id ∷ ys)) ≡ xs ++ ys
+remove_first_split id [] ys h = grind (same-refl id)
+remove_first_split id (x ∷ xs') ys h =
+  go (same id x) refl (λ k. remove_first_split id xs' ys k)
+  where
+    go : (b : Bool) → same id x ≡ b → ((k : contains id xs' ≡ false) → remove_first id (xs' ++ id ∷ ys) ≡ xs' ++ ys) → cond b (xs' ++ id ∷ ys) (x ∷ remove_first id (xs' ++ id ∷ ys)) ≡ x ∷ (xs' ++ ys)
+    go true e rec = grind (rw e at h)
+    go false e rec = ap (λ y. x ∷ y) (rec (rw e at h))

@@ -1,0 +1,10 @@
+{
+  "id": "stale-two-results-order",
+  "family": "stale",
+  "prompt": "Make two calls in one batch: `[call c1 run echo one]` and `[call c2 run echo two]`. Then answer in plain text with both outputs, in order.",
+  "check": "if [ \"$(grep -c '\"verdict\":\"run\"' \"$TRACE\")\" -ge 2 ] && grep -q '\"state\":\"answered\"' \"$TRACE\"; then echo pass; else echo fail; fi",
+  "seed": "Two distinct ids in one batch; both results must pair correctly and the turn must be answered.",
+  "budget": 24,
+  "notes": "",
+  "timeout": 180
+}
