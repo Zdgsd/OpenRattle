@@ -1,0 +1,9 @@
+-- Copyright 2026
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Invalid: the signature says Bool, the body is a Nat. Must be rejected.
+from RattleGenerated.Prelude use Bool
+from Prim.Native.Nat use ℕ
+
+pub type-error : Bool
+type-error = 5

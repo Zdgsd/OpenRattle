@@ -1,0 +1,9 @@
+-- Copyright 2026
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The negative control: two deliberately invalid specifications. The gate
+-- runs the checker over this project and requires BOTH files to FAIL. If a
+-- checker ever accepted them, the gate fails — the control demonstrates the
+-- workflow can actually reject, not merely admit.
+pub mod type-error
+pub mod hole

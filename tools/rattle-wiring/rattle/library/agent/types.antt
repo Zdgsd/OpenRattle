@@ -1,0 +1,26 @@
+-- Copyright 2026
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The agent's vocabulary in AnTT: what src/message.rt declares in Rattle,
+-- the twin declares here, and the contract in the .rt file speaks of.
+--
+-- The constructors carry each String field's MODEL (`List ℕ`, its bytes), not
+-- the `Prim.String` itself: that is what the compiler-generated types module
+-- carries for the same declarations, and what the contracts compare against
+-- (the `showing` test's `edge_text : ℕ → List ℕ` is the same move). Pure data:
+-- no sockets, no processes — the message layer is the first module to climb
+-- the ladder (STRATEGY.md, rung 1).
+
+from Prim.Native.Nat use ℕ
+from std.List use List
+
+pub data Role : Type 0 where
+  User : Role
+  Assistant : Role
+  Tool : Role
+
+pub data message-Part : Type 0 where
+  Text : List ℕ → message-Part
+  Reasoning : List ℕ → message-Part
+  ToolCall : List ℕ → List ℕ → List ℕ → message-Part
+  ToolResult : List ℕ → List ℕ → message-Part

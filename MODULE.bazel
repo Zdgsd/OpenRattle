@@ -9,5 +9,9 @@ bazel_dep(name = "rattle")
 bazel_dep(name = "rattle-json")
 
 # v0 workspace: the Rattle module is local. A registry entry replaces this override.
-local_path_override(module_name = "rattle", path = "../../rattle-src/rattle")
+# Paths are relative to this workspace root. The reproducible layout (created by
+# tools/setup-rattle-source.sh) places rattle and rattle-json as SIBLINGS of the
+# repo root, so both overrides are one level up. Do not nest the repo deeper
+# without updating these two paths together.
+local_path_override(module_name = "rattle", path = "../rattle-src/rattle")
 local_path_override(module_name = "rattle-json", path = "../rattle-json")
