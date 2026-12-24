@@ -4,7 +4,7 @@
 
 <h1 align="center">OpenRattle</h1>
 
-<p align="center"><strong>A CODING AGENT WITH BUILT-IN CHECKS.</strong></p>
+<p align="center"><strong>A coding agent with built-in checks.</strong></p>
 
 <p align="center">A coding agent built with Rattle.<br>
 The AI suggests an action. OpenRattle checks the request before a tool runs.</p>
