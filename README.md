@@ -28,7 +28,7 @@ The current terminal REPL can talk to an OpenAI-compatible chat-completions endp
 |---|---|---|
 | Message model | Implemented | Role, Part, Message and text extraction exist in src/message.rt. |
 | Tool loop | Implemented; dispatch and identity proofs discharged | Pure dispatch and pending-call state exist in src/tool_loop.rt. The crate's proof pass discharges the tool-loop and message obligations (BUILD.bazel proved = True for those modules); the boundary modules stay unproved. |
-| Process execution | Prototype | src/spawn.rt uses Linux process FFI. It is an external, unconfined boundary. |
+| Process execution | Prototype | src/spawn.rt uses Linux process FFI: `spawn` hands back a `Child` the agent can `poll`, `cancel` or `wait` on. It is an external, unconfined boundary. |
 | Provider | Prototype | src/provider.rt handles the current HTTP/model protocol. Streaming and provider hardening remain future work. |
 | Session and REPL | Runnable prototype | src/session.rt connects the provider, tool loop and process runner; src/main.rt exposes a terminal REPL. |
 | AnTT files | Checker-admitted declarations | The latest recorded check lists 14 declarations admitted, 0 rejected and 0 holes across the three AnTT files. This is not an implementation-level proof of the whole agent. |

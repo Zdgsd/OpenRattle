@@ -4,7 +4,9 @@
 //! Process spawn: the tool loop runs a tool as a child process, collects what
 //! it writes, and waits for it to end. `library/std` has `process::exit`,
 //! `ExitCode` and `id`, but no `Command`, no `spawn` and no `wait` — this is
-//! the library gap STRATEGY.md queues first (rung 1). The contracts of rung 2
+//! the library gap STRATEGY.md queues first (rung 1). `spawn` hands the
+//! parent a `Child` it can `poll` (non-blocking), `cancel` (SIGTERM) or
+//! `wait` (blocking) on; `run` is `spawn` plus `wait`. The contracts of rung 2
 //! and the proofs of rung 3 come with the proof loop, on the rig.
 //!
 //! The child is made by C's `fork`, given the tool's output by a pipe, given
@@ -29,6 +31,7 @@ unsafe extern "C" {
     safe fn fork() -> c_int;
     safe fn execvp(path: *const c_char, argv: *const *const c_char) -> c_int;
     safe fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+safe fn kill(pid: c_int, sig: c_int) -> c_int;
 }
 
 /// What a tool left behind: its exit code, and everything it wrote to its
@@ -40,18 +43,140 @@ pub struct Outcome {
     pub stdout: String,
 }
 
-/// Runs `program` with `arguments` as a child process, reads all its standard
-/// output, and waits for it to end. The child inherits the parent's
-/// environment and its standard input; only its standard output is captured.
+/// A child the parent holds open: its pid, the pipe's read end, and room
+/// for the output drained so far. `run` is `spawn` plus `wait`; holding a
+/// `Child` instead lets the agent observe it with `poll` or end it with
+/// `cancel` without blocking the conversation.
+#[derive(Drop)]
+pub struct Child {
+    pub pid: c_int,
+    pub read_end: u32,
+    pub bytes: Vec<u8>,
+}
+
+impl Child {
+    /// Non-blocking observation. `WNOHANG` asks whether the child ended
+    /// without waiting for it: `0` says it is still running, and the
+    /// answer is `None`. An ended child's output is drained (its write
+    /// end is gone, so the read cannot block) and decoded into an
+    /// `Outcome`. A child that fills the pipe buffer before ending blocks
+    /// its own write until the parent reads; `cancel` is the way out.
+    #[partial]
+    #[unconfined]
+    pub fn poll(&mut self) -> io::Result<Option<Outcome>> {
+        let mut status: c_int = 0;
+        let answer = unsafe { waitpid(self.pid, &mut status, WNOHANG) };
+        if answer == 0 {
+            return Ok(None);
+        }
+        if answer < 0 {
+            if answer == -EINTR {
+                return Ok(None);
+            }
+            return Err(io::Error::from(io::Errno((-answer) as u16)));
+        }
+        match self.drain() {
+            Ok(()) => {}
+            Err(error) => return Err(error),
+        }
+        Ok(Some(decode_status(status, &self.bytes)))
+    }
+
+    /// Ask the child to end: `SIGTERM`. A child with no handler for it dies,
+    /// and the next `poll` collects it as `128 + 15 = 143`, the shell's
+    /// signal encoding. Escalation to `SIGKILL` is a later rung; this one
+    /// sends a single signal and promises nothing about what follows.
+    #[unconfined]
+    pub fn cancel(&self) -> io::Result<()> {
+        let answer = unsafe { kill(self.pid, SIGTERM) };
+        if answer < 0 {
+            Err(io::Error::from(io::Errno((-answer) as u16)))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Blocking collection: read everything the child wrote, wait for it,
+    /// and decode its status. The sequence `run` performs; split out so a
+    /// caller can hold a `Child` and decide when to collect.
+    #[partial]
+    #[unconfined]
+    pub fn wait(&mut self) -> io::Result<Outcome> {
+        match self.drain() {
+            Ok(()) => {}
+            Err(error) => return Err(error),
+        }
+        // Collect the child. EINTR restarts the wait; any other failure
+        // ends it.
+        let mut status: c_int = 0;
+        loop {
+            let answer = unsafe { waitpid(self.pid, &mut status, 0) };
+            if answer >= 0 {
+                break;
+            }
+            if answer != -EINTR {
+                return Err(io::Error::from(io::Errno((-answer) as u16)));
+            }
+        }
+        Ok(decode_status(status, &self.bytes))
+    }
+
+    /// Read everything the child wrote into `self.bytes`, then close the
+    /// read end. After the child ends its write end is gone, so this read
+    /// cannot block; before it ends, a full pipe would block the child's
+    /// own write until this returns.
+    #[unconfined]
+    fn drain(&mut self) -> io::Result<()> {
+        let mut buffer = [0u8; 4096];
+        loop {
+            let answer = io::read(self.read_end, &mut buffer);
+            match answer {
+                Ok(0) => break,
+                Ok(count) => {
+                    let mut index = 0;
+                    while index < count {
+                        self.bytes.push(buffer[index]);
+                        index += 1;
+                    }
+                }
+                Err(errno) => {
+                    if errno.0 == EINTR as u16 {
+                        continue;
+                    }
+                    unsafe { linux::close(self.read_end) };
+                    return Err(io::Error::from(errno));
+                }
+            }
+        }
+        unsafe { linux::close(self.read_end) };
+        Ok(())
+    }
+}
+
+/// Linux's wait encoding, the shell's reading of it: an exit leaves 0 in
+/// the low 7 bits and the code in bits 8..15; a signal ends the child with
+/// the signal in the low 7 bits, and the shell reports 128 plus it. The
+/// AnTT twin in specs/spawn.antt states these same two branches.
+fn decode_status(status: c_int, bytes: &[u8]) -> Outcome {
+    if status & 0x7f == 0 {
+        Outcome { code: ((status >> 8) & 0xff) as u32, stdout: String::from_utf8_lossy(bytes).into_owned() }
+    } else {
+        Outcome { code: 128 + (status & 0x7f) as u32, stdout: String::from_utf8_lossy(bytes).into_owned() }
+    }
+}
+
+/// Forks `program` with `arguments` and hands the parent a `Child`: its
+/// pid, the pipe's read end, and room for the output. The child inherits
+/// the parent's environment and its standard input; only its standard
+/// output is captured.
 ///
 /// # Errors
 ///
-/// An `io::Error` when `fork` fails, when a descriptor cannot be closed, or
-/// when `waitpid` is interrupted and then fails. A child that a signal ends
-/// reports its code as the shell does: `128` plus the signal number.
+/// An `io::Error` when `fork` fails, when a descriptor cannot be closed,
+/// or when the argv strings cannot be built.
 #[partial]
 #[unconfined]
-pub fn run(program: &str, arguments: &[&str]) -> io::Result<Outcome>
+pub fn spawn(program: &str, arguments: &[&str]) -> io::Result<Child>
 {
     // The child's argv: the program, then each argument, then the null that
     // ends the array. Each C string lives here until execvp reads it.
@@ -105,54 +230,28 @@ pub fn run(program: &str, arguments: &[&str]) -> io::Result<Outcome>
     // The parent: its copy of the write end closes, so the read end gives 0
     // once the child's own copy is gone.
     unsafe { linux::close(write_end) };
-    let mut bytes: Vec<u8> = Vec::new();
-    let mut buffer = [0u8; 4096];
-    loop {
-        let answer = io::read(read_end, &mut buffer);
-        match answer {
-            Ok(0) => break,
-            Ok(count) => {
-                let mut index = 0;
-                while index < count {
-                    bytes.push(buffer[index]);
-                    index += 1;
-                }
-            }
-            Err(errno) => {
-                if errno.0 == EINTR as u16 {
-                    continue;
-                }
-                unsafe { linux::close(read_end) };
-                return Err(io::Error::from(errno));
-            }
-        }
-    }
-    unsafe { linux::close(read_end) };
+    Ok(Child { pid, read_end, bytes: Vec::new() })
+}
 
-    // Collect the child. EINTR restarts the wait; any other failure ends it.
-    let mut status: c_int = 0;
-    loop {
-        let answer = unsafe { waitpid(pid, &mut status, 0) };
-        if answer >= 0 {
-            break;
-        }
-        if answer != -EINTR {
-            return Err(io::Error::from(io::Errno((-answer) as u16)));
-        }
-    }
-
-    // Linux's wait encoding, the shell's reading of it: an exit leaves 0 in
-    // the low 7 bits and the code in bits 8..15; a signal ends the child with
-    // the signal in the low 7 bits, and the shell reports 128 plus it.
-    if status & 0x7f == 0 {
-        Ok(Outcome { code: ((status >> 8) & 0xff) as u32, stdout: String::from_utf8_lossy(&bytes).into_owned() })
-    } else {
-        Ok(Outcome { code: 128 + (status & 0x7f) as u32, stdout: String::from_utf8_lossy(&bytes).into_owned() })
-    }
+/// The blocking sequence: spawn, read everything the child writes, wait for
+/// it, decode. This is what `session`'s tool execution uses; a caller that
+/// wants to observe or cancel instead keeps the `Child` `spawn` returns.
+#[partial]
+#[unconfined]
+pub fn run(program: &str, arguments: &[&str]) -> io::Result<Outcome> {
+    let mut child = match spawn(program, arguments) {
+        Ok(child) => child,
+        Err(error) => return Err(error),
+    };
+    child.wait()
 }
 
 const O_CLOEXEC: u32 = 0x8_0000;
 const EINTR: c_int = 4;
+// waitpid's non-blocking option: 0 means "still running", not an error.
+const WNOHANG: c_int = 1;
+// The polite termination signal: a child with no handler dies by it.
+const SIGTERM: c_int = 15;
 
 fn null() -> *const c_char {
     core::ptr::null::<c_char>()

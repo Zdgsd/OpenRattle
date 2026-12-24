@@ -4,13 +4,17 @@
 //! The tool loop's negative tests: one per transition-table row
 //! (docs/TOOL-LOOP-TRANSITIONS.md). Each test pins one invariant of the
 //! state machine — break the invariant in src/tool_loop.rt and its test
-//! fails. They are deterministic: no network, no model, no child process,
-//! so they run anywhere the crate builds. The model-dependent behaviour
-//! (the batch cut, the answer path) is the benchmark harness's job
-//! (benchmark/), not this file's.
+//! fails. They are deterministic: no network, no model, so they run
+//! anywhere the crate builds. The two spawn tests at the end are the
+//! exception: one child process each, deterministic because the poll
+//! happens before the child can finish (P1) or the signal's effect is
+//! polled until it lands (P2). The model-dependent behaviour (the batch
+//! cut, the answer path) is the benchmark harness's job (benchmark/), not
+//! this file's.
 
 use crate::provider::{Host, Settings};
 use crate::session::{self, Control, Runtime, TurnEnd};
+use crate::spawn;
 use crate::tool_loop::{Loop, Tool, Verdict};
 use std::string::String;
 
@@ -183,4 +187,58 @@ fn conventional_arm_constructs() {
         Some(TurnEnd::Failure) => {}
         _ => assert!(false),
     }
+}
+
+/// P1 — a running child answers `None` to a non-blocking poll: `sleep 5`
+/// cannot have ended in the instant between spawn and poll, so WNOHANG
+/// says 0 and poll says None. Break poll by dropping the WNOHANG flag and
+/// this test blocks instead of answering.
+#[test]
+fn poll_running_child_is_none() {
+    let arguments: Vec<&str> = Vec::new();
+    arguments.push("5");
+    let mut child = match spawn::spawn("sleep", arguments.as_slice()) {
+        Ok(child) => child,
+        Err(_) => assert!(false),
+    };
+    match child.poll() {
+        Ok(None) => {}
+        _ => assert!(false),
+    }
+}
+
+/// P2 — cancel ends a running child: SIGTERM lands, and a poll collects
+/// the child as 128 + 15 = 143, the shell's signal encoding. The loop is
+/// bounded because the signal may take an instant to land; a child that
+/// ignored SIGTERM would spin out the bound and fail the final assert.
+#[test]
+fn cancel_ends_child_with_signal_code() {
+    let arguments: Vec<&str> = Vec::new();
+    arguments.push("30");
+    let mut child = match spawn::spawn("sleep", arguments.as_slice()) {
+        Ok(child) => child,
+        Err(_) => assert!(false),
+    };
+    match child.cancel() {
+        Ok(()) => {}
+        Err(_) => assert!(false),
+    }
+    let mut attempts = 0;
+    let mut code: u32 = 0;
+    let mut collected = false;
+    while attempts < 1_000_000 {
+        match child.poll() {
+            Ok(Some(outcome)) => {
+                code = outcome.code;
+                collected = true;
+                break;
+            }
+            Ok(None) => {
+                attempts = attempts + 1;
+            }
+            Err(_) => assert!(false),
+        }
+    }
+    assert!(collected);
+    assert!(code == 143);
 }
