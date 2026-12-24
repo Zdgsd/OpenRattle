@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
+  <title id="title">OpenRattle — A coding agent with built-in checks</title>
+  <desc id="desc">A dark technical social card with an ivory mechanical R and orange path showing AI suggestion, built-in checks, and tool action.</desc>
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#292725" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="630" fill="#101112"/>
+  <rect width="1200" height="630" fill="url(#grid)" opacity=".65"/>
+  <circle cx="1070" cy="130" r="300" fill="#FF6B1A" opacity=".06"/>
+  <g transform="translate(84 72) scale(.58)">
+    <rect x="4" y="4" width="120" height="120" rx="26" fill="#101112" stroke="#49433C" stroke-width="3"/>
+    <path d="M25 106V22H64C87 22 101 35 101 55C101 70 92 80 75 83L108 106H80L52 84H48V106Z" fill="#F2EEE6"/>
+    <path d="M64 29L69 31L73 27L78 30L78 35L84 37L88 34L92 39L90 44L94 49L99 49L100 55L96 58L96 64L101 68L98 74L92 73L88 78L90 83L85 87L80 84L74 87L73 93L67 94L64 89L58 88L54 92L49 88L51 82L47 78L41 79L38 73L42 69L40 63L34 61L35 55L41 53L43 47L39 42L44 37L49 40L55 36L55 31L61 29Z" fill="#101112"/>
+    <circle cx="67" cy="61" r="8.5" fill="#FF6B1A"/>
+    <path d="M63 79L91 105" fill="none" stroke="#FF6B1A" stroke-width="10" stroke-linecap="square"/>
+    <path d="M85 105H108V82" fill="none" stroke="#FF6B1A" stroke-width="9" stroke-linecap="square"/>
+  </g>
+  <text x="190" y="132" fill="#F2EEE6" font-family="Inter, Arial, sans-serif" font-size="36" font-weight="700" letter-spacing="-1">OpenRattle</text>
+  <text x="88" y="260" fill="#F2EEE6" font-family="Inter, Arial, sans-serif" font-size="54" font-weight="800" letter-spacing="-2">A CODING AGENT</text>
+  <text x="88" y="326" fill="#F2EEE6" font-family="Inter, Arial, sans-serif" font-size="54" font-weight="800" letter-spacing="-2">WITH BUILT-IN CHECKS.</text>
+  <text x="91" y="380" fill="#AAA39B" font-family="Inter, Arial, sans-serif" font-size="25">AI suggestions, checked before tools run.</text>
+  <g transform="translate(88 450)">
+    <rect width="250" height="92" rx="13" fill="#191A1B" stroke="#4B443E" stroke-width="1.5"/>
+    <text x="125" y="36" text-anchor="middle" fill="#AAA39B" font-family="IBM Plex Mono, monospace" font-size="14" letter-spacing="1.4">AI</text>
+    <text x="125" y="66" text-anchor="middle" fill="#F2EEE6" font-family="Inter, Arial, sans-serif" font-size="20" font-weight="650">Suggests</text>
+    <path d="M264 46H303M294 38L303 46L294 54" fill="none" stroke="#FF6B1A" stroke-width="2.8"/>
+    <rect x="316" width="340" height="92" rx="13" fill="#29190F" stroke="#C55B1D" stroke-width="1.5"/>
+    <text x="486" y="36" text-anchor="middle" fill="#FF9A62" font-family="IBM Plex Mono, monospace" font-size="14" letter-spacing="1.4">RATTLE</text>
+    <text x="486" y="66" text-anchor="middle" fill="#F2EEE6" font-family="Inter, Arial, sans-serif" font-size="20" font-weight="650">Checks the request</text>
+    <path d="M672 46H711M702 38L711 46L702 54" fill="none" stroke="#FF6B1A" stroke-width="2.8"/>
+    <rect x="724" width="250" height="92" rx="13" fill="#191A1B" stroke="#4B443E" stroke-width="1.5"/>
+    <text x="849" y="36" text-anchor="middle" fill="#AAA39B" font-family="IBM Plex Mono, monospace" font-size="14" letter-spacing="1.4">TOOLS</text>
+    <text x="849" y="66" text-anchor="middle" fill="#F2EEE6" font-family="Inter, Arial, sans-serif" font-size="20" font-weight="650">Runs if accepted</text>
+  </g>
+  <text x="88" y="594" fill="#817A72" font-family="IBM Plex Mono, monospace" font-size="13" letter-spacing="1.2">INDEPENDENT RESEARCH PROTOTYPE  /  SELECTED RULES CHECKED  /  NOT A SANDBOX</text>
+</svg>
