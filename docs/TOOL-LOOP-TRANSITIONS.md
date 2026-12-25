@@ -29,7 +29,7 @@ The [terminal](WORKSPACE.md) passes a fresh remaining cap and batch-local ID num
 | `may_apply(approved, unchanged)` | Returns `unchanged` if approved and false otherwise. | `reviewed_snapshot_required`; stale, declined and fresh proposals in [test_agent.py](../tests/test_agent.py). | Python binds the proposal, reads the terminal and compares file snapshots. |
 | `pause_reads(streak, early)` | Pauses at three or four according to `early`; always continues at streaks below three. | `early_pause_preserves_double_checks`; a prior answered triple read vetoes the candidate. | The terminal classifies read-only rounds and compares their paths and output. |
 
-Both predicates are total. Their contracts say nothing about whether an approval was genuine or repeated reads were useful. Replaying a conflict exercises the decision bits without accessing the original file.
+Both predicates are total. Their contracts say nothing about whether an approval was genuine or repeated reads were useful. Replaying a conflict exercises the decision bits without accessing the original file. Before asking for approval, Python refuses edits and undo on [selected verification paths](WORKSPACE.md#files-the-agent-can-read-but-cannot-change). `test_verification_files_are_readable_but_never_offered_for_approval` checks the path filter; `test_protected_edit_returns_feedback_and_valid_edit_still_works` checks a permitted neighboring edit. Path classification is outside the Rattle contract.
 
 ### Proof boundary
 
