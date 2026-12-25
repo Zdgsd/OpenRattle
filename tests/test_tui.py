@@ -42,6 +42,9 @@ class Window:
             self.width, self.height = 64, 16
         return key
 
+    def timeout(self, value):
+        self.wait = value
+
 
 class TerminalTests(unittest.TestCase):
     def setUp(self):
@@ -90,6 +93,17 @@ class TerminalTests(unittest.TestCase):
         self.assertIn('+new', self.window.frames[-1])
         self.assertIn('Apply this exact change?', self.window.frames[-1])
 
+    def test_multiline_paste_is_one_draft_and_never_answers_a_review(self):
+        def paste(text):
+            return '\x1b[200~' + text + '\x1b[201~'
+
+        ui = self.screen('fix ' + paste('this\r/quit\nend') + '\n' + paste('yes\r') + '/status\n')
+        self.assertEqual(ui.read(), 'fix this\n/quit\nend')
+        ui.tell('Edit example\n-old\n+new')
+        self.assertFalse(ui.confirm('Apply this exact change?'))
+        self.assertEqual(ui.read(), '/status')
+        self.assertEqual(self.window.wait, -1)
+
     def test_small_screen_suspends_input_and_long_review_is_pageable(self):
         ui = self.screen([*'yes\n', curses.KEY_RESIZE, curses.KEY_NPAGE, curses.KEY_NPAGE,
                           curses.KEY_NPAGE, *'yes\n'], width=25, height=6)
@@ -119,6 +133,7 @@ class TerminalTests(unittest.TestCase):
         with patch.dict(os.environ, XDG_STATE_HOME=str(self.folder / 'state'), TERM='xterm'), \
                 patch('sys.stdin.isatty', return_value=True), patch('sys.stdout.isatty', return_value=True), \
                 patch('curses.wrapper', side_effect=lambda fn, *a: fn(win, *a)) as start, \
+                patch('sys.stdout.write'), \
                 patch('openrattle_cli.terminal.Provider.__call__', side_effect=replies) as ask, \
                 patch('sys.argv', args), patch('builtins.print') as output:
             self.assertEqual(terminal.main(), 0)
@@ -130,6 +145,7 @@ class TerminalTests(unittest.TestCase):
                          'Apply this exact change?', '+new', '+old', 'Model · /remember model output'):
                 self.assertIn(text, frames)
             self.assertNotIn('Saved. This note', frames)
+            self.assertNotIn('1 edits', frames)
             self.assertNotIn('model output', win.frames[-1])
             with patch('sys.argv', [*args, '--plain']), patch('builtins.input', return_value='/quit'):
                 self.assertEqual(terminal.main(), 0)
