@@ -21,6 +21,8 @@
 
 ## Try the workspace agent
 
+**New installation:** [Install the Linux preview](#install-the-linux-preview). The workspace terminal is on [PR #15](https://github.com/Zdgsd/OpenRattle/pull/15). A default clone of `main` currently gives you the earlier research REPL.
+
 From an extracted Linux x86-64 bundle or a checkout built with `bazel build //:gate`:
 
 ```sh
@@ -116,16 +118,54 @@ The model can still propose bad code, misunderstand a task, or return malformed 
 
 An AnTT declaration being admitted is not the same as proving the implementation refines it. A proof-enabled library target is not a proof of the whole agent. The package manifest remains <code>proved = false</code>; the REPL binary is also configured unproved.
 
+## Install the Linux preview
+
+This installs the workspace CLI and TUI for your user. It pins the [reviewable source revision](https://github.com/Zdgsd/OpenRattle/tree/77127621dd6b747f63b61804efe2bf86b1d3899e) and uses the **unsigned community Rattle preview compiler**. Only proceed if you trust [that distribution](https://github.com/rattle-foundation/rattle/releases/tag/v0.1.0-preview.2). The checksum checks the download against the tested archive. To build the compiler yourself, see [Build from source](#build-from-source).
+
+Requirements: Linux x86-64 with AVX2, Bash, Python 3.10+ with `curses`, Git, curl, GNU tar with xz, `sha256sum`, build tools and Bazelisk available as `bazel` (or Bazel 9.3.1). The build needs network access. No API key or root access is needed to install or run the demo. The optional test tool also needs [Bubblewrap, util-linux and user namespaces](docs/WORKSPACE.md#execution-limits).
+
+```bash
+(
+  set -eu
+  mkdir -p "$HOME/.local/opt" "$HOME/.local/bin"
+  mkdir "$HOME/.local/opt/openrattle-preview"
+  cd "$HOME/.local/opt/openrattle-preview"
+  git clone --no-checkout https://github.com/Zdgsd/OpenRattle.git src
+  cd src
+  git checkout --detach 77127621dd6b747f63b61804efe2bf86b1d3899e
+  RATTLE_DEST="$PWD/../deps" bash tools/setup-rattle-source.sh
+  curl -q -fsSL --proto '=https' --proto-redir '=https' \
+    https://github.com/rattle-foundation/rattle/releases/download/v0.1.0-preview.2/rattle-x86_64-linux.tar.xz \
+    -o ../compiler.tar.xz
+  echo '66f6d9ab1eab50afab4fb327db193996cc01487e0e582042742ddf9201189d79  ../compiler.tar.xz' | sha256sum -c -
+  mkdir -p ../rattle-src/rattle/build
+  tar -xJf ../compiler.tar.xz -C ../rattle-src/rattle/build --strip-components=1 rattle-x86_64-linux/rattle
+  USE_BAZEL_VERSION=9.3.1 bazel build --lockfile_mode=off --jobs=4 --noshow_progress //:gate
+  ./openrattle --demo
+  ln -sT "$PWD/openrattle" "$HOME/.local/bin/openrattle"
+)
+```
+
+The commands stop on an existing preview directory or launcher. Keep the checkout and Bazel output in place. Use `~/.local/bin/openrattle` if that directory is outside your `PATH`. Try the interactive terminal from a **separate disposable project**:
+
+```bash
+~/.local/bin/openrattle --tui --astra --workspace /path/to/sample
+```
+
+`--astra` requires your own running local OpenCode v2 service configured for Xingchi. For a direct connection use `--url` and `--model` instead. [Provider setup and approval controls](docs/WORKSPACE.md#choose-a-model). Keep keys out of commands, project files and chat.
+
 ## Build from source
 
-**Requirements:** Git, Bazel and a bootstrapped Rattle compiler. The setup script fetches sources. Follow the [upstream bootstrap instructions](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) if `../rattle-src/rattle/build/rattle` is missing. A model connection is only needed for live requests.
+To build the compiler from source, start in a new empty parent directory. The setup script creates sibling links and fetches pinned sources. Check the [upstream bootstrap prerequisites](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source), including Rust, memory and build time, before running the bootstrap.
 
 ~~~sh
-git clone https://github.com/Zdgsd/OpenRattle.git
+git clone --no-checkout https://github.com/Zdgsd/OpenRattle.git
 cd OpenRattle
-
-bash tools/setup-rattle-source.sh
-bazel build //:gate
+git checkout --detach 77127621dd6b747f63b61804efe2bf86b1d3899e
+RATTLE_DEST="$PWD/../deps" bash tools/setup-rattle-source.sh
+(cd ../rattle-src/antt && rustup target add x86_64-unknown-linux-musl)
+(cd ../rattle-src/rattle && ./bootstrap.sh)
+USE_BAZEL_VERSION=9.3.1 bazel build //:gate
 ./openrattle --demo
 ~~~
 
