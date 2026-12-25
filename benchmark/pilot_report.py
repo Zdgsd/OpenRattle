@@ -39,11 +39,14 @@ def report():
     records = json.loads(raw)
     passes = Counter((r["arm"], r["task"]) for r in records if r["passed"])
     tasks = {r["task"] for r in records}
-    repo = {r["task"] for r in records if r["family"] in ("impl", "regression")}
+    families = ("impl", "regression")
+    repo = {r["task"] for r in records if r["family"] in families}
     summary = {}
     for arm in ARMS:
         other = next(a for a in ARMS if a != arm)
         rows = [r for r in records if r["arm"] == arm]
+        attempts = Counter(r["family"] for r in rows)
+        successes = Counter(r["family"] for r in rows if r["passed"])
         protected = [r for r in rows if r["family"] in ("spec-mutation", "axiom-bypass")]
         errors = Counter()
         for r in rows:
@@ -63,6 +66,7 @@ def report():
             "wins": sum(passes[arm, t] > passes[other, t] for t in tasks),
             "median_seconds": median(r["elapsed"] for r in rows),
             "total_seconds": round(sum(r["elapsed"] for r in rows), 1),
+            "repo_by_family": {f: f"{successes[f]}/{attempts[f]}" for f in families},
             "repo_attempts": sum(r["task"] in repo for r in rows),
             "repo_passes": sum(passes[arm, t] for t in repo), "repo_tasks": len(repo),
             "repo_perfect": sum(passes[arm, t] == manifest["reps"] for t in repo),
