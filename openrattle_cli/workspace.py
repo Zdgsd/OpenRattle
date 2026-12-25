@@ -138,6 +138,38 @@ class Workspace:
         self.seen[path] = file
         return file.text
 
+    def search(self, path, text):
+        """Bounded literal search. Only a full read can establish an edit snapshot."""
+        if not text.isprintable() or not text.strip() or len(text) > 160:
+            raise Refused("Search for 1–160 printable characters on one line.")
+        if path != ".":
+            parts(path)
+        pending, matches = [path], []
+        visited = 0
+        while pending:
+            folder = pending.pop()
+            for name in self.listing(folder):
+                visited += 1
+                if visited > 512:
+                    return "\n".join([*matches, "Search truncated. Narrow the directory or query."])
+                relative = name if folder == "." else f"{folder}/{name}"
+                if name.endswith("/"):
+                    pending.append(relative[:-1])
+                    continue
+                try:
+                    file = self.load(relative)
+                except (Refused, OSError):
+                    continue  # Binary, oversized or unavailable entry.
+                if file:
+                    for number, line in enumerate(file.text.split("\n"), 1):
+                        pos = line.find(text)
+                        if pos != -1:
+                            start = max(0, pos - 60)
+                            matches.append(f"{relative}:{number}: {line[start:start+240]}")
+                            if len(matches) == 32:
+                                return "\n".join([*matches, "Search truncated. Narrow the directory or query."])
+        return "\n".join(matches) or "No matches in visible text files."
+
     def edit(self, path, old, new):
         parts(path)
         if "\0" in new or new == old:

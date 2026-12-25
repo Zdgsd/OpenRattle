@@ -1,6 +1,7 @@
 """Interactive agent turns. The model has no memory, policy or approval commands."""
 import json
 import re
+import time
 
 from .policy import LABEL
 from .provider import SYSTEM, arguments, parse_reply
@@ -32,6 +33,11 @@ class Session:
         self.tell = workspace.tell
         self.provider, self.budget = provider, budget
         self.history = []
+        self.last = "No requests yet."
+        self.edits = self.checks = 0
+
+    def status(self):
+        return self.last
 
     def clear(self):
         self.history.clear()
@@ -46,12 +52,13 @@ class Session:
         try:
             if name == "test":
                 code, report = run_tests(self.workspace)
-                if self.edited and code == 0 and re.search(r"^Ran [1-9]\d* tests? in ", report, re.M):
+                self.checks += 1
+                if self.edits and code == 0 and re.search(r"^Ran [1-9]\d* tests? in ", report, re.M):
                     self.state.learn("edit-test", self.tell)
                 return report, None
             if name == "edit":
                 result = self.workspace.edit(**args)
-                self.edited = True
+                self.edits += 1
                 if args["path"] in self.workspace.stale:
                     self.workspace.stale.remove(args["path"])
                     self.state.learn("refresh-edit", self.tell)
@@ -59,6 +66,8 @@ class Session:
             path = args["path"]
             if name == "list":
                 text = json.dumps(self.workspace.listing(path), ensure_ascii=False)
+            elif name == "search":
+                text = self.workspace.search(**args)
             elif name == "read":
                 text = self.workspace.read(path)
             else:
@@ -66,7 +75,7 @@ class Session:
             self.tell(f"{name.capitalize()} · {path}")
             # The streak comparison uses the previous round only. A changed
             # result resets it. Results also enter the in-memory chat history.
-            return text, (name, path, text)
+            return text, (name, path, args.get("text"), text)
         except Declined:
             raise
         except Refused as exc:
@@ -77,7 +86,20 @@ class Session:
             return "Operation failed. Check the visible path and tool availability.", None
 
     def turn(self, prompt):
-        self.edited = False
+        self.edits = self.checks = self.attempts = self.requests = 0
+        self.tokens = 0
+        self.complete_usage = True
+        start = time.monotonic()
+        outcome = "interrupted"
+        try:
+            outcome = self._turn(prompt)
+            return outcome
+        finally:
+            usage = f"{self.tokens:,} tokens" if self.complete_usage and self.requests else "tokens unknown"
+            self.last = (f"{outcome} · {self.requests} model requests · {self.attempts}/{self.budget} tools · "
+                         f"{self.edits} edits · {self.checks} test runs · {usage} · {time.monotonic()-start:.1f}s")
+
+    def _turn(self, prompt):
         self.workspace.stale.clear()
         system = SYSTEM
         if self.state.notes:
@@ -87,7 +109,21 @@ class Session:
         remaining = self.budget
         previous, streak, longest = None, 0, 0
         while remaining:
-            text, calls = parse_reply(self.provider(messages))
+            self.requests += 1
+            try:
+                raw = self.provider(messages)
+                text, calls = parse_reply(raw)
+            except (ValueError, RecursionError) as exc:
+                self.complete_usage = False
+                self.clear()
+                self.tell(f"Model request stopped: {exc}. Check /changes before retrying. Session undo is available.")
+                return "model_error"
+            usage = raw.get("usage")
+            total = usage.get("total_tokens") if isinstance(usage, dict) else None
+            if type(total) is int and total > 0:
+                self.tokens += total
+            else:
+                self.complete_usage = False
             reply = {"role": "assistant", "content": text}
             if not calls:
                 self.history = [*messages[1:], reply]
@@ -106,6 +142,7 @@ class Session:
                 if verdict == "cut":
                     break
                 remaining -= 1
+                self.attempts += 1
                 if verdict == "run":
                     try:
                         result, observation = self.tool(call["function"])

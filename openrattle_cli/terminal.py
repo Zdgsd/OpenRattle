@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from .policy import ROOT, Policy, model_checker
-from .provider import Provider
+from .provider import Astra, Provider
 from .session import Session
 from .state import MAX_BATCH, SKILL, project, valid_text
 from .workspace import Refused, Workspace
@@ -14,6 +14,7 @@ from .workspace import Refused, Workspace
 HELP = """Enter a coding request, or use a local command:
   /changes · review session edits       /undo · review reversing the last edit
   /check   · replay saved cases         /guard [enable|reset] · read loop policy
+  /status  · last request, usage and time
   /remember TEXT · add a project note   /memory · list notes   /forget · clear notes
   /skill NAME TEXT · save a prompt      /skills · list   /use NAME [TASK] · send   /drop NAME
   /clear · clear chat and read cache    /quit · end session
@@ -53,6 +54,8 @@ def command(session, line):
     state, policy, w = session.state, session.policy, session.workspace
     if cmd == "/help":
         tell(HELP)
+    elif cmd == "/status":
+        tell(session.status())
     elif cmd == "/check":
         policy.check(state.early)
         if policy.verify:
@@ -120,6 +123,7 @@ def interactive(session):
                 command(session, line)
             elif line:
                 session.turn(line)
+                tell(session.status())
         except EOFError:
             return 0
         except KeyboardInterrupt:
@@ -134,14 +138,20 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--demo", action="store_true", help="try a scripted session in a temporary project")
     mode.add_argument("--check", action="store_true", help="replay local cases offline and exit")
+    mode.add_argument("--ask", metavar="TASK", help="handle one request and exit; approvals still require a terminal")
     parser.add_argument("--workspace", type=Path, default=Path.cwd(), help="project directory (default: here)")
-    parser.add_argument("--url", default=os.environ.get("OPENRATTLE_URL", "http://127.0.0.1:8080"))
-    parser.add_argument("--model", default=os.environ.get("OPENRATTLE_MODEL", "qwythos-35b"))
+    parser.add_argument("--astra", action="store_true", help="use GPT-6.3 Astra via your local OpenCode Xingchi connection")
+    parser.add_argument("--url", help="Chat Completions base URL or full /v1/responses endpoint")
+    parser.add_argument("--model", help="model ID for a direct endpoint")
     parser.add_argument("--budget", type=int, default=os.environ.get("OPENRATTLE_BUDGET", "24"),
                         help="tool attempts per user request (1–64)")
     args = parser.parse_args()
     if not 1 <= args.budget <= MAX_BATCH:
         parser.error("budget must be 1–64")
+    if args.astra and (args.url is not None or args.model is not None):
+        parser.error("--astra selects its own provider and model; omit --url and --model")
+    if args.ask is not None and not args.ask.strip():
+        parser.error("--ask requires a nonempty request")
     try:
         verify = model_checker()
         if args.demo:
@@ -158,12 +168,22 @@ def main():
                 return 0
             if ROOT.is_relative_to(root) or root.is_relative_to(ROOT):
                 raise ValueError("choose a --workspace separate from the running OpenRattle installation")
-            provider = Provider(args.url, args.model, os.environ.get("OPENRATTLE_KEY", ""))
-            tell(f"OpenRattle · {root}\n{args.model} at {provider.endpoint.hostname} · {args.budget} attempts per request")
+            if args.astra:
+                provider = Astra()
+            else:
+                url = args.url or os.environ.get("OPENRATTLE_URL", "http://127.0.0.1:8080")
+                model = args.model or os.environ.get("OPENRATTLE_MODEL", "qwythos-35b")
+                provider = Provider(url, model, os.environ.get("OPENRATTLE_KEY", ""))
+            tell(f"OpenRattle · {root}\n{provider.model} at {provider.host} · {args.budget} attempts per request")
             tell("Use a disposable project. Visible files, results and saved notes can go to the model.\n"
                  "Edits and tests require review. /help for commands · Ctrl-C to interrupt.")
             workspace = Workspace(root, policy, tell, confirm)
-            return interactive(Session(workspace, provider, args.budget))
+            session = Session(workspace, provider, args.budget)
+            if args.ask is not None:
+                result = session.turn(args.ask)
+                tell(session.status())
+                return 0 if result == "answered" else 1
+            return interactive(session)
     except (OSError, RuntimeError, ValueError, RecursionError, subprocess.TimeoutExpired) as exc:
         print(f"OpenRattle stopped: {visible(exc)}", file=sys.stderr)
         return 1

@@ -11,7 +11,7 @@ use std::string::String;
 
 fn batch(cap: usize) -> Loop {
     let mut tools: Vec<Tool> = Vec::new();
-    for name in ["list", "read", "edit", "test"] {
+    for name in ["list", "read", "search", "edit", "test"] {
         tools.push(Tool { name: String::from(name), program: String::new() });
     }
     Loop::new(tools, cap)

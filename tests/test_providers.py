@@ -1,7 +1,6 @@
 """Local HTTP fixtures only. No account, network service or external model required."""
 import base64
 import json
-import os
 import subprocess
 import tempfile
 import threading

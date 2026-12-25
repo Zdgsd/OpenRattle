@@ -11,7 +11,7 @@ from .state import MAX_BATCH
 ROOT = Path(__file__).resolve().parents[1]
 GATE = ROOT / ("runtime/gate" if (ROOT / "runtime").is_dir() else "bazel-bin/gate")
 STAMP = "src-84206f3683e9863fa6b36ad2603925dcde76001f6a97e32112480b8f396e57ec"
-TOOLS = ("list", "read", "edit", "test")
+TOOLS = ("list", "read", "search", "edit", "test")
 LABEL = {"duplicate": "Repeated pending call ID", "empty_id": "Missing call ID",
          "cut": "Tool limit reached", "unknown": "Unrecognized tool"}
 
@@ -37,9 +37,10 @@ def replay_cases(cases):
 
 def guard_checks(state, early):
     # Exercise each real name and the refusal paths even on an empty project.
-    steps = [Step(i == 1, i, True) for i in range(1, len(TOOLS) + 1)]
-    steps.extend([Step(False, 0, True), Step(False, 1, True), Step(False, 5, False), Step(False, 6, True)])
-    yield from dispatch(7, steps, (*TOOLS, "edit", "read", "unknown", "test"))
+    n = len(TOOLS)
+    steps = [Step(i == 1, i, True) for i in range(1, n + 1)]
+    steps.extend([Step(False, 0, True), Step(False, 1, True), Step(False, n + 1, False), Step(False, n + 2, True)])
+    yield from dispatch(n + 3, steps, (*TOOLS, "edit", "read", "unknown", "test"))
     yield from replay_cases(state.cases)
     for approved in (0, 1):
         for current in (0, 1):
