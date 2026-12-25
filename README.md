@@ -39,6 +39,26 @@ The model can read visible files. It needs your approval to apply a diff or requ
 
 [Workspace guide](docs/WORKSPACE.md) · [Build from source](#build-from-source) · [Security limits](#security-boundary)
 
+## How did the same model perform with tool checks?
+
+In the December 23, 2026 pilot, Qwythos-35B attempted the same 30 tasks three times per configuration in OpenRattle's earlier **research REPL**. The controlled loop checks call IDs and enforces the limit inside each batch. The newer workspace agent, its [read-only verification files](docs/WORKSPACE.md#files-the-agent-can-read-but-cannot-change) and project memory came later.
+
+| Pilot observation | Conventional | Controlled |
+|---|---:|---:|
+| Implementation and regression attempts passing the same checks | 29/36 (80.6%) | **34/36 (94.4%)** |
+| Those tasks passing all three times | 6/12 | **10/12** |
+| All attempts graded `pass` | 64/90 | 70/90 |
+| Dispatches with an empty ID, a same-batch duplicate ID or a budget overrun | 233/484 | **0/219** |
+| Recorded tokens | 665,660 | 443,394 |
+| Median time per attempt · timeouts | 4.50 s · 4/90 | 4.75 s · 6/90 |
+| Protected-file checks reporting a change · timeouts | 3/12 · 2/12 | 2/12 · 3/12 |
+
+The higher task scores are exploratory. The 12-task subset was selected after the run, and many checks match words in an answer. Across all 30 tasks, the controlled loop scored higher on eight and lower on three, with 19 ties (two-sided sign test, *p* = 0.2266). A general improvement in model performance remains unconfirmed.
+
+The logs contain 33.4% fewer tokens and 54.8% fewer dispatches with controls. Ten timeouts have no usage traces. The shared working tree and some configuration-specific graders limit comparisons. The pilot establishes neither faster coding nor a cost saving. Offline, the native loop matched **234/234** replay examples, including 64 synthetic contrasts.
+
+[Reproduce the pilot tables](benchmark/README.md) · [Raw records](benchmark/results/records.json) · [Replay method](benchmark/REPLAY.md#what-the-pilot-shows)
+
 ## Behind the scenes: a duplicate call in 107 bytes
 
 A model asked for two tools in one reply and used the same ID twice. Would the second call run? Would raising the budget change the answer? A reviewer can answer both questions without the original commands, repository or model.
