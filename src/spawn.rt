@@ -20,6 +20,8 @@ use std::io;
 use std::os::linux;
 use std::process;
 use std::string::String;
+use std::thread;
+use std::time::{Duration, Instant};
 
 /// The three C calls the module needs. `fork` makes the child and returns its
 /// pid to the parent. `execvp` replaces the calling image with the program at
@@ -135,7 +137,13 @@ impl Child {
                 Ok(count) => {
                     let mut index = 0;
                     while index < count {
-                        self.bytes.push(buffer[index]);
+                        // The output cap: bytes past MAX_OUTPUT are read and
+                        // discarded, so a chatty child never blocks on a full
+                        // pipe. The cap bounds what the parent holds, not
+                        // what the child writes.
+                        if self.bytes.len() < MAX_OUTPUT {
+                            self.bytes.push(buffer[index]);
+                        }
                         index += 1;
                     }
                 }
@@ -246,12 +254,56 @@ pub fn run(program: &str, arguments: &[&str]) -> io::Result<Outcome> {
     child.wait()
 }
 
+/// The timeout sequence: spawn, poll until `budget` elapses, and collect.
+/// A child still running at the deadline is cancelled (SIGTERM) and
+/// collected, so its output and exit code arrive even when it overran. The
+/// child is collected exactly once — `wait` after `cancel` reaps it, so no
+/// zombie is left behind.
+///
+/// The loop polls with `WNOHANG` and sleeps `POLL_INTERVAL` between polls:
+/// a busy loop would burn the core while the child runs, and `poll` is the
+/// only way to ask "ended yet" without blocking past the budget.
+#[partial]
+#[unconfined]
+pub fn run_timed(program: &str, arguments: &[&str], budget: Duration) -> io::Result<Outcome> {
+    let mut child = match spawn(program, arguments) {
+        Ok(child) => child,
+        Err(error) => return Err(error),
+    };
+    let start = Instant::now();
+    loop {
+        match child.poll() {
+            Ok(Some(outcome)) => return Ok(outcome),
+            Ok(None) => {
+                if start.elapsed() >= budget {
+                    // Overran: cancel and collect. The child's output and
+                    // exit code arrive even when it ran past the budget.
+                    match child.cancel() {
+                        Ok(()) => {}
+                        Err(error) => return Err(error),
+                    }
+                    return child.wait();
+                }
+                thread::sleep(POLL_INTERVAL);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 const O_CLOEXEC: u32 = 0x8_0000;
 const EINTR: c_int = 4;
 // waitpid's non-blocking option: 0 means "still running", not an error.
 const WNOHANG: c_int = 1;
 // The polite termination signal: a child with no handler dies by it.
 const SIGTERM: c_int = 15;
+// The output cap: bytes past this are read and discarded, so a chatty
+// child never blocks on a full pipe. The cap bounds what the parent
+// holds, not what the child writes.
+const MAX_OUTPUT: usize = 1_000_000;
+// The poll interval: how long a timed run sleeps between polls. A child
+// that ends sooner is collected by the poll that notices, not by this.
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 fn null() -> *const c_char {
     core::ptr::null::<c_char>()
