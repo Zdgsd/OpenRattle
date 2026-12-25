@@ -1,8 +1,12 @@
 """Drive the full-screen front end with terminal keys, real commands and a local model fixture."""
 import curses
 import os
+import select
+import signal
 import subprocess
 import tempfile
+import termios
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -122,6 +126,36 @@ class TerminalTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('interactive terminal', result.stderr)
         self.assertNotIn('\x1b', result.stdout)
+
+    @unittest.skipUnless(GATE.is_file(), 'build //:gate for native sessions')
+    def test_real_terminal_survives_interrupt_and_restores_keyboard(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        original = termios.tcgetattr(slave)
+        env = {'TERM': 'xterm-256color', 'LANG': 'C.UTF-8', 'PATH': '/usr/bin:/bin',
+               'XDG_STATE_HOME': str(self.folder / 'state')}
+
+        def read_until(marker):
+            data = bytearray()
+            deadline = time.monotonic() + 5
+            while marker not in data:
+                ready, _, _ = select.select([master], [], [], max(0, deadline - time.monotonic()))
+                self.assertTrue(ready, f'Missing terminal event {marker!r}')
+                data.extend(os.read(master, 8192))
+
+        with subprocess.Popen([ROOT / 'openrattle', '--tui'], cwd=self.root, env=env,
+                              stdin=slave, stdout=slave, stderr=slave) as process:
+            try:
+                read_until(b'Ask about this project')
+                process.send_signal(signal.SIGINT)
+                read_until(b'Interrupted.')
+                os.write(master, b'/quit\r')
+                self.assertEqual(process.wait(timeout=5), 0)
+                self.assertEqual(termios.tcgetattr(slave), original)
+            finally:
+                if process.poll() is None:
+                    process.kill()
 
     @unittest.skipUnless(GATE.is_file(), 'build //:gate for native sessions')
     def test_auto_tui_runs_real_review_and_commands_once_and_plain_remains_available(self):
