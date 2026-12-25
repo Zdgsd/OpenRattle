@@ -106,7 +106,7 @@ A formally specified dispatcher is not a sandbox. Rattle does not automatically 
 Build coding-agent features on top of the policy and execution boundary:
 
 - [ ] Workspace discovery and repository status.
-- [x] File listing and bounded file reads.
+- [x] File listing, bounded file reads and literal text search.
 - [x] Structured single-file replacement with exact matching and reviewed application.
 - [x] Diff preview before approval.
 - [ ] Atomic writes, backup or rollback behavior, and conflict detection.
@@ -118,10 +118,10 @@ Build coding-agent features on top of the policy and execution boundary:
 
 ## Phase 5 — Provider and protocol hardening
 
-**Status: in progress.** The workspace provider supports complete non-streaming Chat Completions responses, HTTPS and loopback HTTP. The pilot provider retains its original wire dialect.
+**Status: in progress.** The workspace agent supports non-streaming Chat Completions and Responses with function tools, plus optional stateless Astra generation over an authenticated local OpenCode v2 connection. The pilot provider retains its original wire dialect.
 
 - [ ] Define a provider-neutral request and response model.
-- [x] Support structured tool-call payloads in the workspace agent without a text annotation fallback.
+- [x] Require complete structured tool calls. The explicit Astra adapter requires a JSON envelope and never interprets ordinary prose as calls.
 - [ ] Add streaming with explicit partial-message and cancellation states.
 - [ ] Test malformed JSON, duplicate IDs, partial responses, provider timeouts and retry behavior.
 - [ ] Keep provider parsing outside the verified core where possible; verify the validated data passed into the state machine.
@@ -131,9 +131,9 @@ Build coding-agent features on top of the policy and execution boundary:
 
 ## Phase 6 — Terminal experience
 
-**Status: in progress.** The line-oriented terminal includes an offline demo, local project notes and skills, diff review, undo, offline checks and a reviewed earlier pause after a repeated read incident.
+**Status: in progress.** The full-screen interface and `--plain` share a session, project notes and skills, diff review, undo, offline checks and a reviewed earlier pause after a repeated read incident. `--ask` runs a single request. History and undo last for the current session.
 
-- [ ] Interactive TUI with task history and tool-call visibility.
+- [x] Interactive TUI with task history, tool activity, scrollable review and request summaries.
 - [x] Diff review and approval interface.
 - [x] Capture a content-minimized first dispatch difference per batch; replay saved cases and contrasts before the next session.
 - [x] Compare a fixed read policy candidate to historical controls and require explicit selection.
@@ -145,7 +145,7 @@ The UI may remain partly or entirely outside the verified core. It must never di
 
 ## Phase 7 — Evaluation and error-rate research
 
-**Status: pilot recorded; offline decision replay implemented.** See [the reproducible analysis](benchmark/REPLAY.md) and [next experiments](docs/RESEARCH.md). A controlled estimate of cost per successful change remains open.
+**Status: pilot recorded; offline decision replay implemented.** The separate [five-repetition follow-up](docs/RESEARCH.md#five-repetition-follow-up) did not confirm a task-level benefit. See [the pilot analysis](benchmark/REPLAY.md) and [next experiments](docs/RESEARCH.md). A controlled estimate of cost per successful change remains open.
 
 A lower error rate is a claim that needs an evaluation, not a slogan.
 

@@ -29,13 +29,19 @@ From an extracted Linux x86-64 bundle or a checkout built with `bazel build //:g
 
 The demo runs offline in a temporary directory with scripted replies and approvals. Another editor changes the file during review. OpenRattle refuses the stale change, accepts a freshly reviewed diff, saves a reusable workflow and rechecks the incident when the project reopens.
 
-For a real session, choose a **disposable project** outside the installation. Use Python 3.10+ and an OpenAI-compatible model that supports function tools:
+For a real session, choose a **disposable project** outside the installation. With Python 3.10+ and a UTF-8 terminal, the full-screen interface opens automatically. Choose a model connection:
 
 ```sh
+# Use your running local OpenCode v2 service configured for Xingchi
+./openrattle --astra --workspace /path/to/sample
+
+# Or connect directly to a model with function tools
 ./openrattle --workspace /path/to/sample --url http://127.0.0.1:8080 --model your-model
 ```
 
-The model can read visible files. It needs your approval to apply a diff or request an isolated Python test run. Use `/changes`, `/undo`, `/skills`, `/guard` and `/check` inside the terminal. Repeated read-only rounds can trigger a proposal to pause earlier. A previous answer that would have been interrupted vetoes the change. You decide whether to enable it.
+Type a request or press `/` to see commands. Use **Tab** to complete a command, **Ctrl-O** to add a line, **↑ / ↓** for history and **PgUp / PgDn** to scroll. Review each diff and test request before typing `yes`. Inspect `/changes`, reverse the latest edit with `/undo`, or check usage and elapsed time with `/status`. `--plain` keeps the line prompt; `--ask "your task"` runs one request. [Terminal and provider guide](docs/WORKSPACE.md#full-screen-terminal).
+
+OpenRattle runs the agent loop and tools. The optional Astra connection uses OpenCode for stateless text generation. Direct connections support Chat Completions and non-streaming Responses. **Your model can read visible files, test output and project notes.** Use `/skills`, `/guard` and `/check` to inspect what the agent remembers and replays.
 
 [Workspace guide](docs/WORKSPACE.md) · [Build from source](#build-from-source) · [Security limits](#security-boundary)
 
@@ -56,6 +62,8 @@ In the December 23, 2026 pilot, Qwythos-35B attempted the same 30 tasks three ti
 The higher task scores are exploratory. The 12-task subset was selected after the run, and many checks match words in an answer. Across all 30 tasks, the controlled loop scored higher on eight and lower on three, with 19 ties (two-sided sign test, *p* = 0.2266). A general improvement in model performance remains unconfirmed.
 
 The logs contain 33.4% fewer tokens and 54.8% fewer dispatches with controls. Ten timeouts have no usage traces. The shared working tree and some configuration-specific graders limit comparisons. The pilot establishes neither faster coding nor a cost saving. Offline, the native loop matched **234/234** replay examples, including 64 synthetic contrasts.
+
+**Follow-up:** A separate local 300-attempt run with five repetitions per task did not confirm an overall advantage. Controlled passed a majority on 23/30 tasks and conventional on 24/30 (exact McNemar *p* = 1.0). The registered rule stopped expansion. [Results and uncertainty](docs/RESEARCH.md#five-repetition-follow-up). The [live Astra checks](docs/RESEARCH.md#astra-workspace-checks) exercise the newer workspace agent on small fixtures; they have no comparison arm.
 
 [Reproduce the pilot tables](benchmark/README.md) · [Raw records](benchmark/results/records.json) · [Replay method](benchmark/REPLAY.md#what-the-pilot-shows)
 
@@ -102,7 +110,7 @@ The model can still propose bad code, misunderstand a task, or return malformed 
 | Selected Rattle contracts | Discharged for the message and tool-loop modules in the proof-enabled library target. |
 | AnTT specifications | 17 admitted declarations, 0 rejected, 0 holes across three spec files. The offline replay model is checked separately. |
 | Clean-checkout CI | Fetches pinned Rattle source, builds the checker, runs specs and a negative control, and uploads evidence. |
-| Workspace agent | Structured model tools, reviewed single-file edits, session undo, optional isolated Python tests, local project memory and automatic decision replay. |
+| Workspace agent | Full-screen or plain terminal, bounded search and reads, reviewed single-file edits, session undo, optional isolated Python tests, local project memory and automatic decision replay. |
 | Provider, session, process runner | Prototype boundaries; excluded from the library proof set. |
 | Whole package, terminal, gate driver and research REPL | Unproved. |
 
@@ -110,7 +118,7 @@ An AnTT declaration being admitted is not the same as proving the implementation
 
 ## Build from source
 
-**Requirements:** Git, Bazel, a bootstrapped Rattle compiler and a compatible local endpoint. The setup script fetches sources. Follow the [upstream bootstrap instructions](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) if `../rattle-src/rattle/build/rattle` is missing. The offline example above needs none of this setup.
+**Requirements:** Git, Bazel and a bootstrapped Rattle compiler. The setup script fetches sources. Follow the [upstream bootstrap instructions](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) if `../rattle-src/rattle/build/rattle` is missing. A model connection is only needed for live requests.
 
 ~~~sh
 git clone https://github.com/Zdgsd/OpenRattle.git

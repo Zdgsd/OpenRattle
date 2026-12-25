@@ -10,20 +10,53 @@ The demo creates a temporary project. A scripted model repeats an ID, requests a
 
 ## Work on a project
 
-Use a **separate, disposable project** with no sensitive data. The terminal needs Python 3.10+, glibc Linux x86-64 and a model that supports non-streaming Chat Completions with function tools. The bundle includes the Rattle decision binary, AnTT checker and its library. No pip packages, compiler or model are needed to replay cases.
+Use a **separate, disposable project** with no sensitive data. The terminal needs Python 3.10+ and glibc Linux x86-64. The bundle includes the Rattle decision binary, AnTT checker and its library. No pip packages, compiler or model are needed to replay cases.
+
+### Full-screen terminal
+
+On an interactive terminal with `curses` and cursor positioning, OpenRattle opens the full-screen interface automatically. `--tui` requires this mode; `--plain` keeps the line prompt and normal scrollback. Pipes, `--check`, `--demo` and `--ask` use plain output. Use a UTF-8 terminal at least 48 columns wide and 12 rows high. `NO_COLOR` disables the color accents.
+
+| Key | Action |
+|---|---|
+| Enter · Ctrl-O | Send the draft or insert a newline. Terminals with bracketed paste keep a pasted block in one draft. |
+| ↑ / ↓ | Recall a request or command from this session. While choosing a slash command, move through matches. |
+| `/` then Tab | Show commands, then complete the first displayed match. Esc clears the draft. |
+| ← / → · Home / End · Ctrl-U | Move the cursor, jump to either end or clear to the left. |
+| PgUp / PgDn | Scroll the transcript or page through a proposed change. Reach the final page before approval. |
+| `yes` then Enter | Approve the displayed operation. Empty Enter or Esc declines. Each review starts with fresh input; history and bracketed paste cannot supply approval. |
+| Ctrl-C · Ctrl-D | Interrupt the current request, or exit at the prompt. Completed edits stay on disk. |
+
+The header shows the active project, model and tool limit. Tool activity appears as it happens; each model reply arrives as a whole. The screen keeps up to 64 inputs and 200 recent messages in memory. `/clear` also clears the screen history. Chat and undo do not resume on restart. Review and approve only in a trusted terminal. A paste from a terminal without bracketed paste support can send multiple lines as separate inputs.
+
+### Choose a model
+
+For GPT-6.3 Astra with an existing Xingchi connection, start the local OpenCode v2 service with the `xingchiapi` provider configured, then run:
+
+```sh
+./openrattle --astra --workspace /path/to/sample
+```
+
+`--astra` requests `gpt-6.3-astra` with variant `low` through the local `/api/experimental/generate/text` endpoint (tested with OpenCode 2.6.7). It reads the local service password from a private, user-owned `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`) and uses it only to authenticate to the registered loopback address. The provider key stays with that service. OpenRattle sends its instructions, tool descriptions and transcript, parses a JSON answer or tool batch and runs its own dispatch, review and tests. It does not open an OpenCode agent session. Trust the local service and its provider settings. Its experimental API may change. This option ignores `OPENRATTLE_URL`, `OPENRATTLE_MODEL` and `OPENRATTLE_KEY`.
+
+For direct non-streaming function tools, use a Chat Completions endpoint or specify the full Responses endpoint. For example:
 
 ```sh
 ./openrattle --workspace /path/to/sample --url http://127.0.0.1:8080 --model your-model
+./openrattle --workspace /path/to/sample --url https://example.org/v1/responses --model your-model
+./openrattle --workspace /path/to/sample --astra --ask "Find the function that builds the greeting."
 ```
 
-You can also set `OPENRATTLE_URL`, `OPENRATTLE_MODEL` and, when required, `OPENRATTLE_KEY` in the launching environment. The URL may be a host (uses `/v1/chat/completions`), an API base ending in `/v1`, or a full chat endpoint. HTTP is limited to loopback; remote endpoints require HTTPS. Redirects are refused. Choose an endpoint you trust: **the model can request visible files and receives tool results, test output and saved project notes**. The terminal makes no separate learning or telemetry requests.
+You can also set `OPENRATTLE_URL`, `OPENRATTLE_MODEL` and, when required, `OPENRATTLE_KEY` in the launching environment. A host or `/v1` base selects Chat Completions. A path ending in `/responses` selects Responses with `store: false`. HTTP is limited to loopback; remote endpoints require HTTPS. Redirects are refused. Choose an endpoint you trust: **the model can request visible files and receives tool results, test output and saved project notes**. The terminal makes no separate learning or telemetry requests.
 
-Start with a request such as `Read greeting.py, change the welcome text, and run the Python tests.` The model gets four tools:
+`--ask` sends one task and exits. Use it for non-sensitive prompts: arguments may be visible in process listings and shell history. Exit 0 means the model answered. Inspect the results to judge correctness. A failed model request clears chat and read snapshots. During an interactive session, review `/changes` and use `/undo` as needed before retrying. The terminal does not automatically resend the request.
+
+Start with a request such as `Read greeting.py, change the welcome text, and run the Python tests.` The model gets five tools:
 
 | Tool | What happens |
 |---|---|
 | `list` | List a visible directory (`.` for the root), up to 256 entries. |
 | `read` | Read a single UTF-8 text file up to 64 KiB. |
+| `search` | Find literal text under a directory, up to 512 entries and 32 matching lines. Skips binary and oversized files. An edit still needs a full read of the existing file. |
 | `edit` | After a read, propose a unique exact replacement. An empty original creates a file in an existing directory or fills a file read as empty. Review the diff. Only typing `yes` in a terminal approves that proposal. |
 | `test` | Request approval to run Python `unittest` discovery in Bubblewrap on a read-only snapshot of visible `.py` files. The reviewed snapshot must still match before execution. |
 
@@ -41,6 +74,7 @@ The Python workspace checks names relative to the project root. It cannot recogn
 |---|---|
 | `/changes` · `/undo` | Show the last 32 applied session edits or review reversing the latest. Undo refuses to overwrite new edits. This is an in-memory stack, separate from Git. |
 | `/check` | Recheck the project library offline. Also available as `./openrattle --check --workspace /path/to/sample`. |
+| `/status` | Show the last outcome, model requests, tool attempts, edits, test runs, usage and elapsed time including review. If any model response lacks a positive token total, usage is unknown. The tested Astra connection returns text only. |
 | `/guard` · `/guard enable` · `/guard reset` | Inspect the read policy, review a tested earlier pause, or return to four rounds. |
 | `/remember Use short functions` · `/memory` · `/forget` | Store a note, inspect notes, or remove them and clear chat. Notes are included in subsequent requests for this project, including after a model change. |
 | `/skill review Check the change for missing tests` | Save a reusable prompt. `/skills` lists them, `/use review [TASK]` sends one, `/drop review` removes one. Up to 12 notes and 12 skills of 512 characters each. |
@@ -54,7 +88,7 @@ Only human input is parsed for these commands. After an edit conflict followed b
 2. Each live batch passes through `Loop::attempt` in Rattle with the remaining cap. Admitted IDs stay reserved through the batch decision, including for proposals later denied by review. Calls are decided **before** workspace effects. Python independently recomputes verdicts and refuses disagreement. A `run` verdict only admits a request to argument validation and review. The workspace agent has no shell tool or conventional bypass.
 3. For the first pending-ID collision, empty ID or cut in **each batch**, the terminal saves the prefix through the difference using `openrattle/dispatch-v1`. IDs become local numbers and names become registration bits. Replay uses dummy tools. A fresh-ID or increased-budget example must also pass. Checks run locally on capture and restart. Repeated records are deduplicated. Unknown tools alone agree with the registry-only comparison and generate no case. There is no inference about whether two commands have the same meaning.
 4. File conflicts record only whether approval had already been given. Replay checks rejection and an approved, unchanged example. The Rattle contract checks the boolean authorization predicate. Python compares the bytes and mode and applies the file operation.
-5. A read-only round is a successful batch of `read` and/or `list`. An identical ordered batch of paths and outputs increments the streak, ignoring request IDs. A changed result or any other operation resets it. Paths and outputs for this comparison stay in memory. Four identical rounds pause the request. The candidate is **one prewritten rule**: pause at three. The agent remembers the longest streak per answered turn as a set of counts. If a prior answer needed three rounds, the candidate would have interrupted it and is withheld. Otherwise it must pass replay and human approval. Both rules preserve double-checks. Answered means the model returned text; task success is unknown.
+5. A read-only round is a successful batch of `read`, `search` or `list` calls. An identical ordered batch of tools, paths, queries and outputs increments the streak, ignoring request IDs. A changed result or any other operation resets it. Paths and outputs for this comparison stay in memory. Four identical rounds pause the request. The candidate is **one prewritten rule**: pause at three. The agent remembers the longest streak per answered turn as a set of counts. If a prior answer needed three rounds, the candidate would have interrupted it and is withheld. Otherwise it must pass replay and human approval. Both rules preserve double-checks. Answered means the model returned text; task success is unknown.
 
 The case library and project settings are in `$XDG_STATE_HOME/openrattle/<project hash>/project.json` (default `~/.local/state`). The key is SHA-256 of the resolved project path. Directories require mode 0700 and the file is written as 0600. One session at a time owns the directory lock. Moving the project starts a separate history. The record includes user notes and saved skills: **keep it private**. Automatic cases omit prompts, original IDs, arguments, tool names, file paths, contents and results; batch structure, equality, registration, reason and budget remain. There is a 128-case limit and a 512 KiB file limit. At capacity a new case stops the batch. To archive or reset, close the agent and move the project record to private storage. Archived cases cease to protect future sessions. The library is local data, not authenticated evidence.
 
@@ -63,7 +97,7 @@ The case library and project settings are in `$XDG_STATE_HOME/openrattle/<projec
 - Use trusted, disposable projects. Hidden components, traversal, symlinks, hard-linked files, special files and selected sensitive filenames are excluded. These exclusions do not detect all secrets. Reads and listings have no separate approval. The app installation and state must be separate from the project.
 - Each reviewed edit is an immutable single-file proposal. A file that changed since reading or during approval requires a new proposal. Creation uses a no-clobber link; replacements use a same-directory temporary file and atomic rename. The final comparison and rename/unlink are separate operations. Hostile concurrent writers, directory moves, mounts, ACLs, extended attributes and crash recovery remain outside the guarantee. Avoid concurrent editing and inspect the resulting diff. Undo lasts only for the session.
 - Tests require `/usr/bin/bwrap`, `/usr/bin/prlimit`, `/usr/bin/python3`, the supported Linux library layout and user namespaces. A trusted installation can also supply a distro build at `runtime/bwrap` when `/usr/bin/bwrap` is absent. The portable archive leaves Bubblewrap to the host. If unavailable, the test tool fails; there is no host execution fallback. The fixed recipe is `/usr/bin/python3 -I -B -S -m unittest discover -s .` in `/work`. Only the copied Python sources (up to 512 files, 4 MiB, 128 visited directories) and selected system paths are visible. No project data files, dependencies from virtual environments or host network. The runner clears the environment, caps output at 16 KiB, applies process resource limits and stops after 15 seconds. A zero exit can mean no tests ran. Isolation has not been independently audited.
-- The provider has a 60-second socket timeout, 512 KiB response limit and 2 MiB request limit. It supports one complete choice with `stop` or `tool_calls`. The agent repairs invalid and duplicate IDs only in the outgoing transcript after dispatch. Inference still costs whatever the chosen provider charges.
+- Each provider has a 60-second socket timeout, 512 KiB response limit and 2 MiB request limit. Chat Completions requires a single choice ending in `stop` or `tool_calls`. Responses requires a completed response with supported assistant text or function calls; reasoning items are discarded. Astra requires a single JSON object containing an answer or a batch of calls. The agent repairs invalid and duplicate IDs only in the outgoing transcript after dispatch. Inference still costs whatever the chosen provider charges.
 - The native worker, terminal, provider, projection, snapshot comparison and external effects are unproved boundaries. AnTT checks statements about the dispatch model. No check establishes generated code correctness, task success or token savings.
 
 ## From source

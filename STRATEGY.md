@@ -50,7 +50,7 @@ The provider and executor are effectful boundaries. The state machine should rem
 | src/gate.rt | Batch, review and read-streak decisions for the workspace agent | Unproved worker that calls the shared Rattle library without tool effects. |
 | openrattle_cli/ | Terminal, structured provider, project memory, review, file operations and optional isolated test recipe | Unproved Python boundary. Its live and saved proposals use the native gate. |
 
-The research REPL offers run and read. Its run invokes sh -c and can execute arbitrary commands with the permissions of the process. The workspace agent offers list, read, edit and test; an admitted call still requires argument validation and applicable approvals. Each workflow has a separate effect boundary.
+The research REPL offers run and read. Its run invokes sh -c and can execute arbitrary commands with the permissions of the process. The workspace agent offers list, read, search, edit and test; an admitted call still requires argument validation and applicable approvals. Both workspace interfaces use the same session. Direct providers and the optional local Astra adapter supply model replies only. Each workflow has a separate effect boundary.
 
 ## Verification levels
 

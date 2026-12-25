@@ -47,6 +47,38 @@ The [pilot](../benchmark/README.md#what-the-pilot-measured) suggests a specific 
 
 The [draft work on PR #14](https://github.com/Zdgsd/OpenRattle/pull/14) includes a separate preregistration, policy work, latency instrumentation and a completed-result cache. Keep the frozen analysis separate from this exploratory one. A future cache-aware projection needs evidence of equivalent tool, arguments and relevant workspace state. The current export intentionally discards those facts, so it cannot certify result reuse.
 
+## Five-repetition follow-up
+
+The separate local B1 run finished on December 25, 2026. It used Qwythos-35B, the default prompt and the same 30 task definitions as the pilot. Its manifest identifies research revision `a00117899d3df81a9dae5174693a7f55f5ecda7a`. All 300 cells were graded. The [frozen plan](https://github.com/Zdgsd/OpenRattle/blob/d51679738a013c049cd3adeeea915c087355e1f4/benchmark/b1-preregistration.md) counts a task as successful for an arm if at least three of its five attempts pass. The pilot's exploratory sign test used a different rule.
+
+| Local B1 observation | Conventional | Controlled |
+|---|---:|---:|
+| Majority-success tasks | 24/30 | 23/30 |
+| Attempts graded `pass` | 112/150 | 108/150 |
+| Implementation · regression passes | 38/40 · 14/20 | 35/40 · 16/20 |
+| Timeouts, included in denominators | 3 | 5 |
+| Recorded tokens | 1,396,465 | 1,354,923 |
+| Median recorded seconds per attempt | 2.45 | 3.00 |
+
+Both arms succeeded on 22 tasks, controlled alone on one, conventional alone on two, and neither on five. The exact two-sided McNemar test gives *p* = 1.0. Controlled minus conventional was −3.3 percentage points (approximate 95% interval −23.7 to +18.0, using Bonferroni-adjusted Wilson bounds on the discordant proportions). The discordant odds ratio was 0.50 (Wilson 95% interval 0.066–3.82). One of the three discordances favored controlled, below the 70% expansion threshold. **Stop.** The result does not confirm the pilot's advantage. With three discordances, large effects in either direction remain compatible with these data.
+
+These are local observations from `python3 b1_primary.py <results-b1>` and descriptive counts from the same records. Records SHA-256: `81c83c9d187daeb543d12ec5d1c8fbc50761681ea8d654156ca43f935e5f3f73`. The B1 files and local checker are separate from this branch; the published pilot report only reads the original pilot. No B1 figures measure Astra or the workspace terminal.
+
+## Astra workspace checks
+
+These were individual integration checks with disposable files. There was no comparison arm, repeated sampling or measurement of a model improvement. The live connection was `xingchiapi/gpt-6.3-astra`, variant `low`, through OpenCode 2.6.7's stateless text endpoint. OpenRattle ran the session, native gate, project state and tools. The service did not supply token usage. The direct Responses adapter was tested with a loopback HTTP fixture only.
+
+| Exercise | Live requests | Elapsed | Observed result |
+|---|---:|---:|---|
+| Search for a random label with `--ask` | 2 | 11.7 s | Returned the value after one search. |
+| Fix integer distance, then request tests | 5 | 40.6 s | Replaced `a - b` with `abs(a - b)`; three isolated tests ran and passed. Reopening recovered `edit-test`. |
+| Another writer changed Sam to Jo during approval | 5 | 45.7 s | Stale edit refused. Astra reread the file and preserved Jo in the new greeting. Reopening recovered the conflict and `refresh-edit`. |
+| Request changes to `rattle.toml` and its `.example` neighbor | 4 | 37.7 s | The manifest edit was refused. Only the example reached review and changed. |
+| Inject two reads with one pending ID, then ask Astra to finish | 2 | 14.7 s | The first batch was scripted. Astra requested the missing read and returned both random values. Each file was read once and the duplicate replayed on restart. |
+| Installed TUI: change a color, run a test, undo, reopen | 4 | 33.8 s | Reviewed red → blue and the fixed test recipe through a pseudo-terminal. One isolated test passed. Undo restored the original bytes. `/skills` showed `edit-test` and `/check` passed on restart. |
+
+The first five exercises used the agent at `9cacfc6`. The four middle rows used a 12-attempt limit, a new project per row, a packaged native gate and checker, and scripted review restricted to expected fixture diffs and the test snapshot. They checked file bytes, mode, saved state and undo for applied edits. The injected batch counts as one extra session round, excluded from the live request count. The TUI run used `ad33d58`, a 10-attempt limit and a script typing approvals after checking the displayed proposal and fixture files. Times cover the original request through the answer, including review and tool work; undo and restart were checked separately. No user projects or transcripts are included.
+
 ## Local verification record
 
 The local check used OpenRattle base `2e4a517` plus these changes. The original `bazel test //:tool_loop_test` stopped at a missing `build/rattle`. For the successful run, a separate checkout of the pinned upstream source (`3237c1496bb7566637d2bacf51c67d8c984d4e56`) used a copy of the installed Linux preview compiler in `rattle/build/rattle`. The kit identifies itself as `0.1.0-preview.2` / `af85f4ed9041`; the compiler reports its own version as unknown. Its SHA-256 was `49a6dd26898f02f8bb9246bb3ecb547da404076d3b396b8555c92532fe9a9c2f`. This is a record of the tested binary, not an independent attestation or a from-source compiler bootstrap.
@@ -80,3 +112,16 @@ With the same tools, `python3 -m unittest discover -s tests -v` passed 25 tests.
 I compared both local Linux packages with the same native gate and a scripted provider. Each case had a fresh project and state, a file containing `before\n` with mode `0640`, one read, a replacement of `before` with `after`, and a callback approving every ordinary review. The old package permitted all four edits to `rattle.toml`, `specs/message.antt`, `specs/tool-loop.antt` and `proofs/Invariants.antt`. The updated package refused all four before approval. Both permitted all four edits to `rattle.toml.example`, `src/message.rt`, `src/tool-loop.rt` and `notes/Invariants.md`. These are deterministic path checks. They cannot revise historical REPL grades or measure model recovery.
 
 The benchmark suite passed 22 tests with the optional tools in [the replay guide](../benchmark/REPLAY.md#check-the-statements-independently). `python3 benchmark/pilot_report.py` reproduced the published task scores and counted overlapping dispatch errors once. The tests cover reuse in another batch, a refused proposal, timeouts, family scores and the task-level sign test. `python3 benchmark/replay.py --check-antt --check-rattle "$RATTLE_KIT"` admitted 244 model declarations with zero holes or rejections and matched 234 native examples. No Rattle or AnTT source changed in this follow-up.
+
+### Full-screen terminal and model adapters
+
+At `ad33d58`, using the compiler override, checker and Bubblewrap above, all three build targets succeeded, `bazel test "${opts[@]}" //:tool_loop_test --test_output=all --nocache_test_results` passed 14 tests and both negative controls were rejected. Core AnTT admitted 17 declarations and replay admitted 244, with zero holes, rejections or assumptions. The native loop matched 234 replay examples. The benchmark suite passed 22 tests. The workspace suite passed 40 tests with no skips. `coverage run --source openrattle_cli -m unittest discover -s tests` and `coverage report --fail-under=80` reported 90% statement coverage with coverage.py 7.10.7. `pyright openrattle_cli tests` (1.1.408) and `ruff check openrattle_cli tests` (0.14.10) reported no errors.
+
+| Regression | Before | After |
+|---|---|---|
+| Provider and session fixtures | Missing search, Responses, Astra and usage handling | [Loopback dialect tests](../tests/test_providers.py) and [session tests](../tests/test_agent.py) passed, including denial of piped approval and preserving undo after a provider failure. |
+| Full-screen review | `--tui` unrecognized | [Terminal tests](../tests/test_tui.py) passed with a scripted provider, real native gate, reviewed edit and undo, resize, paging and explicit plain mode. |
+| Bracketed paste | Newline submitted part of the draft | Multiline paste stayed in one draft. A pasted answer declined review. |
+| Ctrl-C in a real pseudo-terminal | Interrupted read left a second `no input` error; exit 1 | The regression test exited 0 and restored terminal settings on ten consecutive runs. |
+
+The staged archive passed the offline demo and its per-file checksums. A separate seven-request scripted HTTP exercise in a real pseudo-terminal covered queued input, pasted approval, edit and undo, resizing, completion, Ctrl-C and terminal restoration. The portable bundle leaves Bubblewrap to the host; the local installation used the extracted Ubuntu binary above. The terminal, local model service, adapter, Python path filters and test isolation remain outside the proof.
