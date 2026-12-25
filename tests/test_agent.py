@@ -59,6 +59,26 @@ class Fixture(unittest.TestCase):
 
 
 class BoundaryTests(Fixture):
+    def test_literal_search_is_bounded_and_does_not_authorize_edits(self):
+        folder = self.root / "pkg"
+        folder.mkdir()
+        target = folder / "example.py"
+        target.write_text("heading\nneedle.* literal\n")
+        (folder / ".secret").write_text("needle.* hidden\n")
+        (self.root / "binary").write_bytes(b"needle.*\0")
+        (self.root / "link").symlink_to(target)
+        w = Workspace(self.root, None, self.log.append, lambda _: self.fail("approval"))
+        self.assertEqual(w.search(".", "needle.*"), "pkg/example.py:2: needle.* literal")
+        self.assertEqual(w.search("pkg", "nope"), "No matches in visible text files.")
+        self.assertFalse(w.seen)
+        for path, text in (("../", "x"), (".", ""), (".", "a\nb"), (".", "x" * 161)):
+            with self.subTest(path=path, text=text), self.assertRaises(Refused):
+                w.search(path, text)
+        target.write_text("needle\n" * 50)
+        self.assertIn("truncated", w.search("pkg", "needle"))
+        with self.assertRaisesRegex(Refused, "Read this file"):
+            w.edit("pkg/example.py", "heading", "fix")
+
     def test_verification_files_are_readable_but_never_offered_for_approval(self):
         w = Workspace(self.root, None, self.log.append, lambda _: self.fail("asked for permission"))
         for path in ("specs/message.antt", "specs/tool-loop.antt", "proofs/Invariants.antt", "rattle.toml",
@@ -163,6 +183,36 @@ class AgentTests(Fixture):
         self.assertIn("Final banner: Welcome, Jo!", output.getvalue())
         self.assertIn("Replay passed", output.getvalue())
         self.assertEqual(list(self.root.iterdir()), [self.path])
+
+    def test_search_is_gated_and_repeat_pause_tracks_the_query(self):
+        first = response(call("search", path=".", text="Private"))
+        other = response(call("search", path=".", text="fixture"))
+        session = self.session([first, first, other, other, ANSWER])
+        self.assertEqual(session.turn("find"), "answered")
+        self.assertIn("source.txt:1:", self.requests[1][-1]["content"])
+        self.assertEqual(self.state.answered, {2})
+        self.assertEqual(self.session([other] * 4).turn("find"), "paused")
+
+    def test_request_summary_and_recovery_keep_undo_without_replaying_edits(self):
+        edit = response(call("edit", path="a", old="", new="kept"))
+        session = self.session([edit, {}, ANSWER])
+        self.assertEqual(session.turn("edit"), "model_error")
+        self.assertEqual((self.root / "a").read_text(), "kept")
+        self.assertIn("2 model requests", session.status())
+        self.assertIn("1 edit", session.status())
+        self.assertIn("tokens unknown", session.status())
+        self.assertEqual(session.turn("fresh question"), "answered")
+        self.assertEqual(len(self.requests[-1]), 2)
+        self.workspace.undo()
+        self.assertFalse((self.root / "a").exists())
+
+    def test_token_counts_require_complete_usage(self):
+        usage = {"usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}}
+        session = self.session([READ | usage, ANSWER | usage, READ | usage, ANSWER])
+        session.turn("one")
+        self.assertIn("14 tokens", session.status())
+        session.turn("two")
+        self.assertIn("tokens unknown", session.status())
 
     def test_interactive_local_commands_and_offline_startup(self):
         env = {"XDG_STATE_HOME": str(self.folder / "state"), "OPENRATTLE_URL": "http://127.0.0.1:8080"}
@@ -414,7 +464,7 @@ class AgentTests(Fixture):
         self.assertIn("Finished.", run.stdout)
         self.assertFalse((self.root / "x").exists())
         self.assertEqual(len(requests), 2)
-        self.assertEqual({t["function"]["name"] for t in requests[0]["tools"]}, {"list", "read", "edit", "test"})
+        self.assertEqual({t["function"]["name"] for t in requests[0]["tools"]}, {"list", "read", "search", "edit", "test"})
         self.assertIn("Private fixture", requests[1]["messages"][-2]["content"])
         result = subprocess.run([ROOT / "openrattle", "--check"], cwd=self.root, env=env,
                                 capture_output=True, text=True, check=True, timeout=10)
