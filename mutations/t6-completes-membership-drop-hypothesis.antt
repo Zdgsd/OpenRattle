@@ -1,0 +1,35 @@
+-- Mutation T6 (STRENGTHENING, false): the contains hypothesis dropped from
+-- completes_membership. The claim now holds for every pending list, which
+-- is false when the id is not pending (the list does not shrink). antt must
+-- reject: the nil case is exactly where the missing hypothesis bites.
+from RattleGenerated.Prelude use Bool, List, [], ◌++◌, ◌∷◌, cond, eqb, false, true, leb
+from Rattle.agent.types use ToolCall
+from native.List use length
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, suc
+from std.Path use ◌≡◌, ◌∙◌, ap, refl
+from native.Bool use eqb-eq-true_iff
+
+pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same (_ ∷ _) [] = false
+same [] (_ ∷ _) = false
+same (x ∷ xs) (y ∷ ys) = cond (eqb x y) (same xs ys) false
+
+pub remove_first : List ℕ → List (List ℕ) → List (List ℕ)
+remove_first id [] = []
+remove_first id (head ∷ rest) =
+  cond (same id head) rest (head ∷ remove_first id rest)
+
+pub contains : List ℕ → List (List ℕ) → Bool
+contains _ [] = false
+contains id (head ∷ rest) = cond (same id head) true (contains id rest)
+
+pub completes_membership : (id : List ℕ) → (pending : List (List ℕ)) →
+  length (remove_first id pending) + 1 ≡ length pending
+completes_membership id [] = grind
+completes_membership id (head ∷ rest) =
+  go (same id head) refl (λ k. completes_membership id rest k)
+  where
+    go : (b : Bool) → same id head ≡ b → ((k : Bool) → length (remove_first id rest) + 1 ≡ length rest) → length (cond b rest (head ∷ remove_first id rest)) + 1 ≡ suc (length rest)
+    go true e rec = omega
+    go false e rec = omega (rec true)
