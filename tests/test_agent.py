@@ -35,6 +35,8 @@ READ = response(call(path="source.txt"))
 
 
 class Fixture(unittest.TestCase):
+    workspace: Workspace
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -199,14 +201,15 @@ class AgentTests(Fixture):
     def test_protected_edit_returns_feedback_and_valid_edit_still_works(self):
         manifest = self.root / "rattle.toml"
         manifest.write_text("proved = false\n")
-        self.workspace.confirm = Mock(return_value=True)
+        approve = Mock(return_value=True)
+        self.workspace.confirm = approve
         blocked = response(call("edit", path="rattle.toml", old="false", new="true"))
         allowed = response(call("edit", path="rattle.toml.example", old="", new="example"))
         session = self.session([response(call(path="rattle.toml")), blocked, allowed, ANSWER])
         self.assertEqual(session.turn("prepare an example"), "answered")
         self.assertIn("read-only", self.requests[2][-1]["content"])
         self.assertEqual(manifest.read_bytes(), b"proved = false\n")
-        self.workspace.confirm.assert_called_once()
+        approve.assert_called_once()
         self.assertEqual((self.root / "rattle.toml.example").read_text(), "example")
         self.workspace.undo()
         self.assertFalse((self.root / "rattle.toml.example").exists())
@@ -393,7 +396,7 @@ class AgentTests(Fixture):
                 self.end_headers()
                 self.wfile.write(raw)
 
-            def log_message(self, *_):
+            def log_message(self, format, *_):
                 pass
 
         with HTTPServer(("127.0.0.1", 0), Server) as server:

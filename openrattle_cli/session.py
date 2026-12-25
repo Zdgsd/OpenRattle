@@ -115,6 +115,8 @@ class Session:
                 else:
                     result, observation = LABEL[verdict], None
                     self.tell(f"Skipped · {result}")
+                    if verdict in ("duplicate", "empty_id"):
+                        result += ". This call was skipped. Check existing results and use a fresh ID only for missing work."
                 observations.append(observation)
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
 

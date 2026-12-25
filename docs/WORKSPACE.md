@@ -29,6 +29,12 @@ Start with a request such as `Read greeting.py, change the welcome text, and run
 
 Declining an edit or test stops the request. Piped input cannot approve either. Ctrl-C interrupts the foreground request; completed edits stay on disk. `--budget N` or `OPENRATTLE_BUDGET` sets the number of attempted calls **per request**, default 24, range 1–64. Every refusal costs an attempt. The first over-limit call and the rest of its batch are skipped. Budget exhaustion and a read pause stop the turn without another model request. Incomplete turns are omitted from chat history.
 
+### Files the agent can read but cannot change
+
+OpenRattle keeps verification inputs read-only, even if you normally approve every diff. This covers `specs/`, `proofs/` and `negative-control/` directories, `*.antt`, `rattle.toml`, `antt-project.json`, `BUILD.bazel`, `MODULE.bazel` and `tools/check-specs.sh` at any depth, ignoring case. Create, replace and undo share the same check. Make intentional changes to these files yourself outside the agent. Hidden paths such as `.github/` remain inaccessible.
+
+The Python workspace checks names relative to the project root. It cannot recognize every acceptance rule (for example, a contract embedded in source or an ordinary Python test). Keep independent graders outside the project. The older benchmark REPL has its own unrestricted shell and does not use this check.
+
 ### Local commands
 
 | Command | Effect |

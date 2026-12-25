@@ -3,12 +3,15 @@ import difflib
 import os
 import secrets
 import stat
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 
 MAX_FILE = 64 * 1024
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 IGNORED = {"node_modules", "__pycache__", "venv", "id_rsa", "id_ed25519", "credentials.json"}
+READ_ONLY_DIRS = {"specs", "proofs", "negative-control"}
+READ_ONLY_FILES = {"rattle.toml", "antt-project.json", "build.bazel", "module.bazel"}
 
 
 class Refused(Exception):
@@ -84,7 +87,7 @@ def snapshot(parent, name):
 
 
 class Workspace:
-    def __init__(self, root, policy, tell, confirm):
+    def __init__(self, root, policy, tell, confirm: Callable[[str], bool]):
         self.root = root
         self.identity = root.stat()
         self.policy = policy
@@ -176,13 +179,20 @@ class Workspace:
         raise Refused("File changed. Read it again and prepare a new proposal.")
 
     def _review(self, change):
+        # Creation, replacement and undo all pass here. Ordinary diff approval
+        # cannot grant permission to rewrite the verification inputs.
+        *folders, name = parts(change.path)
+        leaf = name.casefold()
+        if (any(folder.casefold() in READ_ONLY_DIRS for folder in folders)
+                or leaf in READ_ONLY_FILES or leaf.endswith(".antt")
+                or (folders and folders[-1].casefold() == "tools" and leaf == "check-specs.sh")):
+            raise Refused("This verification file is read-only. Leave it unchanged and explain the constraint.")
         if self.load(change.path) != change.before:
             self._conflict(change, False)
         self.tell(change.preview())
         if not self.confirm("Apply this exact change?"):
             self.policy.may_apply(False, True)
             raise Declined("Change declined. Request stopped.")
-        *folders, name = parts(change.path)
         with self.directory(folders) as parent:
             try:
                 current = snapshot(parent, name)
