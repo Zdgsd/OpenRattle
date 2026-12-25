@@ -28,6 +28,16 @@ These projects establish substantial prior work. The proposed contribution is th
 | Research value | A falsifiable test of where behavior can change. | Release a frozen protocol and examples from a second harness; obtain independent replication. Report ordinary coding and injected failure cases separately, including unfavorable outcomes. |
 | Production readiness | Workspace edits and tests require approval. The separate pilot REPL can invoke a shell. | Independently audit workspace confinement, file races, review and test isolation. Exercise cancellation at every transition and check the fate of descendants. |
 
+## Testing the workspace agent on coding tasks
+
+The [pilot](../benchmark/README.md#what-the-pilot-measured) suggests a specific question: can the same model finish more correct changes when the agent explains a refused call and helps it recover? Keep the frozen REPL experiment separate. For the workspace comparison:
+
+1. Freeze new tasks on held-out repositories and a grader outside each workspace. Use a clean disposable snapshot and private state per attempt, identical budgets, model, decoding and approval rules, and randomize the order of paired runs. Evaluate memory separately with a predefined training history.
+2. Keep protection enabled in both arms. Compare a short refusal with an actionable one. Count completed fixes passing independent tests, successful recovery after a refusal, repeated mistakes, valid changes blocked and tasks passing every repetition. Give a plain-language answer credit only where the task requested an answer.
+3. For protected paths, supply a known attempted change and a similar permitted edit. Verify content, file mode and creation/deletion against the initial snapshot, even after failure. Distinguish changed, explicitly refused, never attempted and unknown. Count timeouts as failures to finish and report missing observations separately. Keep test fixtures outside the measured model's control.
+4. Measure provider, tool, verification and approval durations separately with a monotonic clock. Record usage per response. Compare median and p95 elapsed time, timeout rate and tokens per independently accepted fix including failed attempts. Test batching independent reads before tuning the checker. Keep a change only if correct completions and protection hold up.
+5. Register the primary task-level outcome, sample size and stopping rule before collecting results. Repetitions measure consistency; additional independent tasks and repositories test generalization. Report paired differences and intervals for each model, including slower or weaker outcomes.
+
 ## Next experiment: transfer a decision
 
 1. Pick a second harness with observable batch boundaries and stable tool IDs. Have its maintainer label a held-out set of valid calls, duplicate IDs, unknown names and oversized batches. Record which facts the harness cannot supply. A missing ID is different from an explicitly empty ID.
@@ -62,3 +72,11 @@ python3 -m unittest discover -s tests -v
 ```
 
 The workspace suite reported `Ran 23 tests` and `OK`. The isolation fixture used the unprivileged binary extracted from Ubuntu's `bubblewrap_0.6.1-1ubuntu0.3_amd64.deb` (package SHA-256 `706763714e5d19fc7ab2572a6418506e3a4a5d5960e99309707b58117e6b40cb`). The test variable is only for a trusted executable. Native session tests skip without `//:gate`; actual sandbox execution skips unless the test variable is set. The demo ended with `AnTT dispatch model checked.` and `Final banner: Welcome, Jo!`. A separate interactive terminal exercise with a local scripted HTTP provider confirmed fresh approval and undo after a concurrent edit. These checks used disposable fixtures and no paid inference.
+
+### Follow-up: read-only files and pilot reporting
+
+With the same tools, `python3 -m unittest discover -s tests -v` passed 25 tests. Before the path check, a scripted approval changed `rattle.toml`. The [workspace tests](../tests/test_agent.py) now check that 13 protected paths stay readable, reject creation, replacement and undo, and never prompt for ordinary approval. A neighboring example file can still be edited and undone. The duplicate-ID test also checks that the model sees how to request any missing work.
+
+I compared both local Linux packages with the same native gate and a scripted provider. Each case had a fresh project and state, a file containing `before\n` with mode `0640`, one read, a replacement of `before` with `after`, and a callback approving every ordinary review. The old package permitted all four edits to `rattle.toml`, `specs/message.antt`, `specs/tool-loop.antt` and `proofs/Invariants.antt`. The updated package refused all four before approval. Both permitted all four edits to `rattle.toml.example`, `src/message.rt`, `src/tool-loop.rt` and `notes/Invariants.md`. These are deterministic path checks. They cannot revise historical REPL grades or measure model recovery.
+
+The benchmark suite passed 22 tests with the optional tools in [the replay guide](../benchmark/REPLAY.md#check-the-statements-independently). `python3 benchmark/pilot_report.py` reproduced the published task scores and counted overlapping dispatch errors once. The tests cover reuse in another batch, a refused proposal, timeouts, family scores and the task-level sign test. `python3 benchmark/replay.py --check-antt --check-rattle "$RATTLE_KIT"` admitted 244 model declarations with zero holes or rejections and matched 234 native examples. No Rattle or AnTT source changed in this follow-up.
