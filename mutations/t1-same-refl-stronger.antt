@@ -1,0 +1,18 @@
+-- Mutation T1 (STRENGTHENING, false): the reviewer's probe. same-refl now
+-- claims any two lists are equal, not merely identical ones. False:
+-- same [0] [1] computes to false. antt must reject.
+from RattleGenerated.Prelude use Bool, List, [], ◌++◌, ◌∷◌, cond, eqb, false, true, leb
+from Rattle.agent.types use ToolCall
+from native.List use length
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, suc
+from std.Path use ◌≡◌, ◌∙◌, ap, refl
+from native.Bool use eqb-eq-true_iff
+
+pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same (_ ∷ _) [] = false
+same [] (_ ∷ _) = false
+same (x ∷ xs) (y ∷ ys) = cond (eqb x y) (same xs ys) false
+
+pub same-refl-stronger : (x y : List ℕ) → same x y ≡ true
+same-refl-stronger x y = refl

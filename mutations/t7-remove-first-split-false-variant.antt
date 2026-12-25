@@ -1,0 +1,36 @@
+-- Mutation T7 (FALSE VARIANT): the conclusion weakened to claim the removed
+-- entry stays in place: remove_first id (xs ++ id ∷ ys) ≡ xs ++ id ∷ ys.
+-- False: the matched entry is gone, so the result is xs ++ ys. antt must
+-- reject: the nil case computes ys ≡ id ∷ ys.
+from RattleGenerated.Prelude use Bool, List, [], ◌++◌, ◌∷◌, cond, eqb, false, true, leb
+from Rattle.agent.types use ToolCall
+from native.List use length
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, suc
+from std.Path use ◌≡◌, ◌∙◌, ap, refl
+from native.Bool use eqb-eq-true_iff
+
+pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same (_ ∷ _) [] = false
+same [] (_ ∷ _) = false
+same (x ∷ xs) (y ∷ ys) = cond (eqb x y) (same xs ys) false
+
+pub remove_first : List ℕ → List (List ℕ) → List (List ℕ)
+remove_first id [] = []
+remove_first id (head ∷ rest) =
+  cond (same id head) rest (head ∷ remove_first id rest)
+
+pub contains : List ℕ → List (List ℕ) → Bool
+contains _ [] = false
+contains id (head ∷ rest) = cond (same id head) true (contains id rest)
+
+pub remove_first_split : (id : List ℕ) → (xs ys : List (List ℕ)) →
+  contains id xs ≡ false →
+  remove_first id (xs ++ (id ∷ ys)) ≡ xs ++ (id ∷ ys)
+remove_first_split id [] ys h = grind
+remove_first_split id (x ∷ xs') ys h =
+  go (same id x) refl (λ k. remove_first_split id xs' ys k)
+  where
+    go : (b : Bool) → same id x ≡ b → ((k : contains id xs' ≡ false) → remove_first id (xs' ++ id ∷ ys) ≡ xs' ++ (id ∷ ys)) → cond b (xs' ++ id ∷ ys) (x ∷ remove_first id (xs' ++ id ∷ ys)) ≡ x ∷ (xs' ++ id ∷ ys)
+    go true e rec = grind (rw e at h)
+    go false e rec = ap (λ y. x ∷ y) (rec (rw e at h))

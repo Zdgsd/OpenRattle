@@ -4,10 +4,15 @@
 //! The tool loop's negative tests: one per transition-table row
 //! (docs/TOOL-LOOP-TRANSITIONS.md). Each test pins one invariant of the
 //! state machine — break the invariant in src/tool_loop.rt and its test
-//! fails. They are deterministic: no network, no model, no child process,
-//! so they run anywhere the crate builds. The model-dependent behaviour
-//! (the batch cut, the answer path) is the benchmark harness's job
-//! (benchmark/), not this file's.
+//! fails. They are deterministic: no network, no model, so they run
+//! anywhere the crate builds. The two spawn tests at the end are the
+//! exception: one child process each, deterministic because the poll
+//! happens before the child can finish (P1) or the signal's effect is
+//! polled until it lands (P2). The model-dependent behaviour (the batch
+//! cut, the answer path) is the benchmark harness's job (benchmark/), not
+//! this file's. The B7 block at the end pins the safe-deduplication
+//! verdicts (Replay/Conflict), one test per B7 row of the transition
+//! table.
 
 use crate::provider::{Call, Host, Settings};
 use crate::session::{self, Control, Runtime, TurnEnd};
@@ -156,6 +161,46 @@ fn stale_result_refused() {
     assert!(l.pending.len() == 0);
 }
 
+/// B7 — a completed call is cached: a repeat with the SAME arguments
+/// replays the recorded result instead of re-running. This is what ends
+/// the duplicate-refusal loop: the model reads its answer, not a refusal.
+/// Break the cache check in `turn` and this fails (the repeat would come
+/// back `Duplicate` or `Run` instead of `Replay`).
+#[test]
+fn completed_call_replays_same_arguments() {
+    let mut l = Loop::new(tools(), 4);
+    l.turn("c1", "run", "echo hi");                      // Run, c1 pending
+    l.record("c1", "echo hi", "[result c1]");            // cache the result
+    l.complete("c1");                                    // done: leave pending
+    match l.turn("c1", "run", "echo hi") {
+        Verdict::Replay { id, result } => {
+            assert!(id == "c1");
+            assert!(result == "[result c1]");
+        }
+        _ => assert!(false),
+    }
+    // A replay is a cache hit: it must not re-append a pending entry.
+    assert!(l.pending.len() == 0);
+}
+
+/// B7 — an id reused with DIFFERENT arguments is a conflict, not a
+/// replay: the model asked for a new call under a completed id, which the
+/// loop reports as a client error rather than silently replaying the old
+/// result. Break the argument comparison in `turn` and this fails (it
+/// would replay instead of conflicting).
+#[test]
+fn completed_call_with_new_arguments_conflicts() {
+    let mut l = Loop::new(tools(), 4);
+    l.turn("c1", "run", "echo hi");
+    l.record("c1", "echo hi", "[result c1]");
+    l.complete("c1");
+    match l.turn("c1", "run", "echo bye") {
+        Verdict::Conflict { id } => assert!(id == "c1"),
+        _ => assert!(false),
+    }
+    assert!(l.pending.len() == 0);
+}
+
 /// A2 — the enforcement boundary is visible: with budget 1, one turn is
 /// served and `over_budget` holds; the session then stops the batch instead
 /// of calling `turn` again, because `turn`'s requires (spent < budget) no
@@ -232,6 +277,294 @@ fn conventional_arm_constructs() {
     }
     match r.end {
         Some(TurnEnd::Failure) => {}
+        _ => assert!(false),
+    }
+}
+
+/// P1 — a running child answers `None` to a non-blocking poll: `sleep 5`
+/// cannot have ended in the instant between spawn and poll, so WNOHANG
+/// says 0 and poll says None. Break poll by dropping the WNOHANG flag and
+/// this test blocks instead of answering.
+#[test]
+fn poll_running_child_is_none() {
+    let mut arguments: Vec<&str> = Vec::new();
+    arguments.push("5");
+    let mut child = match spawn::spawn("sleep", arguments.as_slice()) {
+        Ok(child) => child,
+        Err(_) => panic!("spawn failed"),
+    };
+    match child.poll() {
+        Ok(None) => {}
+        _ => assert!(false),
+    }
+}
+
+/// P2 — cancel ends a running child: SIGTERM lands, and a poll collects
+/// the child as 128 + 15 = 143, the shell's signal encoding. The loop is
+/// bounded because the signal may take an instant to land; a child that
+/// ignored SIGTERM would spin out the bound and fail the final assert.
+#[test]
+fn cancel_ends_child_with_signal_code() {
+    let mut arguments: Vec<&str> = Vec::new();
+    arguments.push("30");
+    let mut child = match spawn::spawn("sleep", arguments.as_slice()) {
+        Ok(child) => child,
+        Err(_) => panic!("spawn failed"),
+    };
+    match child.cancel() {
+        Ok(()) => {}
+        Err(_) => assert!(false),
+    }
+    let mut attempts = 0;
+    let mut code: u32 = 0;
+    let mut collected = false;
+    while attempts < 1_000_000 {
+        match child.poll() {
+            Ok(Some(outcome)) => {
+                code = outcome.code;
+                collected = true;
+                break;
+            }
+            Ok(None) => {
+                attempts = attempts + 1;
+            }
+            Err(_) => assert!(false),
+        }
+    }
+    assert!(collected);
+    assert!(code == 143);
+}
+
+/// Q1 — a call the policy does not record is refused: default-deny at the
+/// registration level. The loop's registry knows `run`, but the policy's
+/// registry is empty, so authorize says `Unregistered` and the call does
+/// not run. The two records fail independently: break authorize by
+/// defaulting to Allow and this fails.
+#[test]
+fn policy_unregistered_refused() {
+    let p = Policy::new(Vec::new(), Vec::new(), Vec::new(), Vec::new(), String::from("."));
+    match p.authorize("run", "sh", "echo hi", ".") {
+        Decision::Unregistered => {}
+        _ => assert!(false),
+    }
+}
+
+/// Q2 — an ungranted capability is denied, and the denial names it: the
+/// model reads "denied: shell" and can recover. Break is_granted to grant
+/// everything and this fails.
+#[test]
+fn policy_denied_capability_named() {
+    let mut registry: Vec<Needs> = Vec::new();
+    let mut caps: Vec<Capability> = Vec::new();
+    caps.push(Capability::Shell);
+    registry.push(Needs { name: String::from("run"), capabilities: caps });
+    let p = Policy::new(registry, Vec::new(), Vec::new(), Vec::new(), String::from("."));
+    match p.authorize("run", "sh", "echo hi", ".") {
+        Decision::Denied { capability } => assert!(capability.name() == "shell"),
+        _ => assert!(false),
+    }
+}
+
+/// Q3 — approval binding and expiry. A high-impact call runs on an
+/// approval matching the exact triple; an edited argument is a different
+/// call (`NeedsApproval`); `use_approval` spends one use, and an approval
+/// at 0 is expired: the next identical call is `NeedsApproval` again.
+#[test]
+fn policy_approval_binding_and_expiry() {
+    let mut registry: Vec<Needs> = Vec::new();
+    let mut caps: Vec<Capability> = Vec::new();
+    caps.push(Capability::Write);
+    registry.push(Needs { name: String::from("write"), capabilities: caps });
+    let mut granted: Vec<Capability> = Vec::new();
+    granted.push(Capability::Write);
+    let mut approvals: Vec<Approval> = Vec::new();
+    approvals.push(Approval { command: String::from("write"), arguments: String::from("a.txt"), cwd: String::from("."), remaining: 1 });
+    let mut p = Policy::new(registry, granted, approvals, Vec::new(), String::from("."));
+    match p.authorize("write", "write", "a.txt", ".") {
+        Decision::Allow => {}
+        _ => assert!(false),
+    }
+    // An edited argument is a different call: no approval on file.
+    match p.authorize("write", "write", "b.txt", ".") {
+        Decision::NeedsApproval => {}
+        _ => assert!(false),
+    }
+    // Spend the single use: remaining drops to 0, the approval expires.
+    assert!(p.use_approval("write", "a.txt", ".") == true);
+    assert!(p.approvals[0].remaining == 0);
+    match p.authorize("write", "write", "a.txt", ".") {
+        Decision::NeedsApproval => {}
+        _ => assert!(false),
+    }
+}
+
+/// Q4 — workspace confinement: canonicalization resolves symlinks and
+/// `..` traversals before the check, so a path that leaves the workspace
+/// is refused even when it starts inside it by name. A path that does not
+/// exist canonicalizes to an error and is refused. This test does IO
+/// (canonicalize), so it carries the io clauses.
+#[test]
+fn policy_contains_confines_workspace()
+    requires io { [] ≡ io.old }
+    always io { ⊤ }
+{
+    let mut registry: Vec<Needs> = Vec::new();
+    let mut caps: Vec<Capability> = Vec::new();
+    caps.push(Capability::Read);
+    registry.push(Needs { name: String::from("read"), capabilities: caps });
+    let mut granted: Vec<Capability> = Vec::new();
+    granted.push(Capability::Read);
+    let p = Policy::new(registry, granted, Vec::new(), Vec::new(), String::from("/tmp"));
+    assert!(p.contains("/tmp") == true);
+    assert!(p.contains("/etc/passwd") == false);
+    assert!(p.contains("/tmp/../etc/passwd") == false);
+    assert!(p.contains("/nonexistent/path") == false);
+}
+
+/// Q5 — env filtering: an allowlisted name passes, an unlisted one does
+/// not, and every variable `child_env` keeps is allowlisted. This test
+/// does IO (`env::vars`), so it carries the io clauses.
+#[test]
+fn policy_env_allowlist_filters()
+    requires io { [] ≡ io.old }
+    always io { ⊤ }
+{
+    let mut env: Vec<String> = Vec::new();
+    env.push(String::from("PATH"));
+    let p = Policy::new(Vec::new(), Vec::new(), Vec::new(), env, String::from("."));
+    assert!(p.passes("PATH") == true);
+    assert!(p.passes("SECRET_TOKEN") == false);
+    let kept = p.child_env();
+    assert!(kept.len() >= 1);
+    let mut index = 0;
+    while index < kept.len() {
+        assert!(p.passes(kept[index].0.as_str()) == true);
+        index += 1;
+    }
+}
+
+/// Q6 — the default policy's standing approval: a `run` call (Shell,
+/// high-impact) is `Allow` under the standing `"*"` approval, and a tool
+/// the default policy does not register is `Unregistered`. This pins the
+/// shape the REPL runs on.
+#[test]
+fn default_policy_standing_approval() {
+    let p = session::default_policy();
+    match p.authorize("run", "sh", "any script at all", ".") {
+        Decision::Allow => {}
+        _ => assert!(false),
+    }
+    match p.authorize("nope", "sh", "echo hi", ".") {
+        Decision::Unregistered => {}
+        _ => assert!(false),
+    }
+}
+
+// B7 — safe deduplication: the verdicts `turn` answers for a cached id.
+// One test per B7 row of docs/TOOL-LOOP-TRANSITIONS.md. These pin the end
+// of the duplicate-refusal loop: a repeat of a recorded call replays its
+// result instead of being refused, so the model's repeat is served.
+
+/// B7-A5 — a recorded call repeats: the same id with the same arguments
+/// replays the recorded result instead of re-running or refusing. The
+/// repeat still spends a turn (turn's `ensures`), and nothing goes
+/// pending — a replay is an answer, not a new execution. Break it (skip
+/// the cache check, or push pending on Replay) and this fails.
+#[test]
+fn dedup_same_args_replays_result() {
+    let mut l = Loop::new(tools(), 4);
+    match l.turn("c1", "run", "echo one") {
+        Verdict::Run { .. } => {}
+        _ => assert!(false),
+    }
+    assert!(l.complete("c1") == true);
+    l.record("c1", "echo one", "the result");
+    match l.turn("c1", "run", "echo one") {
+        Verdict::Replay { id, result } => {
+            assert!(id == "c1");
+            assert!(result == "the result");
+        }
+        _ => assert!(false),
+    }
+    assert!(l.pending.len() == 0);
+    assert!(l.spent == 2);
+}
+
+/// B7-R5 — a recorded call repeats with different arguments: the repeat
+/// is a client error (`Conflict`), not a re-run. The cache answers from
+/// what was recorded; the conflicting repeat costs its turn and goes
+/// nowhere. Break it (re-run instead of refusing) and this fails.
+#[test]
+fn dedup_conflict_args_refused() {
+    let mut l = Loop::new(tools(), 4);
+    l.turn("c1", "run", "echo one");
+    assert!(l.complete("c1") == true);
+    l.record("c1", "echo one", "the result");
+    match l.turn("c1", "run", "echo two") {
+        Verdict::Conflict { id } => assert!(id == "c1"),
+        _ => assert!(false),
+    }
+    assert!(l.pending.len() == 0);
+    assert!(l.spent == 2);
+}
+
+/// B7-recovery — a failed execution is not cached as success: the session
+/// records only successful results, so a repeat after a failure is served
+/// again (`Run`), not replayed. A retry is allowed where it is owed.
+/// Break it (record failures too) and the retry replays the failure.
+#[test]
+fn dedup_failure_not_cached_retry_runs() {
+    let mut l = Loop::new(tools(), 4);
+    match l.turn("c1", "run", "echo one") {
+        Verdict::Run { .. } => {}
+        _ => assert!(false),
+    }
+    // The execution failed: `complete` lands, `record` does not.
+    assert!(l.complete("c1") == true);
+    match l.turn("c1", "run", "echo one") {
+        Verdict::Run { .. } => {}
+        _ => assert!(false),
+    }
+    assert!(l.pending.len() == 1);
+}
+
+/// B7-order — the pending check precedes the cache check: a call that is
+/// still in flight answers `Duplicate` (its result has not landed to be
+/// replayed), and only after completion + record does the same repeat
+/// answer `Replay`. This is the concurrent-identical-request semantics:
+/// the first request serves, the repeat waits, the next repeat replays.
+/// Break the order (cache first) and the in-flight repeat replays a
+/// result that does not exist yet.
+#[test]
+fn dedup_pending_precedes_cache() {
+    let mut l = Loop::new(tools(), 4);
+    l.turn("c1", "run", "echo one");
+    match l.turn("c1", "run", "echo one") {
+        Verdict::Duplicate { id } => assert!(id == "c1"),
+        _ => assert!(false),
+    }
+    assert!(l.complete("c1") == true);
+    l.record("c1", "echo one", "the result");
+    match l.turn("c1", "run", "echo one") {
+        Verdict::Replay { result, .. } => assert!(result == "the result"),
+        _ => assert!(false),
+    }
+    assert!(l.spent == 3);
+}
+
+/// B7-scope — the cache is per loop: a second `Loop` does not see the
+/// first loop's recorded results, so a repeat in a fresh session is
+/// served, not replayed from another session's cache. Break it (a global
+/// or shared cache) and this fails.
+#[test]
+fn dedup_cache_scope_is_per_loop() {
+    let mut l1 = Loop::new(tools(), 4);
+    l1.turn("c1", "run", "echo one");
+    assert!(l1.complete("c1") == true);
+    l1.record("c1", "echo one", "the result");
+    let mut l2 = Loop::new(tools(), 4);
+    match l2.turn("c1", "run", "echo one") {
+        Verdict::Run { .. } => {}
         _ => assert!(false),
     }
 }

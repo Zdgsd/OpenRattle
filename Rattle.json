@@ -1,0 +1,18 @@
+{
+  "name": "openrattle",
+  "version": "0.1.0",
+  "crates": {
+    "main": {
+      "path": ".",
+      "deps": ["agent", "std"]
+    },
+    "agent": {
+      "path": ".",
+      "deps": ["json", "std"]
+    },
+    "json": {
+      "path": "/home/ubuntu/.cache/rattle-agent-src/rattle-json",
+      "deps": ["std"]
+    }
+  }
+}
