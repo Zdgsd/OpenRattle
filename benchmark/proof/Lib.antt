@@ -1,0 +1,88 @@
+-- Copyright 2026
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Projection of the two pilot dispatch policies, prior to tool execution.
+-- A step records (start of batch, opaque ID, registered). Zero is the empty
+-- ID. Only equality of nonempty IDs within a batch matters. No tool output,
+-- commands, or model text enter the statement.
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌≤◌
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌, refl
+
+abbrev Step : Type 0
+Step = Bool × ℕ × Bool
+
+data Gate : Type 0 where
+  cut : Gate
+  empty : Gate
+  duplicate : Gate
+
+data Comparison : Type 0 where
+  agree : Comparison
+  -- Zero-based call index, controlled reason, would conventional dispatch?
+  change : ℕ → Gate → Bool → Comparison
+
+abbrev pending : ℕ → List ℕ → Bool
+pending _ [] = false
+pending key (x ∷ xs) = cond (eqb key x) true (pending key xs)
+
+-- On the common prefix, both policies dispatch exactly the registered
+-- calls. Controlled spends a unit even on unknown names. As soon as a
+-- gate disagrees with registry lookup we stop, leaving the suffix opaque.
+abbrev first : ℕ → ℕ → List ℕ → List Step → Comparison
+first _ _ _ [] = agree
+first zero spent _ (s ∷ _) = change spent cut s.2
+first (suc left) spent prior (s ∷ rest) =
+  let ids = cond s.0 [] prior in
+  cond (eqb s.1 0) (change spent empty s.2)
+    (cond (pending s.1 ids) (change spent duplicate s.2)
+      (first left (suc spent) (cond s.2 (s.1 ∷ ids) ids) rest))
+
+-- If no gate differed, every input consumed a unit. An identity refusal
+-- consumes the final unit too, whereas a cut happens before spending it.
+abbrev needed : ℕ → Comparison → ℕ
+needed end agree = end
+needed _ (change n cut _) = n
+needed _ (change n empty _) = suc n
+needed _ (change n duplicate _) = suc n
+
+-- No smaller budget could have produced the reported comparison. For a
+-- cut we can say more: the observed position pins the budget exactly.
+abbrev fits : ℕ → ℕ → Comparison → Type 0
+fits end cap result = (needed end result ≤ cap) ×
+  ((n : ℕ) → (known : Bool) → result ≡ change n cut known → n ≡ cap)
+
+bound : (xs : List Step) → (left spent : ℕ) → (prior : List ℕ) →
+  fits (spent + length xs) (spent + left) (first left spent prior xs)
+bound [] left spent prior = (omega, λ n known h. grind h)
+bound (s ∷ rest) zero spent prior = (omega, λ n known h. grind h)
+bound (s ∷ rest) (suc left) spent prior =
+  let ids = cond s.0 [] prior in
+  go (eqb s.1 0) (pending s.1 ids)
+    (first left (suc spent) (cond s.2 (s.1 ∷ ids) ids) rest)
+    (bound rest left (suc spent) (cond s.2 (s.1 ∷ ids) ids))
+  where
+    go : (blank seen : Bool) → (r : Comparison) →
+      fits (suc spent + length rest) (suc spent + left) r →
+      fits (spent + length (s ∷ rest)) (spent + suc left)
+        (cond blank (change spent empty s.2) (cond seen (change spent duplicate s.2) r))
+    go true _ _ _ = (omega, λ n known h. grind h)
+    go false true _ _ = (omega, λ n known h. grind h)
+    go false false r ih = rw (show_end, show_cap) ih
+      where
+        show_end : spent + length (s ∷ rest) ≡ suc spent + length rest
+        show_end = omega
+        show_cap : spent + suc left ≡ suc spent + left
+        show_cap = omega
+
+-- The observed input ends here. No continuation can change this verdict.
+duplicate_example : (tail : List Step) →
+  first 2 0 [] ((true, 1, true) ∷ (false, 1, true) ∷ tail) ≡ change 1 duplicate true
+duplicate_example tail = refl
+
+-- One field changed: a fresh ID makes both decisions agree on this prefix.
+contrast_example : first 2 0 [] [ (true, 1, true), (false, 2, true) ] ≡ agree
+contrast_example = refl

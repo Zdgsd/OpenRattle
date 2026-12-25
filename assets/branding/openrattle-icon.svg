@@ -1,25 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
-  <title id="title">OpenRattle icon</title>
-  <desc id="desc">A rounded R-shaped ribbon with a terminal chevron and three rattle marks, in violet and orange.</desc>
-  <defs>
-    <linearGradient id="ribbon" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#8B28FF"/>
-      <stop offset="0.48" stop-color="#C45AF0"/>
-      <stop offset="1" stop-color="#FF8A18"/>
-    </linearGradient>
-    <linearGradient id="signal" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#C56AFB"/>
-      <stop offset="1" stop-color="#FF9A24"/>
-    </linearGradient>
-  </defs>
-  <g fill="none" stroke="url(#ribbon)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M19 24H54C75 24 78 39 78 43C78 54 70 60 55 60H44C35 60 30 66 25 73L18 83"/>
-    <path d="M55 60L75 83"/>
-  </g>
-  <path d="M34 34L47 42L34 50" fill="none" stroke="url(#signal)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-  <g fill="#FF8A18">
-    <rect x="84" y="67" width="16" height="7" rx="3.5" transform="rotate(30 84 67)"/>
-    <rect x="88" y="78" width="16" height="7" rx="3.5" transform="rotate(30 88 78)"/>
-    <rect x="91" y="89" width="13" height="7" rx="3.5" transform="rotate(30 91 89)"/>
-  </g>
+  <title id="title">OpenRattle mark</title>
+  <desc id="desc">A geometric ivory R with a dark gear cutout and an orange execution arrow.</desc>
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="#101112"/>
+  <path d="M25 106V22H64C87 22 101 35 101 55C101 70 92 80 75 83L108 106H80L52 84H48V106Z" fill="#F2EEE6"/>
+  <path d="M64 29
+    L69 31 L73 27 L78 30 L78 35 L84 37 L88 34 L92 39 L90 44
+    L94 49 L99 49 L100 55 L96 58 L96 64 L101 68 L98 74 L92 73
+    L88 78 L90 83 L85 87 L80 84 L74 87 L73 93 L67 94 L64 89
+    L58 88 L54 92 L49 88 L51 82 L47 78 L41 79 L38 73 L42 69
+    L40 63 L34 61 L35 55 L41 53 L43 47 L39 42 L44 37 L49 40
+    L55 36 L55 31 L61 29Z" fill="#101112"/>
+  <circle cx="67" cy="61" r="8.5" fill="#FF6B1A"/>
+  <path d="M63 79L91 105" fill="none" stroke="#FF6B1A" stroke-width="10" stroke-linecap="square"/>
+  <path d="M85 105H108V82" fill="none" stroke="#FF6B1A" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/>
 </svg>

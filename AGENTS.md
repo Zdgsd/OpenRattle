@@ -6,11 +6,11 @@ Read README.md, ROADMAP.md, STRATEGY.md and CONTRIBUTING.md before changing code
 
 OpenRattle is an independent coding-agent experiment built with Rattle. It is not an official OpenCode port and is not affiliated with OpenCode, Anthropic or the Open Rattle community fork at openrattleorg/rattle.
 
-The terminal prototype runs against an OpenAI-compatible endpoint and currently offers run and read tools. run invokes sh -c under the user's permissions. There is no complete OS sandbox or human approval gate.
+The workspace terminal (`./openrattle`, `openrattle_cli/`, `//:gate`) uses structured tools, native dispatch, explicit change/test review and local decision replay. See docs/WORKSPACE.md for the trust boundary. The separate benchmark REPL offers run and read. Its run invokes sh -c under the user's permissions with no sandbox or human approval gate.
 
 The package manifest keeps proved = false. The REPL binary is configured unproved. Some library modules are explicitly excluded from proof in BUILD.bazel. Do not describe the whole agent as fully verified or production-safe.
 
-The recorded AnTT run lists fourteen admitted declarations, zero rejected declarations and zero holes across the current message, spawn and tool-loop files. That is checker evidence about those declarations only. It does not establish that the model describes the implementation or that every runtime behavior is covered.
+The recorded AnTT run lists seventeen admitted declarations, zero rejected declarations and zero holes across the current message, spawn and tool-loop files. The replay model is checked separately. This evidence does not establish that the model describes the implementation or that every runtime behavior is covered.
 
 ## Before changing code
 
@@ -43,7 +43,7 @@ Treat these as intended properties until implementation and proof evidence estab
 6. The budget is enforced before each call and each model round, including batch responses.
 7. Every accepted transition preserves the state invariants.
 
-The current implementation needs explicit treatment of duplicate IDs and per-call budget enforcement for batches. Do not assume the invariants are already enforced just because comments list them.
+Both controlled entry points use Loop::attempt for per-call budget and pending-ID checks. The benchmark conventional arm deliberately bypasses these. Do not assume all invariants are enforced just because comments list them.
 
 ## Security and execution
 

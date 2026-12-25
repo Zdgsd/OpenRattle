@@ -1,0 +1,45 @@
+// Copyright 2026
+// SPDX-License-Identifier: Apache-2.0
+
+// Runtime differential test. replay_checks.py supplies main() and copies
+// the actual two modules next to this file. No provider or process runner.
+#![targets("x86_64-linux")]
+mod message;
+mod tool_loop;
+
+use tool_loop::{Loop, Tool, Verdict};
+
+fn check(cap: usize, steps: &[(bool, &str, bool)], reason: &str) {
+    let tools = vec![Tool { name: String::from("run"), program: String::from("stub") }];
+    let mut state = Loop::new(tools, cap);
+    let mut i = 0;
+    while i < steps.len() {
+        if steps[i].0 {
+            while state.pending.len() > 0 {
+                let old = state.pending[0].id.clone();
+                assert!(state.complete(old.as_str()));
+            }
+        }
+        let id = steps[i].1;
+        let registered = steps[i].2;
+        let name = if registered { "run" } else { "other" };
+        match state.dispatch(id, name, "") {
+            Verdict::Run { .. } => assert!(registered),
+            Verdict::Unknown { .. } => assert!(!registered),
+            _ => assert!(false),
+        }
+        let expected = if i + 1 == steps.len() { reason } else { "agree" };
+        if state.over_budget() {
+            assert!(expected == "cut");
+        } else {
+            match state.turn(id, name, "") {
+                Verdict::Run { .. } => assert!(registered && expected == "agree"),
+                Verdict::Unknown { .. } => assert!(!registered && expected == "agree"),
+                Verdict::EmptyId => assert!(expected == "empty_id"),
+                Verdict::Duplicate { .. } => assert!(expected == "duplicate"),
+            }
+            assert!(state.spent == i + 1);
+        }
+        i += 1;
+    }
+}

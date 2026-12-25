@@ -1,0 +1,9 @@
+{
+  "name": "Replay",
+  "src": ".",
+  "mounts": {
+    "std": "../../../rattle-fork/antt/lib",
+    "native": "../../../rattle-fork/antt/lib/native"
+  },
+  "native-extensions": ["nat"]
+}
