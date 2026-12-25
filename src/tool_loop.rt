@@ -25,6 +25,25 @@
 use std::string::String;
 use crate::message::Part;
 
+/// The caller owns the immutable proposal and must compare the actual file
+/// with its reviewed snapshot. This contract covers exactly the two bits.
+#[total]
+pub fn may_apply(approved: bool, unchanged: bool) -> bool
+    ensures { result ≡ cond approved unchanged false }
+{
+    if approved { unchanged } else { false }
+}
+
+/// The only selectable intervention is one round earlier on an unchanged
+/// read-only streak. Neither selection can stop an ordinary double-check.
+#[total]
+pub fn pause_reads(streak: usize, early: bool) -> bool
+    ensures { result ≡ leb (cond early 3 4) streak }
+    ensures double_check { streak < 3 → result ≡ false }
+{
+    if early { streak >= 3 } else { streak >= 4 }
+}
+
 /// A tool the loop knows: its name (what the model calls it by) and the
 /// program that runs it (what `spawn` executes).
 #[derive(Drop)]
@@ -118,6 +137,19 @@ impl Loop {
         }
     }
 
+    /// Shared entry for the controlled research session and the workspace
+    /// agent. None is a cut before spending, including inside a batch.
+    pub fn attempt(&mut self, id: &str, name: &str, arguments: &str) -> Option<Verdict>
+        ensures { self.new.budget ≡ self.old.budget }
+        ensures { self.new.spent ≡ cond (leb self.old.budget self.old.spent) self.old.spent (self.old.spent + 1) }
+    {
+        if self.over_budget() {
+            None
+        } else {
+            Some(self.turn(id, name, arguments))
+        }
+    }
+
     /// The loop's turn: one tool call, dispatched and spent. The turn is
     /// consumed whatever the verdict — a call the loop cannot serve still
     /// costs its turn, so the budget bounds the whole conversation. A served
@@ -138,6 +170,8 @@ impl Loop {
     pub fn turn(&mut self, id: &str, name: &str, arguments: &str) -> Verdict
         requires { self.old.spent < self.old.budget }
         ensures { self.new.spent ≡ self.old.spent + 1 }
+        ensures cap_preserved { self.new.budget ≡ self.old.budget }
+        ensures within_cap { self.new.spent ≤ self.new.budget }
     {
         self.spent += 1;
         if id.len() == 0 {
@@ -195,7 +229,10 @@ impl Loop {
 
     /// The budget invariant: the loop has spent at least its budget. `spent`
     /// only grows, so once this holds the conversation is over.
-    pub fn over_budget(&self) -> bool {
+    #[total]
+    pub fn over_budget(&self) -> bool
+        ensures { result ≡ leb self.now.budget self.now.spent }
+    {
         self.spent >= self.budget
     }
 }

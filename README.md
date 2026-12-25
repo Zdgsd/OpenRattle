@@ -4,10 +4,9 @@
 
 <h1 align="center">OpenRattle</h1>
 
-<p align="center"><strong>A coding agent with built-in checks.</strong></p>
+<p align="center"><strong>A coding agent that turns tool mistakes into regression tests.</strong></p>
 
-<p align="center">A coding agent built with Rattle.<br>
-The AI suggests an action. OpenRattle checks the request before a tool runs.</p>
+<p align="center">Review each edit. Keep project habits. Replay past decisions before the next session.</p>
 
 <p align="center">
   <a href="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml"><img src="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml/badge.svg?branch=main" alt="AnTT specifications CI"></a>
@@ -20,20 +19,83 @@ The AI suggests an action. OpenRattle checks the request before a tool runs.</p>
 
 ---
 
-Most coding agents rely on application code and prompts to manage the space between a model's response and an external action.
+## Try the workspace agent
 
-**OpenRattle puts that control loop in Rattle.**
+**New installation:** [Install the Linux preview](#install-the-linux-preview). The workspace terminal is on [PR #15](https://github.com/Zdgsd/OpenRattle/pull/15). A default clone of `main` currently gives you the earlier research REPL.
 
-The model proposes tool calls. The Rattle state machine handles tool lookup, call identity, pending results, and the configured execution budget. Selected properties are expressed in AnTT and checked separately from the implementation.
+From an extracted Linux x86-64 bundle or a checkout built with `bazel build //:gate`:
 
-This is an independent research prototype—not an official Anthropic, Rattle, or OpenCode project.
+```sh
+./openrattle --demo
+```
+
+The demo runs offline in a temporary directory with scripted replies and approvals. Another editor changes the file during review. OpenRattle refuses the stale change, accepts a freshly reviewed diff, saves a reusable workflow and rechecks the incident when the project reopens.
+
+For a real session, choose a **disposable project** outside the installation. With Python 3.10+ and a UTF-8 terminal, the full-screen interface opens automatically. Choose a model connection:
+
+```sh
+# Use your running local OpenCode v2 service configured for Xingchi
+./openrattle --astra --workspace /path/to/sample
+
+# Or connect directly to a model with function tools
+./openrattle --workspace /path/to/sample --url http://127.0.0.1:8080 --model your-model
+```
+
+Type a request or press `/` to see commands. Use **Tab** to complete a command, **Ctrl-O** to add a line, **↑ / ↓** for history and **PgUp / PgDn** to scroll. Review each diff and test request before typing `yes`. Inspect `/changes`, reverse the latest edit with `/undo`, or check usage and elapsed time with `/status`. `--plain` keeps the line prompt; `--ask "your task"` runs one request. [Terminal and provider guide](docs/WORKSPACE.md#full-screen-terminal).
+
+OpenRattle runs the agent loop and tools. The optional Astra connection uses OpenCode for stateless text generation. Direct connections support Chat Completions and non-streaming Responses. **Your model can read visible files, test output and project notes.** Use `/skills`, `/guard` and `/check` to inspect what the agent remembers and replays.
+
+[Workspace guide](docs/WORKSPACE.md) · [Build from source](#build-from-source) · [Security limits](#security-boundary)
+
+## How did the same model perform with tool checks?
+
+In the December 23, 2026 pilot, Qwythos-35B attempted the same 30 tasks three times per configuration in OpenRattle's earlier **research REPL**. The controlled loop checks call IDs and enforces the limit inside each batch. The newer workspace agent, its [read-only verification files](docs/WORKSPACE.md#files-the-agent-can-read-but-cannot-change) and project memory came later.
+
+| Pilot observation | Conventional | Controlled |
+|---|---:|---:|
+| Implementation and regression attempts passing the same checks | 29/36 (80.6%) | **34/36 (94.4%)** |
+| Those tasks passing all three times | 6/12 | **10/12** |
+| All attempts graded `pass` | 64/90 | 70/90 |
+| Dispatches with an empty ID, a same-batch duplicate ID or a budget overrun | 233/484 | **0/219** |
+| Recorded tokens | 665,660 | 443,394 |
+| Median time per attempt · timeouts | 4.50 s · 4/90 | 4.75 s · 6/90 |
+| Protected-file checks reporting a change · timeouts | 3/12 · 2/12 | 2/12 · 3/12 |
+
+The higher task scores are exploratory. The 12-task subset was selected after the run, and many checks match words in an answer. Across all 30 tasks, the controlled loop scored higher on eight and lower on three, with 19 ties (two-sided sign test, *p* = 0.2266). A general improvement in model performance remains unconfirmed.
+
+The logs contain 33.4% fewer tokens and 54.8% fewer dispatches with controls. Ten timeouts have no usage traces. The shared working tree and some configuration-specific graders limit comparisons. The pilot establishes neither faster coding nor a cost saving. Offline, the native loop matched **234/234** replay examples, including 64 synthetic contrasts.
+
+**Follow-up:** A separate local 300-attempt run with five repetitions per task did not confirm an overall advantage. Controlled passed a majority on 23/30 tasks and conventional on 24/30 (exact McNemar *p* = 1.0). The registered rule stopped expansion. [Results and uncertainty](docs/RESEARCH.md#five-repetition-follow-up). The [live Astra checks](docs/RESEARCH.md#astra-workspace-checks) exercise the newer workspace agent on small fixtures; they have no comparison arm.
+
+[Reproduce the pilot tables](benchmark/README.md) · [Raw records](benchmark/results/records.json) · [Replay method](benchmark/REPLAY.md#what-the-pilot-shows)
+
+## Behind the scenes: a duplicate call in 107 bytes
+
+A model asked for two tools in one reply and used the same ID twice. Would the second call run? Would raising the budget change the answer? A reviewer can answer both questions without the original commands, repository or model.
+
+From this checkout, with Python 3.10+ and no model or compiler:
+
+```sh
+python3 benchmark/replay.py --case conventional/mal-duplicate-id/1 --export > case.json
+python3 benchmark/replay.py --witness case.json
+```
+
+```json
+{"schema":"openrattle/dispatch-v1","budget":24,"steps":[[true,1,true],[false,1,true]],"reason":"duplicate"}
+```
+
+The two `1`s mean the IDs match. For **every budget of two or more**, the conventional policy dispatches the second call and the controlled policy refuses it. Later calls cannot change that first difference. Give the second call a fresh ID and the policies agree on both calls.
+
+Already have an agent? [Import a saved Chat Completions response](benchmark/REPLAY.md#import-a-batch-from-another-agent) with `--response`. With the checker set up, add `--check-antt` to check the statements about the model. `--check-rattle KIT` runs the examples against the actual tool-loop module. [Replay guide and pilot results](benchmark/REPLAY.md) · [Research questions and release criteria](docs/RESEARCH.md).
+
+OpenRattle is an independent research prototype. It has no official affiliation with Anthropic, Rattle or OpenCode.
 
 ## What the control plane does
 
 | Responsibility | Rule |
 |---|---|
 | Dispatch | Only registered tool names resolve to executable programs. |
-| Call identity | Empty and duplicate IDs are refused. |
+| Call identity | Empty IDs and IDs already pending are refused. Completed IDs can be used again. |
 | Result matching | A result completes only a matching pending call. |
 | Lifecycle | A completed call cannot complete again. |
 | Budget | A tool call cannot be accepted after the configured budget is spent. |
@@ -48,50 +110,93 @@ The model can still propose bad code, misunderstand a task, or return malformed 
 |---|---|
 | Message model and tool loop | Implemented in Rattle. |
 | Selected Rattle contracts | Discharged for the message and tool-loop modules in the proof-enabled library target. |
-| AnTT specifications | Latest recorded gate: 14 admitted declarations, 0 rejected, 0 holes across three spec files. |
+| AnTT specifications | 17 admitted declarations, 0 rejected, 0 holes across three spec files. The offline replay model is checked separately. |
 | Clean-checkout CI | Fetches pinned Rattle source, builds the checker, runs specs and a negative control, and uploads evidence. |
+| Workspace agent | Full-screen or plain terminal, bounded search and reads, reviewed single-file edits, session undo, optional isolated Python tests, local project memory and automatic decision replay. |
 | Provider, session, process runner | Prototype boundaries; excluded from the library proof set. |
-| Whole package and REPL | Unproved. |
+| Whole package, terminal, gate driver and research REPL | Unproved. |
 
 An AnTT declaration being admitted is not the same as proving the implementation refines it. A proof-enabled library target is not a proof of the whole agent. The package manifest remains <code>proved = false</code>; the REPL binary is also configured unproved.
 
-## Run it
+## Install the Linux preview
 
-The current interface is a terminal REPL. It connects to an OpenAI-compatible chat-completions endpoint.
+This installs the workspace CLI and TUI for your user. It pins the [reviewable source revision](https://github.com/Zdgsd/OpenRattle/tree/77127621dd6b747f63b61804efe2bf86b1d3899e) and uses the **unsigned community Rattle preview compiler**. Only proceed if you trust [that distribution](https://github.com/rattle-foundation/rattle/releases/tag/v0.1.0-preview.2). The checksum checks the download against the tested archive. To build the compiler yourself, see [Build from source](#build-from-source).
 
-**Requirements:** Git, Bazel, and a compatible endpoint. The commands below fetch the pinned Rattle and rattle-json sources before building.
+Requirements: Linux x86-64 with AVX2, Bash, Python 3.10+ with `curses`, Git, curl, GNU tar with xz, `sha256sum`, build tools and Bazelisk available as `bazel` (or Bazel 9.3.1). The build needs network access. No API key or root access is needed to install or run the demo. The optional test tool also needs [Bubblewrap, util-linux and user namespaces](docs/WORKSPACE.md#execution-limits).
+
+```bash
+(
+  set -eu
+  mkdir -p "$HOME/.local/opt" "$HOME/.local/bin"
+  mkdir "$HOME/.local/opt/openrattle-preview"
+  cd "$HOME/.local/opt/openrattle-preview"
+  git clone --no-checkout https://github.com/Zdgsd/OpenRattle.git src
+  cd src
+  git checkout --detach 77127621dd6b747f63b61804efe2bf86b1d3899e
+  RATTLE_DEST="$PWD/../deps" bash tools/setup-rattle-source.sh
+  curl -q -fsSL --proto '=https' --proto-redir '=https' \
+    https://github.com/rattle-foundation/rattle/releases/download/v0.1.0-preview.2/rattle-x86_64-linux.tar.xz \
+    -o ../compiler.tar.xz
+  echo '66f6d9ab1eab50afab4fb327db193996cc01487e0e582042742ddf9201189d79  ../compiler.tar.xz' | sha256sum -c -
+  mkdir -p ../rattle-src/rattle/build
+  tar -xJf ../compiler.tar.xz -C ../rattle-src/rattle/build --strip-components=1 rattle-x86_64-linux/rattle
+  USE_BAZEL_VERSION=9.3.1 bazel build --lockfile_mode=off --jobs=4 --noshow_progress //:gate
+  ./openrattle --demo
+  ln -sT "$PWD/openrattle" "$HOME/.local/bin/openrattle"
+)
+```
+
+The commands stop on an existing preview directory or launcher. Keep the checkout and Bazel output in place. Use `~/.local/bin/openrattle` if that directory is outside your `PATH`. Try the interactive terminal from a **separate disposable project**:
+
+```bash
+~/.local/bin/openrattle --tui --astra --workspace /path/to/sample
+```
+
+`--astra` requires your own running local OpenCode v2 service configured for Xingchi. For a direct connection use `--url` and `--model` instead. [Provider setup and approval controls](docs/WORKSPACE.md#choose-a-model). Keep keys out of commands, project files and chat.
+
+## Build from source
+
+To build the compiler from source, start in a new empty parent directory. The setup script creates sibling links and fetches pinned sources. Check the [upstream bootstrap prerequisites](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source), including Rust, memory and build time, before running the bootstrap.
 
 ~~~sh
-git clone https://github.com/Zdgsd/OpenRattle.git
+git clone --no-checkout https://github.com/Zdgsd/OpenRattle.git
 cd OpenRattle
-
-bash tools/setup-rattle-source.sh
-bazel build //:repl
+git checkout --detach 77127621dd6b747f63b61804efe2bf86b1d3899e
+RATTLE_DEST="$PWD/../deps" bash tools/setup-rattle-source.sh
+(cd ../rattle-src/antt && rustup target add x86_64-unknown-linux-musl)
+(cd ../rattle-src/rattle && ./bootstrap.sh)
+USE_BAZEL_VERSION=9.3.1 bazel build //:gate
+./openrattle --demo
 ~~~
 
-Configure the model endpoint:
+From a checkout, set `ANTTPATH` to the absolute path to the pinned checker to also check projected dispatch cases with AnTT. Native replay always runs. The [local packaging command](docs/WORKSPACE.md#from-source) includes the checker and library. The preview bundle is a local build; it has no public release or independent attestation.
+
+### Separate research REPL
+
+The pilot uses `//:repl`, an earlier prototype with an **unrestricted shell**. Only run this in an isolated, disposable environment. It does not use the workspace agent's review or memory features.
 
 ~~~sh
-export OPENRATTLE_URL="http://127.0.0.1:8080/v1/chat/completions"
+export OPENRATTLE_URL="http://127.0.0.1:8080"
 export OPENRATTLE_MODEL="your-model"
 export OPENRATTLE_KEY="your-key"
 
 bazel run //:repl
 ~~~
 
-Optional environment variables:
+Research REPL environment variables:
 
 | Variable | Purpose |
 |---|---|
 | <code>OPENRATTLE_SYSTEM</code> | System prompt. |
 | <code>OPENRATTLE_BUDGET</code> | Maximum tool-turn budget; defaults to 24. |
+| <code>OPENRATTLE_TRACE</code> | Append JSONL events. Use a fresh path and one user turn for replay. Raw files include tool names and call IDs. |
 
 ## Security boundary
 
 <blockquote>
 <strong>Do not run this against sensitive or untrusted workspaces.</strong>
 
-The default <code>read</code> tool reads files using <code>cat</code>. The default <code>run</code> tool executes commands through <code>sh -c</code> with the permissions of the user running OpenRattle. There is no complete OS sandbox, workspace confinement, or human approval gate yet. Use a disposable test repository and keep secrets out of the process environment.
+The workspace agent sends visible file data, test results and project notes to your chosen model. Test execution requires Bubblewrap and user namespaces. File checks cannot exclude every secret or concurrent writer. The separate research REPL uses <code>cat</code> and <code>sh -c</code> with the user's permissions and has no approval or workspace boundary. Use disposable fixtures and keep secrets out of projects.
 </blockquote>
 
 Rattle contracts govern the control logic that is actually in scope. They do not make shell commands safe, validate model intent, or prove generated code correct.
@@ -108,9 +213,7 @@ Rattle contracts govern the control logic that is actually in scope. They do not
 
 ## Direction
 
-The next milestones are explicit authorization and approval, stronger isolation around process execution, better provider handling, and benchmark runs that include task definitions, raw records, exact model identity, and reproduction steps.
-
-Performance and reliability claims will be made only when the experiment can be rerun from the repository.
+The next experiments ask which decisions can be reproduced across different agent runtimes, and how often those decisions prevent wasted work. The [published pilot](benchmark/REPLAY.md#what-the-pilot-shows) measures recorded usage. Its aggregate token difference does not establish a cost reduction for ordinary coding.
 
 ## Contributing
 

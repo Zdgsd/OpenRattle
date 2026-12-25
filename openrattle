@@ -1,0 +1,9 @@
+#!/usr/bin/env -S python3 -IB
+"""Launch from a trusted installation, regardless of the current workspace."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from openrattle_cli.terminal import main
+
+raise SystemExit(main())

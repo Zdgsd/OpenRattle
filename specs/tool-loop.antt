@@ -7,12 +7,12 @@
 -- shape is checked; the loop itself (process spawn) is the library gap that
 -- blocks rung 2 (STRATEGY.md).
 
-from RattleGenerated.Prelude use Bool, List, [], ◌++◌, ◌∷◌, cond, eqb, false, true, leb
+from RattleGenerated.Prelude use Bool, List, [], ◌++◌, ◌∷◌, cond, eqb, false, true
 from Rattle.agent.types use message-Part as Part, Text, ToolCall
 from native.List use length
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, suc
+from Prim.Native.Nat use ℕ, ◌+◌, suc
 from std.Path use ◌≡◌, ◌∙◌, ap, refl
-from native.Bool use eqb-eq-true_iff
+from native.Bool use eqb-eq-true_iff, eqb-eq-false_iff
 
 -- Structural equality over the model world: there is no `compare` on a list of
 -- bytes, so equality is ordinary structural recursion over `eqb`.
@@ -35,11 +35,16 @@ pub dispatched : List (List ℕ) → List ℕ → Bool
 dispatched (tool ∷ tools) name = cond (same tool name) true (dispatched tools name)
 dispatched [] _ = false
 
--- A head tool call reaches a tool in the table. (The loop's dispatch step.)
+-- Part::ToolCall carries (id, name, arguments), in that order.
 pub dispatches : List Part → List (List ℕ) → Bool
-dispatches (ToolCall name _ _ ∷ _) tools = dispatched tools name
+dispatches (ToolCall _ name _ ∷ _) tools = dispatched tools name
 dispatches (_ ∷ rest) tools = dispatches rest tools
 dispatches [] _ = false
+
+pub dispatch_by_name : (id name args : List ℕ) → (rest : List Part) → (tools : List (List ℕ)) →
+  dispatches (ToolCall id name args ∷ rest) tools ≡ dispatched tools name
+unfolding dispatches
+dispatch_by_name id name args rest tools = refl
 
 -- The text a message shows: the concatenation of its Text parts, in order.
 -- (The message layer's twin, restated here so the loop's file is self-contained.)
@@ -59,11 +64,10 @@ remove_first id [] = []
 remove_first id (head ∷ rest) =
   cond (same id head) rest (head ∷ remove_first id rest)
 
--- Completing an id shortens the pending list by at most one: a completion
--- never adds a pending call, and when the id is pending the list shrinks by
--- exactly one (the `leb` bound holds with equality on that path).
+-- Success requires an exact decrease of one. Natural subtraction saturates
+-- at zero, so comparing to (length pending - 1) admitted an empty list.
 pub completes : List ℕ → List (List ℕ) → Bool
-completes id pending = leb (length (remove_first id pending)) (length pending - 1)
+completes id pending = eqb (length (remove_first id pending) + 1) (length pending)
 
 -- Membership: `contains id pending` is true iff some pending entry equals
 -- `id` — the model-world twin of the .rt's `complete` scan. A completion is
@@ -85,6 +89,29 @@ completes_membership id (head ∷ rest) h =
     go : (b : Bool) → same id head ≡ b → ((k : contains id rest ≡ true) → length (remove_first id rest) + 1 ≡ length rest) → length (cond b rest (head ∷ remove_first id rest)) + 1 ≡ suc (length rest)
     go true e rec = omega
     go false e rec = omega (rec (rw e at h))
+
+pub remove_missing : (id : List ℕ) → (xs : List (List ℕ)) →
+  contains id xs ≡ false → remove_first id xs ≡ xs
+remove_missing id [] h = refl
+remove_missing id (x ∷ xs) h =
+  go (same id x) refl (λ k. remove_missing id xs k)
+  where
+    go : (b : Bool) → same id x ≡ b →
+      (contains id xs ≡ false → remove_first id xs ≡ xs) →
+      cond b xs (x ∷ remove_first id xs) ≡ x ∷ xs
+    go true e rec = grind (rw e at h)
+    go false e rec = ap (λ ys. x ∷ ys) (rec (rw e at h))
+
+-- Both directions, including absent IDs and the empty-list boundary.
+pub completes_iff_pending : (id : List ℕ) → (xs : List (List ℕ)) →
+  completes id xs ≡ contains id xs
+unfolding completes
+completes_iff_pending id xs = go (contains id xs) refl
+  where
+    go : (b : Bool) → contains id xs ≡ b →
+      eqb (length (remove_first id xs) + 1) (length xs) ≡ b
+    go true h = (eqb-eq-true_iff _ _).1 (completes_membership id xs h)
+    go false h = rw (remove_missing id xs h) ((eqb-eq-false_iff _ _).1 (λ bad. omega bad))
 
 -- Uniqueness/shape: `remove_first` removes the FIRST matching entry and
 -- leaves every other entry in place. When the first match sits at a known

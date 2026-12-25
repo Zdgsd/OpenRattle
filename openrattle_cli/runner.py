@@ -1,0 +1,109 @@
+"""One opt-in test recipe. No shell, user-supplied argv or unsandboxed fallback."""
+import hashlib
+import os
+import selectors
+import signal
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from .workspace import Declined, Refused
+
+# A self-contained local install may have an extracted distro binary. Do
+# not search PATH or the working tree for a replacement sandbox.
+BWRAP = Path("/usr/bin/bwrap")
+if not BWRAP.exists():
+    BWRAP = Path(__file__).resolve().parents[1] / "runtime/bwrap"
+LIMIT = 16384
+SECONDS = 15
+RECIPE = ("/usr/bin/python3", "-I", "-B", "-S", "-m", "unittest", "discover", "-s", ".")
+
+
+def sources(workspace):
+    """Collect exactly the visible Python sources the test interpreter will see."""
+    files, folders, size, visited = {}, ["."], 0, 0
+    while folders:
+        directory = folders.pop()
+        visited += 1
+        if visited > 128:
+            raise Refused("Too many project directories for the test snapshot.")
+        for name in workspace.listing(directory):
+            relative = name if directory == "." else f"{directory}/{name}"
+            if name.endswith("/"):
+                folders.append(relative[:-1])
+            elif name.endswith(".py"):
+                file = workspace.load(relative)
+                if file is None:
+                    raise Refused("Project changed during test preparation.")
+                data = file.text.encode("utf-8")
+                size += len(data)
+                if size > 4 * 1024 * 1024 or len(files) >= 512:
+                    raise Refused("Test snapshot limit is 512 files and 4 MiB.")
+                files[relative] = data
+    if not files:
+        raise Refused("No Python sources found.")
+    return files
+
+
+def sandbox(folder):
+    # No bind of the host work tree, home directory, /etc or the host network.
+    argv = [BWRAP, "--unshare-all",
+            "--die-with-parent", "--new-session", "--clearenv", "--setenv", "PATH", "/usr/bin",
+            "--ro-bind", "/usr/bin", "/usr/bin", "--ro-bind", "/usr/lib", "/usr/lib",
+            "--ro-bind", "/usr/lib64", "/usr/lib64", "--symlink", "usr/lib", "/lib",
+            "--symlink", "usr/lib64", "/lib64", "--ro-bind", "/dev/null", "/dev/null",
+            "--ro-bind", folder, "/work", "--chdir", "/work", "--remount-ro", "/",
+            "--cap-drop", "ALL", "--", "/usr/bin/prlimit", "--cpu=8", "--as=536870912",
+            "--fsize=1048576", "--nofile=64", "--nproc=16", "--core=0", "--", *RECIPE]
+    with subprocess.Popen(argv, env={}, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, start_new_session=True) as proc:
+        try:
+            assert proc.stdout is not None  # PIPE above
+            deadline = time.monotonic() + SECONDS
+            result = bytearray()
+            with selectors.DefaultSelector() as selector:
+                selector.register(proc.stdout, selectors.EVENT_READ)
+                while selector.select(max(0, deadline - time.monotonic())):
+                    chunk = os.read(proc.stdout.fileno(), 4096)
+                    if not chunk:
+                        code = proc.wait(timeout=max(0, deadline - time.monotonic()))
+                        return code, result.decode("utf-8", "replace")
+                    result.extend(chunk)
+                    if len(result) > LIMIT:
+                        raise Refused("Test stopped: exceeded 16 KiB of output.")
+                    if time.monotonic() >= deadline:
+                        break
+            raise Refused("Test stopped: time limit.")
+        except subprocess.TimeoutExpired as exc:
+            raise Refused("Test stopped: time limit.") from exc
+        finally:
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.wait()
+
+
+def run_tests(workspace):
+    if not BWRAP.is_file() or not Path("/usr/bin/prlimit").is_file():
+        raise Refused("Tests unavailable: install Bubblewrap and util-linux. No host execution fallback.")
+    files = sources(workspace)
+    digest = hashlib.sha256()
+    for name, data in sorted(files.items()):
+        digest.update(os.fsencode(name) + b"\0" + hashlib.sha256(data).digest())
+    workspace.tell(f"Test /work · {len(files)} Python files · snapshot {digest.hexdigest()[:16]}\n"
+                   f"{' '.join(RECIPE)}\nRead-only copy, isolated network. Output goes to the model.")
+    if not workspace.confirm("Run this project's Python code in Bubblewrap?"):
+        raise Declined("Test declined. Request stopped.")
+    if sources(workspace) != files:
+        raise Refused("Snapshot changed. Request fresh test approval.")
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, data in files.items():
+            target = Path(tmp) / name
+            target.parent.mkdir(exist_ok=True, parents=True)
+            target.write_bytes(data)
+        code, output = sandbox(tmp)
+    workspace.tell(f"Test process exited {code}.\n{output}")
+    return code, f"Test process exit {code}. Inspect output for discovery and failures:\n{output}"

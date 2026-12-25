@@ -25,6 +25,8 @@
 //! and no signal path reaches `user_turn`; it is an open obligation, not
 //! claimed.
 
+use json::emit::to_json;
+use json::value::Value;
 use std::fs;
 use std::io::{self, Write};
 use std::string::String;
@@ -201,15 +203,15 @@ impl Runtime {
                     // pending and is refused.
                     let mut served: Vec<String> = Vec::new();
                     while index < calls.len() {
-                        if self.machine.over_budget() {
-                            cut = true;
-                            self.trace.push(trace_call(round, &calls[index], "cut", false));
-                            break;
-                        }
-                        let id = calls[index].id.clone();
-                        let name = calls[index].name.clone();
-                        let arguments = calls[index].arguments.clone();
-                        let verdict = self.machine.turn(&id, &name, &arguments);
+                        let call = &calls[index];
+                        let verdict = match self.machine.attempt(&call.id, &call.name, &call.arguments) {
+                            Some(value) => value,
+                            None => {
+                                cut = true;
+                                self.trace.push(trace_call(round, call, "cut", false));
+                                break;
+                            }
+                        };
                         match verdict {
                             Verdict::Run { id: call_id, program, arguments: script } => {
                                 self.trace.push(trace_call(round, &calls[index], "run", true));
@@ -455,14 +457,16 @@ fn trace_usage(round: usize, usage: (usize, usize, usize)) -> String {
 /// One tool-call event: `{"event":"call","round":N,"id":...,"name":...,
 /// "verdict":"run|unknown|empty_id|duplicate|cut","executed":true|false}`.
 /// `executed` says whether the call reached the executor.
-fn trace_call(round: usize, call: &provider::Call, verdict: &str, executed: bool) -> String {
+pub(crate) fn trace_call(round: usize, call: &provider::Call, verdict: &str, executed: bool) -> String {
     let mut out = String::from("{\"event\":\"call\",\"round\":");
     out.push_str(&provider::number(round));
-    out.push_str(",\"id\":\"");
-    out.push_str(&call.id);
-    out.push_str("\",\"name\":\"");
-    out.push_str(&call.name);
-    out.push_str("\",\"verdict\":\"");
+    // IDs and names are provider data. Preserve a single JSONL record even
+    // when either contains quotes, backslashes or line breaks.
+    out.push_str(",\"id\":");
+    out.push_str(&to_json(&Value::Str(call.id.clone())));
+    out.push_str(",\"name\":");
+    out.push_str(&to_json(&Value::Str(call.name.clone())));
+    out.push_str(",\"verdict\":\"");
     out.push_str(verdict);
     out.push_str("\",\"executed\":");
     if executed {

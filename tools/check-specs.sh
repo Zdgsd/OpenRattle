@@ -65,7 +65,7 @@ fi
 # Rattle's own library tree, whose dependency wiring is not part of this
 # project's gate (the union closure carries 149 erroring dependency modules
 # that are noise here). Per-file checks are the Agent library's own closure.
-declare -A EXPECTED_ADMITTED=( [message]=1 [spawn]=3 [tool-loop]=10 )
+declare -A EXPECTED_ADMITTED=( [message]=1 [spawn]=3 [tool-loop]=13 )
 OVERALL_RC=0
 RECORDS=""
 
@@ -99,16 +99,16 @@ for spec in message spawn tool-loop; do
   # Declaration names and axioms from the machine-readable report. A malformed
   # report fails the gate: the evidence must be parseable. Python assembles the
   # record JSON so quoting and empty lists are handled correctly.
-  report="$("$ANTT" report --no-cache "$file" 2>/dev/null || true)"
-  record="$(printf '%s' "$report" | FILE="$file" CMD="antt check --no-cache $file" RC="$rc" \
+  if ! report="$("$ANTT" report --no-cache "$file")"; then
+    echo "error: could not produce checker report for $file" >&2
+    OVERALL_RC=1
+    continue
+  fi
+  if ! record="$(printf '%s' "$report" | FILE="$file" CMD="antt check --no-cache $file" RC="$rc" \
     ADMITTED="$admitted" REJECTED="$rejected" HOLES="$holes" EXPECT="$expect" SUMMARY="$summary" \
     python3 -c '
 import json, os, sys
-try:
-    d = json.load(sys.stdin)
-except Exception:
-    print("MALFORMED")
-    sys.exit()
+d = json.load(sys.stdin)
 record = {
     "file": os.environ["FILE"],
     "command": os.environ["CMD"],
@@ -118,13 +118,19 @@ record = {
     "holes": int(os.environ["HOLES"]),
     "expected_admitted": int(os.environ["EXPECT"]),
     "declarations": [x["name"] for x in d["declarations"]],
-    "axioms": [x["name"] for x in d["declarations"] if x.get("assumed")],
+    "axioms": [x["name"] for x in d["declarations"] if x["assumed"] is not False],
     "summary": os.environ["SUMMARY"],
 }
+if record["axioms"] or len(record["declarations"]) != record["expected_admitted"]:
+    sys.exit("unexpected assumptions or declaration count")
+if record["file"] == "specs/tool-loop.antt" and not {
+    "dispatch_by_name", "completes_iff_pending", "remove_missing",
+    "completes_membership", "remove_first_split",
+}.issubset(record["declarations"]):
+    sys.exit("missing tool-loop theorem")
 print(json.dumps(record))
-' 2>/dev/null || true)"
-  if [ -z "$record" ] || [ "$record" = "MALFORMED" ]; then
-    echo "error: $file produced a malformed report" >&2
+')"; then
+    echo "error: $file produced an invalid or unexpected report" >&2
     OVERALL_RC=1
     continue
   fi

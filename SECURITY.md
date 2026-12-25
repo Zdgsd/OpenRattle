@@ -4,7 +4,11 @@
 
 OpenRattle is experimental research software. It is not security-audited and is not intended for production, sensitive repositories or untrusted workspaces.
 
-The current run tool invokes sh -c under the permissions of the user running the agent. There is no complete sandbox, permission system or human approval gate. Do not expose secrets to the process environment or run it against data you cannot afford to lose.
+The [workspace agent](docs/WORKSPACE.md#execution-limits) lets a model read visible project files and sends results and saved notes to the configured provider. Keep secrets out of the project. Edits and Python test runs require interactive approval. A single-file rename is atomic, but file comparison and replacement are separate operations. The test boundary relies on Linux namespaces, Bubblewrap, the host runtime and an approved copy of visible Python sources. Treat both projects and the OpenRattle installation as trusted. Local case records are private, mutable data; they cannot certify provenance.
+
+Use a trusted terminal for review. Read the full diff and type each approval yourself. The optional `--astra` route trusts the local OpenCode service and its Xingchi configuration. Keep its registration file private. Direct connections send `OPENRATTLE_KEY` to the selected model endpoint when set. Never include secrets in `--ask` arguments, chat or notes.
+
+The separate benchmark REPL (`//:repl`) invokes `sh -c` under the user's permissions. It lacks workspace confinement and human approval. Keep secrets out of that process environment and run it only in a disposable, isolated fixture.
 
 A Rattle or AnTT check does not remove these operational risks. Proof claims are limited by their contracts, trusted base and excluded modules.
 

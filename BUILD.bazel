@@ -37,3 +37,12 @@ rattle_binary(
     proved = False,  # the REPL is the binary face of the library; its verdict is unproved too
     deps = [":agent", "@rattle//library/std"],
 )
+
+# Batch decisions only. The terminal handles structured I/O and review.
+rattle_binary(
+    name = "gate",
+    root = "src/gate.rt",
+    cc_deps = [],
+    proved = False,
+    deps = [":agent", "@rattle//library/std"],
+)

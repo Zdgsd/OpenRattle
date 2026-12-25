@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Headless dispatch for both live and saved workspace cases. Input is a
+//! bounded projection made by the terminal. No commands or paths cross this
+//! interface. A Run verdict admits a proposal to the review layer only.
+#![targets("x86_64-linux")]
+
+use agent::tool_loop::{self, Loop, Tool, Verdict};
+use std::io;
+use std::process::ExitCode;
+use std::string::String;
+
+fn batch(cap: usize) -> Loop {
+    let mut tools: Vec<Tool> = Vec::new();
+    for name in ["list", "read", "search", "edit", "test"] {
+        tools.push(Tool { name: String::from(name), program: String::new() });
+    }
+    Loop::new(tools, cap)
+}
+
+fn number(text: &str) -> usize {
+    assert!(text.len() > 0 && text.len() <= 3);
+    let mut n = 0;
+    for c in text.as_bytes() {
+        assert!(*c >= b'0' && *c <= b'9');
+        n = n * 10 + (*c - b'0') as usize;
+    }
+    n
+}
+
+fn bit(text: &str) -> bool {
+    assert!(text == "1" || text == "0");
+    text == "1"
+}
+
+// A batch reserves admitted IDs until every proposal in it is decided.
+fn close_batch(state: &mut Loop) {
+    while state.pending.len() > 0 {
+        let id = state.pending[0].id.clone();
+        assert!(state.complete(&id));
+    }
+}
+
+#[unconfined]
+fn main() -> ExitCode {
+    let stdin = io::stdin();
+    let mut state = batch(0);
+    loop {
+        let mut line = String::new();
+        match stdin.read_line(&mut line) {
+            Ok(0) => {
+                close_batch(&mut state);
+                return ExitCode::SUCCESS;
+            }
+            Err(_) => return ExitCode::FAILURE,
+            Ok(_) => {}
+        }
+        let mut fields = line.split_whitespace();
+        let op = fields.next().unwrap_or("");
+        let a = fields.next().unwrap_or("");
+        let b = fields.next().unwrap_or("");
+        if fields.next().is_some() {
+            return ExitCode::FAILURE;
+        }
+        if op == "batch" && b.len() == 0 {
+            close_batch(&mut state);
+            state = batch(number(a));
+        } else if op == "call" && b.len() > 0 {
+            let id = if number(a) == 0 { "" } else { a };
+            match state.attempt(id, b, "") {
+                Some(Verdict::Run { .. }) => println!("run"),
+                Some(Verdict::Duplicate { .. }) => println!("duplicate"),
+                Some(Verdict::EmptyId) => println!("empty_id"),
+                Some(Verdict::Unknown { .. }) => println!("unknown"),
+                None => println!("cut"),
+            }
+        } else if op == "apply" {
+            if tool_loop::may_apply(bit(a), bit(b)) { println!("allow"); } else { println!("deny"); }
+        } else if op == "reads" {
+            if tool_loop::pause_reads(number(a), bit(b)) { println!("pause"); } else { println!("continue"); }
+        } else {
+            return ExitCode::FAILURE;
+        }
+    }
+}

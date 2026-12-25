@@ -1,0 +1,270 @@
+"""Workspace-relative UTF-8 files, exact replacements and reviewed session undo."""
+import difflib
+import os
+import secrets
+import stat
+from collections.abc import Callable
+from contextlib import contextmanager
+from dataclasses import dataclass
+
+MAX_FILE = 64 * 1024
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+IGNORED = {"node_modules", "__pycache__", "venv", "id_rsa", "id_ed25519", "credentials.json"}
+READ_ONLY_DIRS = {"specs", "proofs", "negative-control"}
+READ_ONLY_FILES = {"rattle.toml", "antt-project.json", "build.bazel", "module.bazel"}
+
+
+class Refused(Exception):
+    """A scoped tool refusal that is safe to send to the provider."""
+
+
+class Declined(Refused):
+    """A human veto ends the request, including the rest of the batch."""
+
+
+def allowed(name):
+    return (name and name.isprintable() and name == name.strip() and not name.startswith(".")
+            and "\\" not in name and name.lower() not in IGNORED
+            and not name.lower().endswith((".pem", ".key", ".p12", ".pfx", ".env")))
+
+
+def parts(path):
+    fields = path.split("/")
+    if len(fields) > 24 or len(path) > 512 or not all(map(allowed, fields)):
+        raise Refused("Use a visible, relative project path with no traversal.")
+    return fields
+
+
+@dataclass(frozen=True)
+class File:
+    text: str
+    mode: int
+
+
+@dataclass(frozen=True)
+class Change:
+    path: str
+    before: File | None
+    after: File | None
+
+    def preview(self):
+        # Split on LF only, so control characters cannot hide lines or a
+        # change to the trailing newline. The terminal escapes controls.
+        def lines(file):
+            if file is None or not file.text:
+                return []
+            rows = file.text.split("\n")
+            if not rows[-1]:
+                rows.pop()
+            else:
+                rows[-1] += "\n\\ No newline at end of file"
+            return rows
+
+        op = "Create" if not self.before else "Remove" if not self.after else "Edit"
+        diff = difflib.unified_diff(lines(self.before), lines(self.after), "before", "after", lineterm="")
+        return "\n".join([f"{op} {self.path}", *diff])
+
+
+def snapshot(parent, name):
+    try:
+        info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise Refused("Only ordinary, single-link text files are available.")
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    with os.fdopen(fd, "rb") as f:
+        opened = os.fstat(fd)
+        if not os.path.samestat(info, opened) or opened.st_nlink != 1:
+            raise Refused("File changed during read.")
+        data = f.read(MAX_FILE + 1)
+    if len(data) > MAX_FILE or b"\0" in data:
+        raise Refused("Text files up to 64 KiB only.")
+    try:
+        return File(data.decode("utf-8"), stat.S_IMODE(opened.st_mode))
+    except UnicodeDecodeError as exc:
+        raise Refused("Only UTF-8 text is supported.") from exc
+
+
+class Workspace:
+    def __init__(self, root, policy, tell, confirm: Callable[[str], bool]):
+        self.root = root
+        self.identity = root.stat()
+        self.policy = policy
+        self.tell = tell
+        self.confirm = confirm
+        self.seen = {}
+        self.undo_stack = []
+        self.stale = set()
+
+    @contextmanager
+    def directory(self, names):
+        fd = os.open(self.root, DIR_FLAGS)
+        try:
+            if not os.path.samestat(self.identity, os.fstat(fd)):
+                raise Refused("Workspace changed. Restart OpenRattle.")
+            for name in names:
+                child = os.open(name, DIR_FLAGS, dir_fd=fd)
+                os.close(fd)
+                fd = child
+            yield fd
+        finally:
+            os.close(fd)
+
+    def listing(self, path):
+        found = []
+        with self.directory([] if path == "." else parts(path)) as fd, os.scandir(fd) as entries:
+            for i, entry in enumerate(entries):
+                if i >= 4096 or len(found) >= 256:
+                    raise Refused("Directory too large. Choose a smaller subdirectory.")
+                if allowed(entry.name):
+                    if entry.is_dir(follow_symlinks=False):
+                        found.append(entry.name + "/")
+                    elif entry.is_file(follow_symlinks=False):
+                        found.append(entry.name)
+        return sorted(found)
+
+    def load(self, path):
+        *folders, name = parts(path)
+        with self.directory(folders) as parent:
+            return snapshot(parent, name)
+
+    def read(self, path):
+        file = self.load(path)
+        if file is None:
+            raise Refused("File does not exist.")
+        if len(self.seen) >= 128 and path not in self.seen:
+            self.seen.pop(next(iter(self.seen)))
+        self.seen[path] = file
+        return file.text
+
+    def search(self, path, text):
+        """Bounded literal search. Only a full read can establish an edit snapshot."""
+        if not text.isprintable() or not text.strip() or len(text) > 160:
+            raise Refused("Search for 1–160 printable characters on one line.")
+        if path != ".":
+            parts(path)
+        pending, matches = [path], []
+        visited = 0
+        while pending:
+            folder = pending.pop()
+            for name in self.listing(folder):
+                visited += 1
+                if visited > 512:
+                    return "\n".join([*matches, "Search truncated. Narrow the directory or query."])
+                relative = name if folder == "." else f"{folder}/{name}"
+                if name.endswith("/"):
+                    pending.append(relative[:-1])
+                    continue
+                try:
+                    file = self.load(relative)
+                except (Refused, OSError):
+                    continue  # Binary, oversized or unavailable entry.
+                if file:
+                    for number, line in enumerate(file.text.split("\n"), 1):
+                        pos = line.find(text)
+                        if pos != -1:
+                            start = max(0, pos - 60)
+                            matches.append(f"{relative}:{number}: {line[start:start+240]}")
+                            if len(matches) == 32:
+                                return "\n".join([*matches, "Search truncated. Narrow the directory or query."])
+        return "\n".join(matches) or "No matches in visible text files."
+
+    def edit(self, path, old, new):
+        parts(path)
+        if "\0" in new or new == old:
+            raise Refused("Provide a distinct text replacement.")
+        if old or (path in self.seen and not self.seen[path].text):
+            before = self.seen.get(path)
+            if before is None:
+                raise Refused("Read this file before editing it.")
+            if before.mode & 0o7000:
+                raise Refused("Special file permissions are unsupported.")
+            position = before.text.find(old)
+            if position < 0 or before.text.find(old, position + 1) >= 0:
+                raise Refused("The original text must match exactly once. Read the file again.")
+            after = File(before.text.replace(old, new, 1), before.mode)
+        else:
+            if self.load(path) is not None:
+                raise Refused("An empty original is only for new files. Read the existing file first.")
+            before, after = None, File(new, 0o600)
+        if len(after.text.encode("utf-8")) > MAX_FILE:
+            raise Refused("Result would exceed 64 KiB.")
+        change = Change(path, before, after)
+        self._review(change)
+        self.undo_stack.append(change)
+        del self.undo_stack[:-32]
+        return "Applied the reviewed change."
+
+    def undo(self):
+        if not self.undo_stack:
+            raise Refused("No session edits to undo.")
+        change = self.undo_stack[-1]
+        self._review(Change(change.path, change.after, change.before))
+        self.undo_stack.pop()
+
+    def _conflict(self, change, approved):
+        self.seen.pop(change.path, None)
+        self.stale.add(change.path)
+        self.policy.may_apply(approved, False)
+        self.tell("File changed. Kept the current version. A new edit needs fresh review.")
+        raise Refused("File changed. Read it again and prepare a new proposal.")
+
+    def _review(self, change):
+        # Creation, replacement and undo all pass here. Ordinary diff approval
+        # cannot grant permission to rewrite the verification inputs.
+        *folders, name = parts(change.path)
+        leaf = name.casefold()
+        if (any(folder.casefold() in READ_ONLY_DIRS for folder in folders)
+                or leaf in READ_ONLY_FILES or leaf.endswith(".antt")
+                or (folders and folders[-1].casefold() == "tools" and leaf == "check-specs.sh")):
+            raise Refused("This verification file is read-only. Leave it unchanged and explain the constraint.")
+        if self.load(change.path) != change.before:
+            self._conflict(change, False)
+        self.tell(change.preview())
+        if not self.confirm("Apply this exact change?"):
+            self.policy.may_apply(False, True)
+            raise Declined("Change declined. Request stopped.")
+        with self.directory(folders) as parent:
+            try:
+                current = snapshot(parent, name)
+            except Refused:
+                self._conflict(change, True)
+            if current != change.before:
+                self._conflict(change, True)
+            if not self.policy.may_apply(True, True):
+                raise Refused("Change refused.")
+            self._commit(parent, name, change)
+        self.seen.pop(change.path, None)
+        self.tell(f"Applied: {change.path}")
+
+    def _commit(self, parent, name, change):
+        if change.after is None:  # Undo a session creation only.
+            if snapshot(parent, name) != change.before:
+                self._conflict(change, True)
+            os.unlink(name, dir_fd=parent)
+            return
+        tmp = ".openrattle-" + secrets.token_hex(16)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(change.after.text.encode("utf-8"))
+                f.flush()
+                os.fchmod(fd, change.after.mode)
+                os.fsync(fd)
+            if change.before is None:
+                try:
+                    os.link(tmp, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+                except FileExistsError:
+                    self._conflict(change, True)
+            else:
+                # Atomic replacement, not a kernel compare-and-swap. This
+                # last check narrows but cannot eliminate a concurrent write.
+                if snapshot(parent, name) != change.before:
+                    self._conflict(change, True)
+                os.replace(tmp, name, src_dir_fd=parent, dst_dir_fd=parent)
+        finally:
+            try:
+                os.unlink(tmp, dir_fd=parent)
+            except FileNotFoundError:
+                pass
