@@ -138,6 +138,8 @@ impl Loop {
     pub fn turn(&mut self, id: &str, name: &str, arguments: &str) -> Verdict
         requires { self.old.spent < self.old.budget }
         ensures { self.new.spent ≡ self.old.spent + 1 }
+        ensures cap_preserved { self.new.budget ≡ self.old.budget }
+        ensures within_cap { self.new.spent ≤ self.new.budget }
     {
         self.spent += 1;
         if id.len() == 0 {
@@ -195,7 +197,10 @@ impl Loop {
 
     /// The budget invariant: the loop has spent at least its budget. `spent`
     /// only grows, so once this holds the conversation is over.
-    pub fn over_budget(&self) -> bool {
+    #[total]
+    pub fn over_budget(&self) -> bool
+        ensures { result ≡ leb self.now.budget self.now.spent }
+    {
         self.spent >= self.budget
     }
 }

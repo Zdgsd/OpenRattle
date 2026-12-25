@@ -5,11 +5,11 @@ targets = ["x86_64-linux"]
 proved = false
 
 [proof]
-proved = ["tool-loop dispatch", "message text_of"]
+proved = ["tool-loop initialization, spending and budget predicate", "message text_of"]
 open = [
     "provider streaming — the rung-1 HTTP wire format is unproved (BUILD.bazel unproved: provider)",
     "session cancellation — no signal path reaches user_turn, so TurnEnd has no Cancellation variant (open obligation in src/session.rt)",
     "spawn FFI — fork/execvp/waitpid is a hand proof at rung 3, not compiler-discharged (BUILD.bazel unproved: spawn)",
 ]
 axioms = []
-checked = "Gate (tools/check-specs.sh, per-file checks): specs/message.antt: 1 admitted (text_of), 0 rejected, 0 holes; specs/spawn.antt: 3 admitted (decode_status, exit_codes, signal_codes), 0 rejected, 0 holes; specs/tool-loop.antt: 10 admitted (same, same-refl, dispatched, dispatches, text_of, remove_first, completes, contains, completes_membership, remove_first_split), 0 rejected, 0 holes. Whole specs/ folder: Agent library 4 modules, 14 declarations admitted, 260 dependency modules elaborated, 150 union-closure dependency modules with errors (Rattle's own library tree; not this project's gate). Negative control: type-error and hole controls both rejected (exit 1). Evidence: evidence-record.json."
+checked = "Gate (tools/check-specs.sh, per-file only): message 1, spawn 3, tool-loop 13 declarations, 0 rejected, 0 holes, no assumed declarations. Includes dispatch_by_name, completes_membership, remove_missing, completes_iff_pending and remove_first_split. Negative controls: type-error and hole. See evidence-record.json for full names. The replay model has its own separate check."

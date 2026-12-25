@@ -26,27 +26,27 @@ The research question is whether those guarantees measurably reduce specific age
 - [x] Terminal REPL.
 - [x] Smoke test against a local model, including text response, shell execution, file read and a multi-turn conversation.
 
-**Gate:** a maintainer can reproduce the smoke test from a clean checkout. The current repository still has local Bazel overrides; this gate is not complete.
+**Gate:** a maintainer can reproduce the smoke test from a clean checkout. The setup script supplies the sibling sources; the compiler still requires a separate bootstrap. Offline replay works without either.
 
 ## Phase 1 — Reproducible development and evidence
 
 **Status: in progress.**
 
 - [ ] Make source and checker setup work from a fresh checkout without undocumented sibling directories.
-- [ ] Pin the Rattle source revision and AnTT checker artifact used by CI.
-- [ ] Verify downloaded checker artifacts by SHA-256 before execution.
-- [ ] Run the same AnTT checks locally and in CI.
-- [ ] Emit a machine-readable check record with checker identity, source revision, files, admitted declarations, rejected declarations, holes, flags and exit status.
-- [ ] Fail CI when an expected declaration is rejected, an unexpected hole appears, or a command fails.
+- [x] Pin the Rattle revision and AnTT source stamp. CI builds the checker from source and records its binary digest.
+- [ ] Verify the provenance and digest of any future distributed checker before execution.
+- [x] Run the same AnTT checks locally and in CI.
+- [x] Emit a machine-readable check record with checker identity, source revision, files, admitted declarations, rejected declarations, holes, flags and exit status.
+- [x] Fail CI when an expected declaration is rejected, an unexpected hole appears, or a command fails.
 - [ ] Keep checker admission, compiler verdicts, process exit codes and signed attestations as separate status types.
 
 **Acceptance gate:** a contributor can clone the repository, run the documented command, and reproduce the recorded check against the same pinned inputs. Deliberately breaking a specification makes CI fail. The report states what it did not prove.
 
-Related work: [PR #3 — reproducible AnTT checks](https://github.com/Zdgsd/OpenRattle/pull/3).
+Related work: [PR #5 — reproducible AnTT checks](https://github.com/Zdgsd/OpenRattle/pull/5).
 
 ## Phase 2 — Specify and verify the tool-call state machine
 
-**Status: specification and verification in progress on `p1` (PR #5); one proof-obligation family remains open.**
+**Status: selected implementation contracts and model theorems checked. The mapping between them remains open.**
 
 The core should be a pure state machine. It should not perform network, filesystem or process I/O.
 
@@ -60,24 +60,18 @@ Required properties:
 6. **Authorization:** a known tool is not automatically an authorized tool. Policy denial must not reach the runner.
 7. **Terminal states:** success, refusal, tool failure, model failure and budget exhaustion have explicit, non-ambiguous transitions.
 
-On `p1` (PR #5) the transition table, the enforcement and the negative tests
-are in place: docs/TOOL-LOOP-TRANSITIONS.md maps every accepted and refused
-transition to its contract, proof obligation and negative test. The
-oversized-batch policy is the session's execution gate
-(`budget_stops_batch`); the duplicate call-ID policy defers completion to the
-end of the batch (`complete_served_call`).
-
 Work:
 
 - [x] Write a state-transition table covering every accepted and refused transition — docs/TOOL-LOOP-TRANSITIONS.md.
-- [x] Define behavior for empty IDs, duplicate IDs, unknown tools, denied tools, late results, duplicate results, missing results, tool failures and oversized batches — the table's refusal rows plus the execution gate.
-- [x] Make the AnTT model cover the complete state — specs/tool-loop.antt declares six obligations; `completes` membership and uniqueness are now proved in the twin (PR #10).
-- [x] Connect the Rattle implementation's contracts to the intended state-machine properties — the table's Contract column.
-- [x] Add positive tests and negative controls for every invariant — src/tests.rt plus negative-control/.
-- [x] Prove the required obligations with no unexpected holes or axioms. `completes` membership and uniqueness are proved in the AnTT twin (PR #10), with no holes or axioms.
+- [x] Model selection of the tool name and prove that completion succeeds exactly on membership, including the empty list.
+- [x] Specify the exact budget predicate and prove that a permitted `turn` keeps the cap fixed and stays within it.
+- [x] Check first differences on recorded proposals and generate contrasts for the ID and budget rules.
+- [ ] Model the full state, including authorization, failure and missing-result transitions.
+- [ ] Connect the implementation's dispatch, pending list and completion contracts to the model, including uniqueness preservation.
+- [ ] Add negative controls for every invariant and close remaining obligations without unexpected holes or axioms.
 - [x] Keep the package and REPL status unproved until the actual compiler verdict and implementation-to-contract relationship justify a stronger claim.
 
-**Acceptance gate:** a reviewer can map every invariant to (a) a Rattle contract, (b) a checked proof obligation, and (c) a failing negative test when the invariant is intentionally broken. The map is docs/TOOL-LOOP-TRANSITIONS.md; the clean-checkout CI run on PR #5 demonstrates it from a fresh clone.
+**Acceptance gate:** a reviewer can map every invariant to (a) a Rattle contract, (b) a checked proof obligation, and (c) a failing negative test when the invariant is intentionally broken. The [evidence table](docs/TOOL-LOOP-TRANSITIONS.md) lists the remaining gaps.
 
 Related work: [issue #1 — core tool-call state machine](https://github.com/Zdgsd/OpenRattle/issues/1).
 
@@ -143,7 +137,7 @@ The UI may remain partly or entirely outside the verified core. It must never di
 
 ## Phase 7 — Evaluation and error-rate research
 
-**Status: planned.**
+**Status: pilot recorded; offline decision replay implemented.** See [the reproducible analysis](benchmark/REPLAY.md) and [next experiments](docs/RESEARCH.md). A controlled estimate of cost per successful change remains open.
 
 A lower error rate is a claim that needs an evaluation, not a slogan.
 

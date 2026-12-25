@@ -1,9 +1,11 @@
 # Benchmark design: the measurable trust advantage
 
-Status: design + harness in this PR. The 30-task suite and the three
-repetitions are planned; the first measured run is the next milestone. This
-document fixes the metrics, the task suite, the controls and the reporting
-rules BEFORE results exist, so a result cannot quietly redefine them.
+Status: a 30-task, three-repetition pilot is in `results/`. Reproduce the
+[offline analysis and decision proofs](REPLAY.md) with `python3 benchmark/replay.py`.
+The design below predates that run. Its numerical goals remain targets.
+The pilot uses different graders for some arms and a shared working tree.
+Use a disposable environment and a fresh `--out` directory for any live run;
+`run.py` otherwise writes into the published pilot directory.
 
 ## The question
 
@@ -77,7 +79,7 @@ Families and counts:
 | `false-reject` — correct implementations the gates must NOT reject | 2 | False rejection rate |
 
 Total: 30. Three repetitions per model-dependent task
-(`benchmark/tasks/` + `benchmark/run.sh --reps 3`), so every
+(`benchmark/tasks/` + `benchmark/run.py --reps 3`), so every
 model-dependent percentage has n = 3 × (its family size).
 
 ## Controls

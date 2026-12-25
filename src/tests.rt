@@ -9,7 +9,7 @@
 //! (the batch cut, the answer path) is the benchmark harness's job
 //! (benchmark/), not this file's.
 
-use crate::provider::{Host, Settings};
+use crate::provider::{Call, Host, Settings};
 use crate::session::{self, Control, Runtime, TurnEnd};
 use crate::tool_loop::{Loop, Tool, Verdict};
 use std::string::String;
@@ -20,6 +20,18 @@ fn tools() -> Vec<Tool> {
     let mut registry: Vec<Tool> = Vec::new();
     registry.push(Tool { name: String::from("run"), program: String::from("sh") });
     registry
+}
+
+/// The dispatcher records one parseable line, excluding the arguments.
+#[test]
+fn call_trace_preserves_quoted_fields() {
+    let call = Call {
+        id: String::from("a\"b\nc"),
+        name: String::from("d\\e"),
+        arguments: String::from("omit me"),
+    };
+    let line = session::trace_call(0, &call, "unknown", false);
+    assert!(line == "{\"event\":\"call\",\"round\":0,\"id\":\"a\\\"b\\nc\",\"name\":\"d\\\\e\",\"verdict\":\"unknown\",\"executed\":false}");
 }
 
 /// A1 — a known call is served: `turn` answers `Run` carrying the tool's
@@ -131,6 +143,19 @@ fn budget_overrun_is_visible() {
     assert!(l.over_budget() == true);
     assert!(l.spent == 1);
     assert!(l.pending.len() == 1);
+}
+
+/// A refusal spends the final unit just like a dispatch. The cap stays fixed.
+#[test]
+fn refusal_spends_last_attempt() {
+    let mut l = Loop::new(tools(), 1);
+    l.turn("", "run", "");
+    assert!(l.pending.len() == 0);
+    assert!(l.spent == 1);
+    assert!(l.budget == 1);
+    assert!(l.over_budget());
+    let zero = Loop::new(tools(), 0);
+    assert!(zero.over_budget());
 }
 
 /// The terminal state `Failure`: a provider I/O error ends the turn as

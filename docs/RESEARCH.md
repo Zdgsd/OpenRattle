@@ -1,0 +1,55 @@
+# Can a bug report carry a checkable tool decision?
+
+**Proposed product direction, December 25, 2026.** A developer sees a repeated action in an agent session. They want to file an issue without uploading a transcript, and the maintainer wants a test that still catches the mistake after a refactor. OpenRattle can now turn a pilot trace into [a small case both people can run](../benchmark/REPLAY.md).
+
+The useful unit is **one disputed decision**. A recipient starts with a few integers and booleans, checks the earliest difference for every continuation, obtains the range of budgets that preserves it, then checks a neighboring input that restores agreement. An independent test exercises those inputs against the Rattle core. A reviewer can reject a proposed change that merely blocks everything: the contrasting valid call has to keep working.
+
+## Where this contributes
+
+| Prior work to compare | What it already does | What to measure here |
+|---|---|---|
+| [Forkrail](https://github.com/nickhuuu/forkrail), [Chronicle](https://aclanthology.org/2026.realm-1.71/) and [ContrAgent](https://github.com/SponsioLabs/ContrAgent) | Policy comparison, replay at selected boundaries and reporting the first violation | Can a second party reproduce the decision and prove its budget range with only an ID pattern and two flags per proposal? |
+| [vHarness](https://arxiv.org/abs/2612.20556) and [agent.lean](https://github.com/Volland/agent.lean) | Verified runtime kernels and policy monitors | Can an exported example follow a change into a native regression test, and can we prove that the live dispatcher and model agree? |
+| [Ratchet](https://github.com/h1km4t1ll0/ratchet) and [Rattle Agent Runtime](https://github.com/asdat/rattle-agent-runtime) | Rattle agent execution, approval and admission rules | Does the same example reproduce in a second implementation with the same ID and budget semantics? |
+| [TokenEconomizer](https://github.com/microsoft/TokenEconomizer) and [HarnessMinusMinus](https://github.com/microsoft/HarnessMinusMinus) | Measured agent cost or token reductions through other mechanisms | Which verified dispatch rules affect cost per successful task when ordinary checks implement the same policy? |
+
+These projects establish substantial prior work. The proposed contribution is the combination of a portable, content-minimized case, a checked range of equivalent budgets, and a positive control tied to the same prefix. Public priority, cross-runtime support and a general economic advantage remain unestablished.
+
+## Release criteria, in order
+
+| Dimension | Current evidence | What would justify a stronger claim |
+|---|---|---|
+| Originality of the coding-agent concept | A recorded incident becomes a shareable regression case. | Two independent maintainers reproduce previously unseen incidents using only exported JSON. Publish reproduction time, case sizes, cases that needed raw data and the fixes that kept the contrasting cases passing. |
+| Agent control | Two synchronous pilot policies; ID equality is scoped to pending calls. | Version the protocol for completion, cancellation and replay. Include a test for a late result after ID reuse, a failed spawn and an interrupted batch. Reject unsupported histories. |
+| Rattle ecosystem | The native driver exercises real `Loop` methods on synthetic names. | Extract the pure dispatcher as a reusable Rattle library. Demonstrate an independent consumer and shared conformance cases in CI, with a versioned compatibility table. |
+| Inference economics | The pilot separates tokens already incurred from later observed usage. | Freeze identical state at the first differing call and actually execute both continuations in isolated fixtures. Include a same-policy repeat to measure sampling noise. Report accepted work, token use and latency together. |
+| Benchmark credibility | Public traces, comparison groups, timeout accounting, negative tests. | Use clean, independent snapshots and the same acceptance test in both arms. Capture usage before termination, randomize order and pin model, decoding, binary and task revisions. Report task-clustered intervals and leave-one-task-out estimates on held-out repositories. |
+| Formal coverage | Implementation contracts for budget checks and spending, checked list properties, a replay budget theorem and concrete differential tests. | Prove one step of the actual Rattle dispatcher refines the model, then preservation across a batch. Connect the verdict to the runner, including failure. Test an implementation mutation that violates each property. |
+| Research value | A falsifiable test of where behavior can change. | Release a frozen protocol and examples from a second harness; obtain independent replication. Report ordinary coding and injected failure cases separately, including unfavorable outcomes. |
+| Production readiness | Offline replay does no tool execution. The live REPL can invoke a shell. | Require explicit capabilities, workspace confinement and approval bound to the exact operation. Test cancellation, child cleanup, time/output limits, environment filtering and refusal under missing evidence. Obtain independent review before deployment. |
+
+## Next experiment: transfer a decision
+
+1. Pick a second harness with observable batch boundaries and stable tool IDs. Have its maintainer label a held-out set of valid calls, duplicate IDs, unknown names and oversized batches. Record which facts the harness cannot supply. A missing ID is different from an explicitly empty ID.
+2. Export only the projection. Give a second reviewer the JSON and the versioned semantics. Recreate the checked examples locally. Report agreement, abstentions and mismatches separately. A verifier that silently maps missing data to a refusal fails this test.
+3. Run the same cases on both implementations. For each discrepancy keep the shortest differing prefix and its contrast. A successful fix passes the incident, the contrast and the unchanged examples.
+4. Only then measure whether the fix reduced work. Freeze and restore the model context and disposable tool state at the split. Compare the original policy, ordinary checks implementing the revised rules, and the Rattle implementation of those rules. The last two should agree on decisions. A difference between them needs investigation before interpreting any timing result.
+
+The [draft work on PR #14](https://github.com/Zdgsd/OpenRattle/pull/14) includes a separate preregistration, policy work, latency instrumentation and a completed-result cache. Keep the frozen analysis separate from this exploratory one. A future cache-aware projection needs evidence of equivalent tool, arguments and relevant workspace state. The current export intentionally discards those facts, so it cannot certify result reuse.
+
+## Local verification record
+
+The local check used OpenRattle base `2e4a517` plus these changes. The original `bazel test //:tool_loop_test` stopped at a missing `build/rattle`. For the successful run, a separate checkout of the pinned upstream source (`3237c1496bb7566637d2bacf51c67d8c984d4e56`) used a copy of the installed Linux preview compiler in `rattle/build/rattle`. The kit identifies itself as `0.1.0-preview.2` / `af85f4ed9041`; the compiler reports its own version as unknown. Its SHA-256 was `49a6dd26898f02f8bb9246bb3ecb547da404076d3b396b8555c92532fe9a9c2f`. This is a record of the tested binary, not an independent attestation or a from-source compiler bootstrap.
+
+The following Bash commands show the local override. `preview` points to that separate checkout. The main AnTT check uses the original pinned checker built from source, independently of the preview compiler.
+
+```bash
+preview=/tmp/opencode/rattle-bazel-preview
+export USE_BAZEL_VERSION=9.3.1
+opts=(--override_module="rattle=$preview/rattle" --sandbox_add_mount_pair="$preview" --lockfile_mode=off --jobs=4 --noshow_progress)
+bazel build "${opts[@]}" //:agent //:repl --keep_going
+bazel test "${opts[@]}" //:tool_loop_test --test_output=all
+EVIDENCE_OUT=evidence-record.json bash tools/check-specs.sh
+```
+
+Both targets built. The Rattle test harness reported `11 passed, 0 failed`. In a temporary copy, changing `self.spent >= self.budget` to `self.spent > self.budget` while preserving the contract failed the library build at `tool_loop-impl-Loop-over_budget`. The three main specification files admitted 17 declarations with zero holes, rejections or assumed declarations; both negative controls exited 1. The [replay test suite](../benchmark/REPLAY.md#check-the-statements-independently) ran 20 tests with the optional tools enabled. The REPL, provider, session and OS execution remain outside the library proof.

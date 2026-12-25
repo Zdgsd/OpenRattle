@@ -10,6 +10,8 @@ OpenRattle puts a pure control layer between the model and external effects. Tha
 
 The expected benefit is narrower than "AI code is correct": reduce failures caused by agent orchestration and control logic. Whether this improves end-to-end coding outcomes is an empirical question.
 
+The first review workflow is [offline decision replay](benchmark/REPLAY.md). Share a short sequence of batch boundaries, local ID numbers and registration bits. A reviewer can check the first policy disagreement, the budgets that preserve it, and a contrasting input on which both policies agree. [Research criteria](docs/RESEARCH.md) separate the value of sharing evidence from the performance effect of changing runtime rules.
+
 ## System shape
 
 ~~~text
@@ -40,7 +42,7 @@ The provider and executor are effectful boundaries. The state machine should rem
 | Module | Responsibility | Current boundary |
 |---|---|---|
 | src/message.rt | Message roles, parts and text extraction | Rattle implementation; an AnTT twin exists and is checker-admitted. |
-| src/tool_loop.rt | Tool lookup, dispatch, pending call IDs, completion, budget counter | Pure Rattle implementation with contracts; dispatch and text_of discharged in the crate proof pass. [docs/TOOL-LOOP-TRANSITIONS.md](docs/TOOL-LOOP-TRANSITIONS.md) maps every invariant. `completes` membership and uniqueness proved in the AnTT twin (PR #10). |
+| src/tool_loop.rt | Tool lookup, dispatch, pending call IDs, completion, budget counter | Pure implementation with contracts on construction and spending. [Transition evidence](docs/TOOL-LOOP-TRANSITIONS.md) separates tests from theorems about the model. |
 | src/spawn.rt | Linux child process execution and wait-status handling | FFI / OS boundary; prototype, not a sandbox. |
 | src/provider.rt | HTTP request and provider response parsing | Network and protocol boundary; prototype. |
 | src/session.rt | Conversation loop connecting provider, state machine and process runner | Runtime orchestration; unproved boundary. |
@@ -61,7 +63,7 @@ Use these terms precisely. They describe different evidence and are not intercha
 | Rattle verdict | The compiler's configured proof obligations passed for the target being built, under the compiler's documented trusted base and exclusions. | Every module, binary, dependency, provider or OS effect is covered. |
 | Independently reproduced | Another clean environment reran the same checks against pinned inputs. | The checker, compiler, specification or environment is infallible. |
 
-The repository currently records fourteen admitted AnTT declarations across message.antt, spawn.antt and tool-loop.antt, with no rejected declarations or holes in that recorded run. That is useful evidence about those files. It is not an implementation-level proof of the whole agent.
+The repository records 17 admitted AnTT declarations across message.antt, spawn.antt and tool-loop.antt, with no rejected declarations or holes in that run. Declarations include definitions. The separate replay model checks projected call sequences. Neither result establishes implementation-level correctness of the whole agent.
 
 The top-level package manifest remains proved = false. The repl binary is configured unproved. BUILD.bazel also explicitly excludes provider, session and spawn from the library's proof set. Keep these boundaries visible.
 
@@ -77,7 +79,7 @@ The first target is the control state machine, not the model or terminal UI.
 6. Budget limits are enforced before accepting and executing each call, including within a batch.
 7. Every accepted transition preserves the state invariants.
 
-These properties are enforced in src/tool_loop.rt and src/session.rt, and docs/TOOL-LOOP-TRANSITIONS.md maps each one to its contract, proof obligation and negative test. Enforcement is not yet full proof: the `completes` membership and uniqueness obligations are proved in the AnTT twin (PR #10), and the AnTT twins are checker admissions about the model world, not implementation-level proofs.
+These are targets. The controlled session currently checks registration, pending identity and a per-call budget. Independent authorization, full transition preservation and correspondence between the model and running code remain open. See [the evidence table](docs/TOOL-LOOP-TRANSITIONS.md) for the exact scope.
 
 ## Proof discipline
 

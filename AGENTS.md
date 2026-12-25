@@ -10,7 +10,7 @@ The terminal prototype runs against an OpenAI-compatible endpoint and currently 
 
 The package manifest keeps proved = false. The REPL binary is configured unproved. Some library modules are explicitly excluded from proof in BUILD.bazel. Do not describe the whole agent as fully verified or production-safe.
 
-The recorded AnTT run lists fourteen admitted declarations, zero rejected declarations and zero holes across the current message, spawn and tool-loop files. That is checker evidence about those declarations only. It does not establish that the model describes the implementation or that every runtime behavior is covered.
+The recorded AnTT run lists seventeen admitted declarations, zero rejected declarations and zero holes across the current message, spawn and tool-loop files. The replay model is checked separately. This evidence does not establish that the model describes the implementation or that every runtime behavior is covered.
 
 ## Before changing code
 
