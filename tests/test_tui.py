@@ -50,10 +50,12 @@ class TerminalTests(unittest.TestCase):
         self.folder = Path(tmp.name)
         self.root = self.folder / 'work'
         self.root.mkdir()
-        for name in ('has_colors', 'flushinp'):
-            stub = patch('curses.' + name, return_value=False)
-            self.addCleanup(stub.stop)
-            setattr(self, name, stub.start())
+        colors = patch('curses.has_colors', return_value=False)
+        colors.start()
+        self.addCleanup(colors.stop)
+        flush = patch('curses.flushinp')
+        self.flushinp = flush.start()
+        self.addCleanup(flush.stop)
 
     def screen(self, keys, **size):
         self.window = Window(keys, **size)

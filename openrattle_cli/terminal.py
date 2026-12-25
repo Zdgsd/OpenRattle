@@ -48,10 +48,11 @@ def report(policy):
     return f"Local checks passed · {', '.join(totals)} · {model}"
 
 
-def command(session, line):
+def command(session, line, screen=None):
     cmd, _, arg = line.partition(" ")
     arg = arg.strip()
     state, policy, w = session.state, session.policy, session.workspace
+    tell = session.tell
     if cmd == "/help":
         tell(HELP)
     elif cmd == "/status":
@@ -68,6 +69,8 @@ def command(session, line):
             tell(policy.propose())
     elif cmd == "/clear":
         session.clear()
+        if screen:
+            screen.clear()
         tell("Cleared chat and read cache. Session undo remains available.")
     elif cmd == "/changes":
         tell("\n".join(change.preview() for change in w.undo_stack) or "No session edits.")
@@ -87,6 +90,8 @@ def command(session, line):
             state.notes.clear()
             state.save()
             session.clear()
+            if screen:
+                screen.clear()
             tell("Notes and chat cleared.")
     elif cmd == "/skill":
         name, _, text = arg.partition(" ")
@@ -105,6 +110,7 @@ def command(session, line):
             raise Refused("Unknown skill. Use /skills to list saved prompts.")
         if cmd == "/use":
             session.turn(state.skills[name] + (f"\nTask: {task}" if task else ""))
+            tell(session.status())
         elif w.confirm(f"Delete skill {name}?"):
             del state.skills[name]
             state.save()
@@ -113,14 +119,15 @@ def command(session, line):
         tell("Unknown command. Use /help.")
 
 
-def interactive(session):
+def interactive(session, screen=None):
+    tell = session.tell
     while True:
         try:
-            line = input("\nopenrattle › ").strip()
+            line = (screen.read() if screen else input("\nopenrattle › ")).strip()
             if line in ("/quit", "/exit"):
                 return 0
             if line.startswith("/"):
-                command(session, line)
+                command(session, line, screen)
             elif line:
                 session.turn(line)
                 tell(session.status())
@@ -133,12 +140,53 @@ def interactive(session):
             tell(exc)
 
 
+def workspace_session(args, root, state, provider, verify, screen=None):
+    show, approve = (screen.tell, screen.confirm) if screen else (tell, confirm)
+    policy = Policy(state, show, verify=verify)
+    session = Session(Workspace(root, policy, show, approve), provider, args.budget)
+    if screen:
+        screen.welcome = (f"{provider.model} · {provider.host}", str(root), report(policy))
+    else:
+        show(report(policy))
+        show(f"OpenRattle · {root}\n{provider.model} at {provider.host} · {args.budget} attempts per request")
+        show("Use a disposable project. Visible files, results and saved notes can go to the model.\n"
+             "Edits and tests require review. /help for commands · Ctrl-C to interrupt.")
+    if args.ask is not None:
+        result = session.turn(args.ask)
+        show(session.status())
+        return 0 if result == "answered" else 1
+    return interactive(session, screen)
+
+
+def full_screen(args):
+    if args.plain or args.demo or args.check or args.ask is not None:
+        return False
+    if sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("TERM") not in (None, "", "dumb"):
+        try:
+            import curses
+        except ImportError:
+            pass
+        else:
+            try:
+                curses.setupterm()
+                if curses.tigetstr("cup"):
+                    return True
+            except curses.error:
+                pass
+    if args.tui:
+        raise ValueError("--tui requires an interactive terminal with curses. Try --plain.")
+    return False
+
+
 def main():
     parser = argparse.ArgumentParser(prog="openrattle", description="Review coding changes in a local project.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--demo", action="store_true", help="try a scripted session in a temporary project")
     mode.add_argument("--check", action="store_true", help="replay local cases offline and exit")
     mode.add_argument("--ask", metavar="TASK", help="handle one request and exit; approvals still require a terminal")
+    display = parser.add_mutually_exclusive_group()
+    display.add_argument("--tui", action="store_true", help="require the full-screen interface (automatic on supported terminals)")
+    display.add_argument("--plain", action="store_true", help="use the line-oriented terminal")
     parser.add_argument("--workspace", type=Path, default=Path.cwd(), help="project directory (default: here)")
     parser.add_argument("--astra", action="store_true", help="use GPT-6.3 Astra via your local OpenCode Xingchi connection")
     parser.add_argument("--url", help="Chat Completions base URL or full /v1/responses endpoint")
@@ -152,7 +200,10 @@ def main():
         parser.error("--astra selects its own provider and model; omit --url and --model")
     if args.ask is not None and not args.ask.strip():
         parser.error("--ask requires a nonempty request")
+    if args.tui and (args.ask is not None or args.check or args.demo):
+        parser.error("--tui is for interactive sessions; omit --ask, --check and --demo")
     try:
+        use_tui = full_screen(args)
         verify = model_checker()
         if args.demo:
             from .demo import demonstrate
@@ -162,9 +213,8 @@ def main():
         if not root.is_dir():
             raise ValueError("workspace must be a directory")
         with project(root) as state:
-            policy = Policy(state, tell, verify=verify)
-            tell(report(policy))
             if args.check:
+                tell(report(Policy(state, tell, verify=verify)))
                 return 0
             if ROOT.is_relative_to(root) or root.is_relative_to(ROOT):
                 raise ValueError("choose a --workspace separate from the running OpenRattle installation")
@@ -174,16 +224,19 @@ def main():
                 url = args.url or os.environ.get("OPENRATTLE_URL", "http://127.0.0.1:8080")
                 model = args.model or os.environ.get("OPENRATTLE_MODEL", "qwythos-35b")
                 provider = Provider(url, model, os.environ.get("OPENRATTLE_KEY", ""))
-            tell(f"OpenRattle · {root}\n{provider.model} at {provider.host} · {args.budget} attempts per request")
-            tell("Use a disposable project. Visible files, results and saved notes can go to the model.\n"
-                 "Edits and tests require review. /help for commands · Ctrl-C to interrupt.")
-            workspace = Workspace(root, policy, tell, confirm)
-            session = Session(workspace, provider, args.budget)
-            if args.ask is not None:
-                result = session.turn(args.ask)
-                tell(session.status())
-                return 0 if result == "answered" else 1
-            return interactive(session)
+            if use_tui:
+                import curses
+                from .tui import Screen
+
+                def launch(win):
+                    screen = Screen(win, root, provider.model, args.budget)
+                    return workspace_session(args, root, state, provider, verify, screen)
+
+                try:
+                    return curses.wrapper(launch)
+                except curses.error as exc:
+                    raise RuntimeError("Terminal error. Check completed edits before restarting with --plain.") from exc
+            return workspace_session(args, root, state, provider, verify)
     except (OSError, RuntimeError, ValueError, RecursionError, subprocess.TimeoutExpired) as exc:
         print(f"OpenRattle stopped: {visible(exc)}", file=sys.stderr)
         return 1
