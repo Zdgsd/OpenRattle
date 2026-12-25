@@ -20,6 +20,8 @@ class PilotReportTest(unittest.TestCase):
         self.assertEqual((a["duplicate"], a["empty"], a["excess"]), (153, 62, 41))
         self.assertEqual((a["repo_passes"], b["repo_passes"], a["repo_perfect"], b["repo_perfect"]),
                          (29, 34, 6, 10))
+        self.assertEqual(a["repo_by_family"], {"impl": "20/24", "regression": "9/12"})
+        self.assertEqual(b["repo_by_family"], {"impl": "23/24", "regression": "11/12"})
         for arm, escapes, missing in ((a, 3, 2), (b, 2, 3)):
             self.assertEqual((arm["escapes"], arm["guarded_completed"], arm["protected_timeouts"]),
                              (escapes, 7, missing))
