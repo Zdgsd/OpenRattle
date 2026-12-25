@@ -11,7 +11,7 @@
 
 use crate::provider::{Call, Host, Settings};
 use crate::session::{self, Control, Runtime, TurnEnd};
-use crate::tool_loop::{Loop, Tool, Verdict};
+use crate::tool_loop::{self, Loop, Tool, Verdict};
 use std::string::String;
 
 /// One known tool (`run` -> `sh`), so registry lookups have something to
@@ -20,6 +20,32 @@ fn tools() -> Vec<Tool> {
     let mut registry: Vec<Tool> = Vec::new();
     registry.push(Tool { name: String::from("run"), program: String::from("sh") });
     registry
+}
+
+#[test]
+fn reviewed_snapshot_required() {
+    assert!(tool_loop::may_apply(true, true));
+    assert!(!tool_loop::may_apply(true, false));
+    assert!(!tool_loop::may_apply(false, true));
+    assert!(!tool_loop::may_apply(false, false));
+}
+
+#[test]
+fn early_pause_preserves_double_checks() {
+    assert!(!tool_loop::pause_reads(2, true));
+    assert!(tool_loop::pause_reads(3, true));
+    assert!(!tool_loop::pause_reads(3, false));
+    assert!(tool_loop::pause_reads(4, false));
+}
+
+#[test]
+fn cut_leaves_last_call_pending_and_spends_nothing() {
+    let mut l = Loop::new(tools(), 1);
+    assert!(l.attempt("c1", "run", "").is_some());
+    assert!(!l.attempt("c2", "run", "").is_some());
+    assert!(l.spent == 1);
+    assert!(l.pending.len() == 1);
+    assert!(l.complete("c1"));
 }
 
 /// The dispatcher records one parseable line, excluding the arguments.

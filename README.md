@@ -4,10 +4,9 @@
 
 <h1 align="center">OpenRattle</h1>
 
-<p align="center"><strong>Turn a coding agent’s tool decision into a reproducible test.</strong></p>
+<p align="center"><strong>A coding agent that turns tool mistakes into regression tests.</strong></p>
 
-<p align="center">OpenRattle checks proposed calls in Rattle.<br>
-Replay a decision offline and share the exact conditions that changed it.</p>
+<p align="center">Review each edit. Keep project habits. Replay past decisions before the next session.</p>
 
 <p align="center">
   <a href="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml"><img src="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml/badge.svg?branch=main" alt="AnTT specifications CI"></a>
@@ -20,7 +19,27 @@ Replay a decision offline and share the exact conditions that changed it.</p>
 
 ---
 
-## Reproduce a duplicate call in 107 bytes
+## Try the workspace agent
+
+From an extracted Linux x86-64 bundle or a checkout built with `bazel build //:gate`:
+
+```sh
+./openrattle --demo
+```
+
+The demo runs offline in a temporary directory with scripted replies and approvals. Another editor changes the file during review. OpenRattle refuses the stale change, accepts a freshly reviewed diff, saves a reusable workflow and rechecks the incident when the project reopens.
+
+For a real session, choose a **disposable project** outside the installation. Use Python 3.10+ and an OpenAI-compatible model that supports function tools:
+
+```sh
+./openrattle --workspace /path/to/sample --url http://127.0.0.1:8080 --model your-model
+```
+
+The model can read visible files. It needs your approval to apply a diff or request an isolated Python test run. Use `/changes`, `/undo`, `/skills`, `/guard` and `/check` inside the terminal. Repeated read-only rounds can trigger a proposal to pause earlier. A previous answer that would have been interrupted vetoes the change. You decide whether to enable it.
+
+[Workspace guide](docs/WORKSPACE.md) · [Build from source](#build-from-source) · [Security limits](#security-boundary)
+
+## Behind the scenes: a duplicate call in 107 bytes
 
 A model asked for two tools in one reply and used the same ID twice. Would the second call run? Would raising the budget change the answer? A reviewer can answer both questions without the original commands, repository or model.
 
@@ -63,14 +82,13 @@ The model can still propose bad code, misunderstand a task, or return malformed 
 | Selected Rattle contracts | Discharged for the message and tool-loop modules in the proof-enabled library target. |
 | AnTT specifications | 17 admitted declarations, 0 rejected, 0 holes across three spec files. The offline replay model is checked separately. |
 | Clean-checkout CI | Fetches pinned Rattle source, builds the checker, runs specs and a negative control, and uploads evidence. |
+| Workspace agent | Structured model tools, reviewed single-file edits, session undo, optional isolated Python tests, local project memory and automatic decision replay. |
 | Provider, session, process runner | Prototype boundaries; excluded from the library proof set. |
-| Whole package and REPL | Unproved. |
+| Whole package, terminal, gate driver and research REPL | Unproved. |
 
 An AnTT declaration being admitted is not the same as proving the implementation refines it. A proof-enabled library target is not a proof of the whole agent. The package manifest remains <code>proved = false</code>; the REPL binary is also configured unproved.
 
-## Run it
-
-The current interface is a terminal REPL. It connects to an OpenAI-compatible chat-completions endpoint.
+## Build from source
 
 **Requirements:** Git, Bazel, a bootstrapped Rattle compiler and a compatible local endpoint. The setup script fetches sources. Follow the [upstream bootstrap instructions](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) if `../rattle-src/rattle/build/rattle` is missing. The offline example above needs none of this setup.
 
@@ -79,10 +97,15 @@ git clone https://github.com/Zdgsd/OpenRattle.git
 cd OpenRattle
 
 bash tools/setup-rattle-source.sh
-bazel build //:repl
+bazel build //:gate
+./openrattle --demo
 ~~~
 
-Configure the model endpoint:
+From a checkout, set `ANTTPATH` to the absolute path to the pinned checker to also check projected dispatch cases with AnTT. Native replay always runs. The [local packaging command](docs/WORKSPACE.md#from-source) includes the checker and library. The preview bundle is a local build; it has no public release or independent attestation.
+
+### Separate research REPL
+
+The pilot uses `//:repl`, an earlier prototype with an **unrestricted shell**. Only run this in an isolated, disposable environment. It does not use the workspace agent's review or memory features.
 
 ~~~sh
 export OPENRATTLE_URL="http://127.0.0.1:8080"
@@ -92,7 +115,7 @@ export OPENRATTLE_KEY="your-key"
 bazel run //:repl
 ~~~
 
-Optional environment variables:
+Research REPL environment variables:
 
 | Variable | Purpose |
 |---|---|
@@ -105,7 +128,7 @@ Optional environment variables:
 <blockquote>
 <strong>Do not run this against sensitive or untrusted workspaces.</strong>
 
-The default <code>read</code> tool reads files using <code>cat</code>. The default <code>run</code> tool executes commands through <code>sh -c</code> with the permissions of the user running OpenRattle. There is no complete OS sandbox, workspace confinement, or human approval gate yet. Use a disposable test repository and keep secrets out of the process environment.
+The workspace agent sends visible file data, test results and project notes to your chosen model. Test execution requires Bubblewrap and user namespaces. File checks cannot exclude every secret or concurrent writer. The separate research REPL uses <code>cat</code> and <code>sh -c</code> with the user's permissions and has no approval or workspace boundary. Use disposable fixtures and keep secrets out of projects.
 </blockquote>
 
 Rattle contracts govern the control logic that is actually in scope. They do not make shell commands safe, validate model intent, or prove generated code correct.

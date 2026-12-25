@@ -8,6 +8,8 @@ OpenRattle is a coding agent built with Rattle. Its differentiator is not that t
 
 The research question is whether those guarantees measurably reduce specific agent failures: invalid tool execution, confused call/result pairing, duplicate execution, budget overruns and unsafe approval transitions.
 
+The [workspace agent](docs/WORKSPACE.md) exercises a narrow path across several phases. It runs the same `Loop::attempt` as the controlled research REPL. Its entry point, registry, per-request budget and execution permissions are separate. Existing pilot results do not measure this agent.
+
 ## Status key
 
 - **Done:** present in the repository and described accurately below.
@@ -66,6 +68,7 @@ Work:
 - [x] Model selection of the tool name and prove that completion succeeds exactly on membership, including the empty list.
 - [x] Specify the exact budget predicate and prove that a permitted `turn` keeps the cap fixed and stays within it.
 - [x] Check first differences on recorded proposals and generate contrasts for the ID and budget rules.
+- [x] Share a checked attempt-spending contract across both controlled entry points. Check the edit authorization predicate and read-streak thresholds over explicit inputs.
 - [ ] Model the full state, including authorization, failure and missing-result transitions.
 - [ ] Connect the implementation's dispatch, pending list and completion contracts to the model, including uniqueness preservation.
 - [ ] Add negative controls for every invariant and close remaining obligations without unexpected holes or axioms.
@@ -77,7 +80,9 @@ Related work: [issue #1 — core tool-call state machine](https://github.com/Zdg
 
 ## Phase 3 — Permission and execution boundary
 
-**Status: planned. Do this before expanding shell capabilities.**
+**Status: in progress for the workspace agent. The benchmark REPL still has an unrestricted shell.**
+
+The workspace agent has no shell tool. It limits file access with directory-relative operations, requires interactive review of changes and runs a fixed Python test command only on an approved snapshot in Bubblewrap. The remaining gate includes hostile concurrent filesystem changes, more complete process lifecycle evidence and independent review.
 
 A formally specified dispatcher is not a sandbox. Rattle does not automatically make an external command safe.
 
@@ -96,14 +101,14 @@ A formally specified dispatcher is not a sandbox. Rattle does not automatically 
 
 ## Phase 4 — Coding workspace
 
-**Status: planned.**
+**Status: in progress.** One-file exact replacements and creation in existing directories are available. Undo is session-local and limited to the last 32 edits. Cross-file transactions and durable recovery are open.
 
 Build coding-agent features on top of the policy and execution boundary:
 
 - [ ] Workspace discovery and repository status.
-- [ ] File listing and bounded file reads.
-- [ ] Structured patch generation and application.
-- [ ] Diff preview before approval.
+- [x] File listing and bounded file reads.
+- [x] Structured single-file replacement with exact matching and reviewed application.
+- [x] Diff preview before approval.
 - [ ] Atomic writes, backup or rollback behavior, and conflict detection.
 - [ ] Explicit test/build command execution.
 - [ ] Git diff and status summaries.
@@ -113,10 +118,10 @@ Build coding-agent features on top of the policy and execution boundary:
 
 ## Phase 5 — Provider and protocol hardening
 
-**Status: planned.**
+**Status: in progress.** The workspace provider supports complete non-streaming Chat Completions responses, HTTPS and loopback HTTP. The pilot provider retains its original wire dialect.
 
 - [ ] Define a provider-neutral request and response model.
-- [ ] Support structured tool-call payloads without relying on a text annotation fallback.
+- [x] Support structured tool-call payloads in the workspace agent without a text annotation fallback.
 - [ ] Add streaming with explicit partial-message and cancellation states.
 - [ ] Test malformed JSON, duplicate IDs, partial responses, provider timeouts and retry behavior.
 - [ ] Keep provider parsing outside the verified core where possible; verify the validated data passed into the state machine.
@@ -126,10 +131,13 @@ Build coding-agent features on top of the policy and execution boundary:
 
 ## Phase 6 — Terminal experience
 
-**Status: research / later.**
+**Status: in progress.** The line-oriented terminal includes an offline demo, local project notes and skills, diff review, undo, offline checks and a reviewed earlier pause after a repeated read incident.
 
 - [ ] Interactive TUI with task history and tool-call visibility.
-- [ ] Diff review and approval interface.
+- [x] Diff review and approval interface.
+- [x] Capture a content-minimized first dispatch difference per batch; replay saved cases and contrasts before the next session.
+- [x] Compare a fixed read policy candidate to historical controls and require explicit selection.
+- [ ] Evaluate skill usefulness, false pauses and the cost of automatic checks on independently graded tasks.
 - [ ] Clear display of proof status, assumptions and unverified boundaries.
 - [ ] Session resume and cancellation.
 

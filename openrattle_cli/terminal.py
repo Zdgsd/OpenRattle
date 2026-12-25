@@ -1,0 +1,171 @@
+"""The human side of OpenRattle. Slash commands are parsed only from user input."""
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from .policy import ROOT, Policy, model_checker
+from .provider import Provider
+from .session import Session
+from .state import MAX_BATCH, SKILL, project, valid_text
+from .workspace import Refused, Workspace
+
+HELP = """Enter a coding request, or use a local command:
+  /changes · review session edits       /undo · review reversing the last edit
+  /check   · replay saved cases         /guard [enable|reset] · read loop policy
+  /remember TEXT · add a project note   /memory · list notes   /forget · clear notes
+  /skill NAME TEXT · save a prompt      /skills · list   /use NAME [TASK] · send   /drop NAME
+  /clear · clear chat and read cache    /quit · end session
+Project notes go to the configured model. Skills are sent only when used."""
+
+
+def visible(text):
+    return "".join(ch if ch.isprintable() or ch == "\n" else ascii(ch)[1:-1] for ch in str(text))
+
+
+def tell(text):
+    print("  " + visible(text).replace("\n", "\n  "), flush=True)
+
+
+def confirm(question):
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        tell("Approval requires an interactive terminal. Declined.")
+        return False
+    try:
+        return input(f"\n{question} Type yes to approve [no] › ").strip() == "yes"
+    except EOFError:
+        return False
+
+
+def report(policy):
+    s = policy.state
+    model = "AnTT dispatch model enabled" if policy.verify else "native replay only"
+    def count(items, label):
+        return f"{len(items)} {label}{'' if len(items) == 1 else 's'}"
+    totals = [count(s.cases, "dispatch case"), count(s.conflicts, "conflict case"), count(s.stalls, "read stall")]
+    return f"Local checks passed · {', '.join(totals)} · {model}"
+
+
+def command(session, line):
+    cmd, _, arg = line.partition(" ")
+    arg = arg.strip()
+    state, policy, w = session.state, session.policy, session.workspace
+    if cmd == "/help":
+        tell(HELP)
+    elif cmd == "/check":
+        policy.check(state.early)
+        if policy.verify:
+            policy.verify(state.cases)
+        tell(report(policy))
+    elif cmd == "/guard":
+        if arg in ("enable", "reset"):
+            tell(policy.select(arg == "enable", w.confirm))
+        else:
+            tell(policy.propose())
+    elif cmd == "/clear":
+        session.clear()
+        tell("Cleared chat and read cache. Session undo remains available.")
+    elif cmd == "/changes":
+        tell("\n".join(change.preview() for change in w.undo_stack) or "No session edits.")
+    elif cmd == "/undo":
+        w.undo()
+        session.clear()
+    elif cmd == "/memory":
+        tell("\n".join(state.notes) or "No project notes.")
+    elif cmd == "/remember":
+        if not valid_text(arg) or len(state.notes) >= 12:
+            raise Refused("Use /remember TEXT (1–512 printable characters, up to 12 notes).")
+        state.notes.append(arg)
+        state.save()
+        tell("Saved. This note goes to the model with future requests in this project.")
+    elif cmd == "/forget":
+        if w.confirm("Remove all project notes and clear this chat?"):
+            state.notes.clear()
+            state.save()
+            session.clear()
+            tell("Notes and chat cleared.")
+    elif cmd == "/skill":
+        name, _, text = arg.partition(" ")
+        if not SKILL.fullmatch(name) or not valid_text(text) or len(state.skills) >= 12:
+            raise Refused("Use /skill name TEXT (lowercase name, 1–512 characters, up to 12 skills).")
+        if name in state.skills:
+            raise Refused("Name already used. Use /drop NAME before replacing it.")
+        state.skills[name] = text
+        state.save()
+        tell(f"Saved. Run with /use {name}.")
+    elif cmd == "/skills":
+        tell("\n".join(f"{k} · {v}" for k, v in state.skills.items()) or "No project skills.")
+    elif cmd in ("/use", "/drop"):
+        name, _, task = arg.partition(" ")
+        if name not in state.skills or (cmd == "/drop" and task):
+            raise Refused("Unknown skill. Use /skills to list saved prompts.")
+        if cmd == "/use":
+            session.turn(state.skills[name] + (f"\nTask: {task}" if task else ""))
+        elif w.confirm(f"Delete skill {name}?"):
+            del state.skills[name]
+            state.save()
+            tell("Skill removed.")
+    else:
+        tell("Unknown command. Use /help.")
+
+
+def interactive(session):
+    while True:
+        try:
+            line = input("\nopenrattle › ").strip()
+            if line in ("/quit", "/exit"):
+                return 0
+            if line.startswith("/"):
+                command(session, line)
+            elif line:
+                session.turn(line)
+        except EOFError:
+            return 0
+        except KeyboardInterrupt:
+            session.clear()
+            tell("Interrupted. Check /changes and the files; completed edits remain on disk.")
+        except Refused as exc:
+            tell(exc)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="openrattle", description="Review coding changes in a local project.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--demo", action="store_true", help="try a scripted session in a temporary project")
+    mode.add_argument("--check", action="store_true", help="replay local cases offline and exit")
+    parser.add_argument("--workspace", type=Path, default=Path.cwd(), help="project directory (default: here)")
+    parser.add_argument("--url", default=os.environ.get("OPENRATTLE_URL", "http://127.0.0.1:8080"))
+    parser.add_argument("--model", default=os.environ.get("OPENRATTLE_MODEL", "qwythos-35b"))
+    parser.add_argument("--budget", type=int, default=os.environ.get("OPENRATTLE_BUDGET", "24"),
+                        help="tool attempts per user request (1–64)")
+    args = parser.parse_args()
+    if not 1 <= args.budget <= MAX_BATCH:
+        parser.error("budget must be 1–64")
+    try:
+        verify = model_checker()
+        if args.demo:
+            from .demo import demonstrate
+            demonstrate(tell, verify)
+            return 0
+        root = args.workspace.resolve(strict=True)
+        if not root.is_dir():
+            raise ValueError("workspace must be a directory")
+        with project(root) as state:
+            policy = Policy(state, tell, verify=verify)
+            tell(report(policy))
+            if args.check:
+                return 0
+            if ROOT.is_relative_to(root) or root.is_relative_to(ROOT):
+                raise ValueError("choose a --workspace separate from the running OpenRattle installation")
+            provider = Provider(args.url, args.model, os.environ.get("OPENRATTLE_KEY", ""))
+            tell(f"OpenRattle · {root}\n{args.model} at {provider.endpoint.hostname} · {args.budget} attempts per request")
+            tell("Use a disposable project. Visible files, results and saved notes can go to the model.\n"
+                 "Edits and tests require review. /help for commands · Ctrl-C to interrupt.")
+            workspace = Workspace(root, policy, tell, confirm)
+            return interactive(Session(workspace, provider, args.budget))
+    except (OSError, RuntimeError, ValueError, RecursionError, subprocess.TimeoutExpired) as exc:
+        print(f"OpenRattle stopped: {visible(exc)}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130

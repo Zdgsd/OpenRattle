@@ -1,6 +1,6 @@
 # Can a bug report carry a checkable tool decision?
 
-**Proposed product direction, December 25, 2026.** A developer sees a repeated action in an agent session. They want to file an issue without uploading a transcript, and the maintainer wants a test that still catches the mistake after a refactor. OpenRattle can now turn a pilot trace into [a small case both people can run](../benchmark/REPLAY.md).
+**Research direction, December 25, 2026.** A developer sees a repeated action in an agent session. They want to file an issue without uploading a transcript, and the maintainer wants a test that still catches the mistake after a refactor. OpenRattle can turn a pilot trace into [a small case both people can run](../benchmark/REPLAY.md). The [workspace agent](WORKSPACE.md) now collects cases directly from live batches, before any tool runs. It also tests a candidate read pause against past streaks before letting the user select it. This behavior has not been evaluated on the pilot.
 
 The useful unit is **one disputed decision**. A recipient starts with a few integers and booleans, checks the earliest difference for every continuation, obtains the range of budgets that preserves it, then checks a neighboring input that restores agreement. An independent test exercises those inputs against the Rattle core. A reviewer can reject a proposed change that merely blocks everything: the contrasting valid call has to keep working.
 
@@ -26,7 +26,7 @@ These projects establish substantial prior work. The proposed contribution is th
 | Benchmark credibility | Public traces, comparison groups, timeout accounting, negative tests. | Use clean, independent snapshots and the same acceptance test in both arms. Capture usage before termination, randomize order and pin model, decoding, binary and task revisions. Report task-clustered intervals and leave-one-task-out estimates on held-out repositories. |
 | Formal coverage | Implementation contracts for budget checks and spending, checked list properties, a replay budget theorem and concrete differential tests. | Prove one step of the actual Rattle dispatcher refines the model, then preservation across a batch. Connect the verdict to the runner, including failure. Test an implementation mutation that violates each property. |
 | Research value | A falsifiable test of where behavior can change. | Release a frozen protocol and examples from a second harness; obtain independent replication. Report ordinary coding and injected failure cases separately, including unfavorable outcomes. |
-| Production readiness | Offline replay does no tool execution. The live REPL can invoke a shell. | Require explicit capabilities, workspace confinement and approval bound to the exact operation. Test cancellation, child cleanup, time/output limits, environment filtering and refusal under missing evidence. Obtain independent review before deployment. |
+| Production readiness | Workspace edits and tests require approval. The separate pilot REPL can invoke a shell. | Independently audit workspace confinement, file races, review and test isolation. Exercise cancellation at every transition and check the fate of descendants. |
 
 ## Next experiment: transfer a decision
 
@@ -47,9 +47,18 @@ The following Bash commands show the local override. `preview` points to that se
 preview=/tmp/opencode/rattle-bazel-preview
 export USE_BAZEL_VERSION=9.3.1
 opts=(--override_module="rattle=$preview/rattle" --sandbox_add_mount_pair="$preview" --lockfile_mode=off --jobs=4 --noshow_progress)
-bazel build "${opts[@]}" //:agent //:repl --keep_going
+bazel build "${opts[@]}" //:agent //:gate //:repl --keep_going
 bazel test "${opts[@]}" //:tool_loop_test --test_output=all
 EVIDENCE_OUT=evidence-record.json bash tools/check-specs.sh
 ```
 
-Both targets built. The Rattle test harness reported `11 passed, 0 failed`. In a temporary copy, changing `self.spent >= self.budget` to `self.spent > self.budget` while preserving the contract failed the library build at `tool_loop-impl-Loop-over_budget`. The three main specification files admitted 17 declarations with zero holes, rejections or assumed declarations; both negative controls exited 1. The [replay test suite](../benchmark/REPLAY.md#check-the-statements-independently) ran 20 tests with the optional tools enabled. The REPL, provider, session and OS execution remain outside the library proof.
+All three targets built. The Rattle test harness reported `14 passed, 0 failed`. In temporary copies, changing `self.spent >= self.budget` to `self.spent > self.budget` failed the library build at `tool_loop-impl-Loop-over_budget`; accepting every approved file regardless of `unchanged` failed at `tool_loop-may_apply`; pausing early on the second read failed at `tool_loop-pause_reads`. The unmutated package built before testing the two new predicates. The three main specification files admitted 17 declarations with zero holes, rejections or assumed declarations; both negative controls exited 1. The [replay test suite](../benchmark/REPLAY.md#check-the-statements-independently) ran 20 tests with the optional tools enabled. The terminal, gate protocol, REPL, provider, session and OS execution remain outside the library proof.
+
+```sh
+export ANTTPATH="$HOME/rattle-fork/antt/target/release/antt"
+export OPENRATTLE_TEST_BWRAP=/tmp/opencode/wrap/usr/bin/bwrap
+python3 -m unittest discover -s tests -v
+./openrattle --demo
+```
+
+The workspace suite reported `Ran 23 tests` and `OK`. The isolation fixture used the unprivileged binary extracted from Ubuntu's `bubblewrap_0.6.1-1ubuntu0.3_amd64.deb` (package SHA-256 `706763714e5d19fc7ab2572a6418506e3a4a5d5960e99309707b58117e6b40cb`). The test variable is only for a trusted executable. Native session tests skip without `//:gate`; actual sandbox execution skips unless the test variable is set. The demo ended with `AnTT dispatch model checked.` and `Final banner: Welcome, Jo!`. A separate interactive terminal exercise with a local scripted HTTP provider confirmed fresh approval and undo after a concurrent edit. These checks used disposable fixtures and no paid inference.

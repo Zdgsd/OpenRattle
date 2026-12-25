@@ -203,15 +203,15 @@ impl Runtime {
                     // pending and is refused.
                     let mut served: Vec<String> = Vec::new();
                     while index < calls.len() {
-                        if self.machine.over_budget() {
-                            cut = true;
-                            self.trace.push(trace_call(round, &calls[index], "cut", false));
-                            break;
-                        }
-                        let id = calls[index].id.clone();
-                        let name = calls[index].name.clone();
-                        let arguments = calls[index].arguments.clone();
-                        let verdict = self.machine.turn(&id, &name, &arguments);
+                        let call = &calls[index];
+                        let verdict = match self.machine.attempt(&call.id, &call.name, &call.arguments) {
+                            Some(value) => value,
+                            None => {
+                                cut = true;
+                                self.trace.push(trace_call(round, call, "cut", false));
+                                break;
+                            }
+                        };
                         match verdict {
                             Verdict::Run { id: call_id, program, arguments: script } => {
                                 self.trace.push(trace_call(round, &calls[index], "run", true));

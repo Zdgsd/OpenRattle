@@ -48,8 +48,13 @@ ANTTPATH=<path-to-antt> bash tools/check-specs.sh
 For the agent build in a workspace with the local Rattle and rattle-json dependencies configured:
 
 ~~~sh
-bazel build //:repl
+bazel build //:agent //:gate //:repl
+bazel test //:tool_loop_test --test_output=all
+./openrattle --demo
+python3 -m unittest discover -s tests -v
 ~~~
+
+The workspace suite skips native tests without the gate. Set `OPENRATTLE_TEST_BWRAP` to a trusted absolute Bubblewrap path for the isolated Python fixture. Use the [workspace guide](docs/WORKSPACE.md) for the product entry point. `//:repl` is the earlier unrestricted shell experiment. See [local verification](docs/RESEARCH.md#local-verification-record) for the tested setup and [pilot tests](benchmark/REPLAY.md#check-the-statements-independently) for the separate offline suite.
 
 For AnTT files, use the repository's documented checker setup and record the exact command. The clean-checkout CI setup is tracked in [PR #5](https://github.com/Zdgsd/OpenRattle/pull/5); until it is merged, do not assume the setup works from a fresh clone.
 

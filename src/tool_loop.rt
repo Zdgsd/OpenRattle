@@ -25,6 +25,25 @@
 use std::string::String;
 use crate::message::Part;
 
+/// The caller owns the immutable proposal and must compare the actual file
+/// with its reviewed snapshot. This contract covers exactly the two bits.
+#[total]
+pub fn may_apply(approved: bool, unchanged: bool) -> bool
+    ensures { result ≡ cond approved unchanged false }
+{
+    if approved { unchanged } else { false }
+}
+
+/// The only selectable intervention is one round earlier on an unchanged
+/// read-only streak. Neither selection can stop an ordinary double-check.
+#[total]
+pub fn pause_reads(streak: usize, early: bool) -> bool
+    ensures { result ≡ leb (cond early 3 4) streak }
+    ensures double_check { streak < 3 → result ≡ false }
+{
+    if early { streak >= 3 } else { streak >= 4 }
+}
+
 /// A tool the loop knows: its name (what the model calls it by) and the
 /// program that runs it (what `spawn` executes).
 #[derive(Drop)]
@@ -115,6 +134,19 @@ impl Loop {
         match self.lookup(name) {
             Some(tool) => Verdict::Run { id: String::from(id), program: tool.program.clone(), arguments: String::from(arguments) },
             None => Verdict::Unknown { id: String::from(id), name: String::from(name) },
+        }
+    }
+
+    /// Shared entry for the controlled research session and the workspace
+    /// agent. None is a cut before spending, including inside a batch.
+    pub fn attempt(&mut self, id: &str, name: &str, arguments: &str) -> Option<Verdict>
+        ensures { self.new.budget ≡ self.old.budget }
+        ensures { self.new.spent ≡ cond (leb self.old.budget self.old.spent) self.old.spent (self.old.spent + 1) }
+    {
+        if self.over_budget() {
+            None
+        } else {
+            Some(self.turn(id, name, arguments))
         }
     }
 

@@ -10,7 +10,7 @@ OpenRattle puts a pure control layer between the model and external effects. Tha
 
 The expected benefit is narrower than "AI code is correct": reduce failures caused by agent orchestration and control logic. Whether this improves end-to-end coding outcomes is an empirical question.
 
-The first review workflow is [offline decision replay](benchmark/REPLAY.md). Share a short sequence of batch boundaries, local ID numbers and registration bits. A reviewer can check the first policy disagreement, the budgets that preserve it, and a contrasting input on which both policies agree. [Research criteria](docs/RESEARCH.md) separate the value of sharing evidence from the performance effect of changing runtime rules.
+The [workspace agent](docs/WORKSPACE.md) captures the first dispatch difference per live batch. The same [offline decision replay](benchmark/REPLAY.md) format carries batch boundaries, local ID numbers and registration bits. A reviewer can check the first policy disagreement, the budgets that preserve it, and a contrasting input on which both policies agree. [Research criteria](docs/RESEARCH.md) separate the value of sharing evidence from the performance effect of changing runtime rules.
 
 ## System shape
 
@@ -46,9 +46,11 @@ The provider and executor are effectful boundaries. The state machine should rem
 | src/spawn.rt | Linux child process execution and wait-status handling | FFI / OS boundary; prototype, not a sandbox. |
 | src/provider.rt | HTTP request and provider response parsing | Network and protocol boundary; prototype. |
 | src/session.rt | Conversation loop connecting provider, state machine and process runner | Runtime orchestration; unproved boundary. |
-| src/main.rt | Terminal REPL and environment configuration | User-facing entry point; REPL binary is configured unproved. |
+| src/main.rt | Research REPL and environment configuration | Pilot entry point; binary configured unproved. |
+| src/gate.rt | Batch, review and read-streak decisions for the workspace agent | Unproved worker that calls the shared Rattle library without tool effects. |
+| openrattle_cli/ | Terminal, structured provider, project memory, review, file operations and optional isolated test recipe | Unproved Python boundary. Its live and saved proposals use the native gate. |
 
-The default tool registry currently offers run and read. run invokes sh -c; it can execute arbitrary commands with the permissions of the process. This is not safe isolation.
+The research REPL offers run and read. Its run invokes sh -c and can execute arbitrary commands with the permissions of the process. The workspace agent offers list, read, edit and test; an admitted call still requires argument validation and applicable approvals. Each workflow has a separate effect boundary.
 
 ## Verification levels
 

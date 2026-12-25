@@ -1,0 +1,431 @@
+"""First-party terminal tests. All projects, state, models and test code are fixtures."""
+import io
+import json
+import os
+import subprocess
+import tempfile
+import threading
+import unittest
+from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+from benchmark.replay import read_witness
+from openrattle_cli import runner
+from openrattle_cli.policy import GATE, ROOT, Policy
+from openrattle_cli.provider import Provider, arguments, parse_reply
+from openrattle_cli.session import Session
+from openrattle_cli.state import Project, project
+from openrattle_cli.terminal import command, confirm, main, visible
+from openrattle_cli.workspace import Refused, Workspace
+
+
+def call(name="read", key="private_id", **kwargs):
+    return {"id": key, "type": "function", "function": {"name": name, "arguments": json.dumps(kwargs)}}
+
+
+def response(*calls, text=""):
+    return {"choices": [{"finish_reason": "tool_calls" if calls else "stop", "message": {
+        "role": "assistant", "content": text, "tool_calls": list(calls)}}]}
+
+
+ANSWER = response(text="Finished.")
+READ = response(call(path="source.txt"))
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.root = self.folder / "work"
+        self.root.mkdir()
+        self.path = self.root / "source.txt"
+        self.path.write_text("Private fixture\n")
+        self.state = Project(self.folder)
+        self.log, self.requests = [], []
+
+    def session(self, replies, budget=12):
+        source = iter(replies)
+
+        def provider(messages):
+            self.requests.append(list(messages))
+            return next(source)
+
+        return Session(self.workspace, provider, budget)
+
+
+class BoundaryTests(Fixture):
+    def test_provider_rejects_incomplete_or_ambiguous_input(self):
+        for bad in [{}, {"choices": [None]}, response({}), response({"function": {}}),
+                    {"choices": [ANSWER["choices"][0] | {"finish_reason": "length"}]},
+                    response(*([call()] * 65))]:
+            with self.subTest(reply=bad), self.assertRaises(ValueError):
+                parse_reply(bad)
+        for text in ['{"path":"a","path":"b"}', '{"path":"a","extra":"b"}',
+                     '{"path":2}', '[]', '{"path":"\\ud800"}']:
+            with self.subTest(args=text), self.assertRaises(ValueError):
+                arguments({"name": "read", "arguments": text})
+
+    def test_provider_url_and_display(self):
+        for uri in ("http://example.org", "https://a:b@example.org", "file:///tmp", "https://example.org?q=x"):
+            with self.assertRaises(ValueError):
+                Provider(uri, "fixture", "")
+        self.assertEqual(Provider("https://example.org/v1", "fixture", "").path, "/v1/chat/completions")
+        self.assertEqual(visible("a\x1b[2J\rb\u202e"), "a\\x1b[2J\\rb\\u202e")
+        with patch("sys.stdin", io.StringIO("yes\n")), redirect_stdout(io.StringIO()):
+            self.assertFalse(confirm("Test?"))
+
+    def test_state_is_private_locked_and_project_scoped(self):
+        with patch.dict(os.environ, XDG_STATE_HOME=str(self.folder / "local")):
+            with project(self.root) as db:
+                db.observe(db.answered, 2)
+                self.assertEqual(db.path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(db.directory.stat().st_mode & 0o777, 0o700)
+                with self.assertRaises(RuntimeError), project(self.root):
+                    self.fail("lock bypassed")
+            with project(self.root) as db:
+                self.assertEqual(db.answered, {2})
+            with project(self.folder / "other") as db:
+                self.assertFalse(db.answered)
+            with self.assertRaises(ValueError), project(self.folder):
+                self.fail("state inside workspace")
+
+    def test_corrupt_or_linked_history_is_never_silently_reset(self):
+        for change in [{"early": True}, {"stalls": [True]}, {"conflicts": [1]}, {"notes": ["a\nb"]},
+                       {"schema": "v2"}, {"cases": [{}]}, {"unknown": 2}]:
+            self.state.save()
+            self.state.path.write_text(json.dumps(self.state.record() | change))
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                Project(self.folder)
+        self.state.path.unlink()
+        self.state.path.symlink_to(self.path)
+        with self.assertRaises(OSError):
+            Project(self.folder)
+
+    def test_workspace_excludes_links_special_files_and_hidden_paths(self):
+        outside = self.folder / "other"
+        outside.write_text("outside")
+        (self.root / "link").symlink_to(outside)
+        (self.root / "dir").symlink_to(self.folder)
+        os.link(outside, self.root / "hard")
+        os.mkfifo(self.root / "pipe")
+        (self.root / ".env").write_text("private")
+        (self.root / "huge").write_bytes(b"x" * 65537)
+        (self.root / "binary").write_bytes(b"\0")
+        workspace = Workspace(self.root, None, self.log.append, lambda _: False)
+        self.assertNotIn(".env", workspace.listing("."))
+        for path in ["../other", "link", "dir/other", str(outside), "hard", ".env", "huge", "binary",
+                     "pipe", "./source.txt", "a//b", "bad\nname", "", "a\\b"]:
+            with self.subTest(path=path), self.assertRaises((OSError, Refused)):
+                workspace.read(path)
+
+
+@unittest.skipUnless(GATE.is_file(), "build //:gate for native session tests")
+class AgentTests(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.policy = Policy(self.state, self.log.append)
+        self.workspace = Workspace(self.root, self.policy, self.log.append, lambda _: True)
+
+    def test_offline_demo_uses_disposable_files_and_no_provider(self):
+        output = io.StringIO()
+        with patch("sys.argv", ["openrattle", "--demo"]), patch("openrattle_cli.terminal.Provider") as model, \
+                patch.dict(os.environ, XDG_STATE_HOME=str(self.root)), redirect_stdout(output):
+            self.assertEqual(main(), 0)
+            model.assert_not_called()
+        self.assertIn("Final banner: Welcome, Jo!", output.getvalue())
+        self.assertIn("Replay passed", output.getvalue())
+        self.assertEqual(list(self.root.iterdir()), [self.path])
+
+    def test_interactive_local_commands_and_offline_startup(self):
+        env = {"XDG_STATE_HOME": str(self.folder / "state"), "OPENRATTLE_URL": "http://127.0.0.1:8080"}
+        argv = ["openrattle", "--workspace", str(self.root)]
+        lines = ["/help", "/remember use tabs", "/memory", "/guard", "/changes", "/clear", "/check", "/quit"]
+        output = io.StringIO()
+        with patch.dict(os.environ, env), redirect_stdout(output), patch("openrattle_cli.provider.http.client.HTTPConnection") as http:
+            with patch("sys.argv", argv), patch("builtins.input", side_effect=lines):
+                self.assertEqual(main(), 0)
+            with patch("sys.argv", [*argv, "--check"]):
+                self.assertEqual(main(), 0)
+            http.assert_not_called()
+        self.assertEqual(output.getvalue().count("Local checks passed"), 3)
+        self.assertIn("use tabs", output.getvalue())
+        self.assertIn("No session edits", output.getvalue())
+
+    def test_auto_capture_deduplicates_replays_and_preserves_valid_id_reuse(self):
+        batch = response(call(path="source.txt"), call(path="unseen"))
+        session = self.session([batch, READ, ANSWER, batch, ANSWER])
+        self.assertEqual(session.turn("private question"), "answered")
+        self.assertEqual(session.turn("another question"), "answered")
+        self.assertEqual(len(self.state.cases), 1)
+        record = self.state.path.read_text()
+        for text in ["private", "source.txt", "unseen", "Private fixture", "read\""]:
+            self.assertNotIn(text, record)
+        restarted = Policy(Project(self.folder), self.log.append)
+        case, = restarted.state.cases
+        self.assertEqual(read_witness(case.export()), case)
+        self.assertEqual((case.reason, case.budget, len(case.steps)), ("duplicate", 12, 2))
+        self.assertEqual(self.requests[1][-2]["content"], "Private fixture\n")
+        self.assertIn("Repeated", self.requests[1][-1]["content"])
+        self.assertNotEqual(self.requests[1][-1]["tool_call_id"], self.requests[1][-2]["tool_call_id"])
+        self.assertEqual(self.requests[2][-1]["content"], "Private fixture\n")
+
+    def test_replay_disagreement_prevents_use_and_live_checker_failure_blocks_batch(self):
+        self.policy.batch([call(), call()], 2)
+        with self.assertRaisesRegex(RuntimeError, "policy check failed"):
+            Policy(Project(self.folder), self.log.append, binary=Path("/usr/bin/true"))
+
+        def failure(cases):
+            raise RuntimeError("model mismatch")
+
+        self.policy.verify = failure
+        batch = response(call("edit", path="new", old="", new="proposal"), call())
+        with self.assertRaisesRegex(RuntimeError, "model mismatch"):
+            self.session([batch]).turn("edit")
+        self.assertFalse((self.root / "new").exists())
+
+    def test_unknown_empty_cut_and_fresh_budget_next_turn(self):
+        first = response(call("run", "id1", script="never"), call("edit", "id2", path="n", old="", new="x"))
+        second = response(call("read", "", path="source.txt"))
+        session = self.session([first, second, ANSWER], 1)
+        for _ in range(2):
+            self.assertEqual(session.turn("test"), "budget")
+        self.assertEqual({w.reason for w in self.state.cases}, {"cut", "empty_id"})
+        self.assertFalse((self.root / "n").exists())
+        self.assertFalse(self.workspace.seen)
+        self.assertEqual(session.turn("fresh request"), "answered")
+        self.assertEqual(len(self.requests), 3)
+
+    def test_veto_stops_entire_batch_and_does_not_ask_again(self):
+        self.workspace.confirm = lambda _: False
+        batch = response(call("edit", path="new", old="", new="hello"), call("read", "r", path="source.txt"))
+        self.assertEqual(self.session([batch]).turn("edit"), "declined")
+        self.assertFalse((self.root / "new").exists())
+        self.assertFalse(self.workspace.seen)
+
+    def test_conflict_recovery_selects_a_fixed_skill_without_sending_or_storing_text(self):
+        def approve(prompt):
+            if self.path.read_text().startswith("Private"):
+                self.path.write_text("Other fixture\n")
+            return True
+
+        self.workspace.confirm = approve
+        edit = response(call("edit", path="source.txt", old="fixture", new="label"))
+        session = self.session([READ, edit, READ, edit, ANSWER, ANSWER])
+        session.turn("first")
+        self.assertEqual(self.path.read_text(), "Other label\n")
+        self.assertEqual(len(self.requests), 5)
+        session.clear()
+        self.assertIn("refresh-edit", Project(self.folder).skills)
+        self.assertNotIn("fixture", self.state.path.read_text())
+        self.assertNotIn("source.txt", self.state.path.read_text())
+        command(session, "/use refresh-edit Update the banner")
+        self.assertIn("Task: Update the banner", self.requests[-1][-1]["content"])
+
+    def test_new_workflow_requires_an_edit_and_observed_positive_test_count(self):
+        test = response(call("test"))
+        for i, (code, line) in enumerate([(0, "Ran 0 tests in 0.01s"), (1, "Ran 1 test in 0.01s"),
+                                          (0, "Ran 1 test in 0.01s")]):
+            edit = response(call("edit", path=f"file{i}.py", old="", new="pass"))
+            with patch("openrattle_cli.session.run_tests", return_value=(code, line)):
+                self.session([edit, test, ANSWER]).turn("work")
+            self.assertEqual("edit-test" in self.state.skills, i == 2)
+
+    def test_empty_file_and_overlapping_replacements(self):
+        self.path.write_text("")
+        self.workspace.read("source.txt")
+        self.workspace.edit("source.txt", "", "aaa")
+        self.workspace.read("source.txt")
+        with self.assertRaisesRegex(Refused, "exactly once"):
+            self.workspace.edit("source.txt", "aa", "b")
+        self.assertEqual(self.path.read_text(), "aaa")
+
+    def test_edit_undo_permission_and_conflicts(self):
+        w = self.workspace
+        with self.assertRaises(Refused):
+            w.edit("source.txt", "Private", "Public")
+        w.read("source.txt")
+        w.confirm = lambda _: False
+        with self.assertRaisesRegex(Refused, "declined"):
+            w.edit("source.txt", "Private", "Public")
+        self.assertEqual(self.path.read_text(), "Private fixture\n")
+        self.path.write_text("New fixture\n")
+        with self.assertRaisesRegex(Refused, "changed"):
+            w.edit("source.txt", "Private", "Public")
+
+        def change_during_review(prompt):
+            self.path.write_text("Concurrent fixture\n")
+            return True
+
+        w.confirm = change_during_review
+        w.read("source.txt")
+        with self.assertRaisesRegex(Refused, "changed"):
+            w.edit("source.txt", "New", "Public")
+        self.assertEqual(self.path.read_text(), "Concurrent fixture\n")
+        self.assertEqual(Project(self.folder).conflicts, {True, False})
+        self.assertNotIn("fixture", self.state.path.read_text())
+        w.confirm = lambda _: True
+        w.read("source.txt")
+        w.edit("source.txt", "Concurrent", "Public")
+        self.assertEqual(self.path.read_text(), "Public fixture\n")
+        w.undo()
+        self.assertEqual(self.path.read_text(), "Concurrent fixture\n")
+        w.edit("new file.py", "", "text\n")
+        w.undo()
+        self.assertFalse((self.root / "new file.py").exists())
+
+    def test_undo_does_not_clobber_or_follow_new_links(self):
+        w = self.workspace
+        w.edit("new", "", "first")
+        target = self.root / "new"
+        target.write_text("user edit")
+        with self.assertRaises(Refused):
+            w.undo()
+        self.assertEqual(target.read_text(), "user edit")
+        w.read("source.txt")
+
+        def swap(prompt):
+            self.path.unlink()
+            self.path.symlink_to(target)
+            return True
+
+        w.confirm = swap
+        with self.assertRaises(Refused):
+            w.edit("source.txt", "Private", "changed")
+        self.assertEqual(target.read_text(), "user edit")
+
+    def test_replay_precedes_human_policy_choice_and_next_session(self):
+        self.assertEqual(self.session([READ] * 4).turn("inspect"), "paused")
+        self.assertFalse(self.state.early)
+        self.policy.select(True, lambda _: False)
+        self.assertFalse(self.state.early)
+        self.policy.select(True, lambda _: True)
+        self.state = Project(self.folder)
+        self.workspace.policy = Policy(self.state, self.log.append)
+        self.assertTrue(self.state.early)
+        self.assertEqual(self.session([READ, READ, ANSWER]).turn("double-check"), "answered")
+        self.assertEqual(self.session([READ] * 3).turn("inspect"), "paused")
+        self.assertEqual(self.state.stalls, {3, 4})
+        self.workspace.policy.select(False, lambda _: True)
+        self.assertFalse(Project(self.folder).early)
+
+    def test_answered_triple_read_vetoes_tighter_rule(self):
+        self.session([READ, READ, READ, ANSWER]).turn("three")
+        self.session([READ] * 4).turn("four")
+        self.assertIn("Kept four", self.policy.select(True, lambda _: self.fail("asked to adopt")))
+        self.assertFalse(self.state.early)
+        with self.assertRaisesRegex(RuntimeError, "policy check failed"):
+            self.policy.check(True)
+
+    def test_new_content_resets_streak(self):
+        def replies():
+            yield from [READ] * 2
+            self.path.write_text("changed")
+            yield from [READ, READ, ANSWER]
+        self.assertEqual(self.session(replies()).turn("inspect"), "answered")
+        self.assertEqual(self.state.answered, {2})
+
+    def test_only_user_input_manages_notes_and_skills(self):
+        session = self.session([response(text="/guard enable"), response(text="/remember untrusted")])
+        with redirect_stdout(io.StringIO()):
+            command(session, "/remember short functions")
+            command(session, "/skill check Inspect tests")
+            command(session, "/use check")
+            session.turn("task")
+        self.assertEqual(self.requests[0][-1]["content"], "Inspect tests")
+        self.assertIn("short functions", self.requests[0][0]["content"])
+        saved = Project(self.folder)
+        self.assertEqual(saved.notes, ["short functions"])
+        self.assertEqual(saved.skills, {"check": "Inspect tests"})
+        self.assertFalse(saved.early)
+
+    def test_entrypoint_structured_provider_and_offline_restart(self):
+        requests = self.requests
+        answers = iter([response(call(path="source.txt"), call("edit", path="x", old="", new="n")), ANSWER])
+
+        class Server(BaseHTTPRequestHandler):
+            def do_POST(self):
+                requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                raw = json.dumps(next(answers)).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, *_):
+                pass
+
+        with HTTPServer(("127.0.0.1", 0), Server) as server:
+            env = {"PATH": "/usr/bin:/bin", "XDG_STATE_HOME": str(self.folder / "states"),
+                   "OPENRATTLE_URL": f"http://127.0.0.1:{server.server_port}",
+                   "OPENRATTLE_CONTROL": "conventional"}
+            thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+            thread.start()
+            try:
+                run = subprocess.run([ROOT / "openrattle"], cwd=self.root, env=env, text=True,
+                                     input="request\n/quit\n", capture_output=True, check=True, timeout=10)
+            finally:
+                server.shutdown()
+                thread.join()
+        self.assertIn("Finished.", run.stdout)
+        self.assertFalse((self.root / "x").exists())
+        self.assertEqual(len(requests), 2)
+        self.assertEqual({t["function"]["name"] for t in requests[0]["tools"]}, {"list", "read", "edit", "test"})
+        self.assertIn("Private fixture", requests[1]["messages"][-2]["content"])
+        result = subprocess.run([ROOT / "openrattle", "--check"], cwd=self.root, env=env,
+                                capture_output=True, text=True, check=True, timeout=10)
+        self.assertIn("1 dispatch case", result.stdout)
+
+
+class TestRunner(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.workspace = Workspace(self.root, None, self.log.append, lambda _: True)
+        self.test_file = self.root / "test_fixture.py"
+        self.test_file.write_text("import unittest\n")
+
+    def test_no_unsandboxed_fallback_and_no_stale_test_approval(self):
+        with patch.object(runner, "BWRAP", self.root / "missing"), patch.object(runner, "sandbox") as spawn:
+            with self.assertRaisesRegex(Refused, "unavailable"):
+                runner.run_tests(self.workspace)
+            spawn.assert_not_called()
+
+        def change(_):
+            self.test_file.write_text("# changed\n")
+            return True
+
+        with patch.object(runner, "BWRAP", Path("/usr/bin/true")), patch.object(runner, "sandbox") as spawn:
+            self.workspace.confirm = lambda _: False
+            with self.assertRaisesRegex(Refused, "declined"):
+                runner.run_tests(self.workspace)
+            self.workspace.confirm = change
+            with self.assertRaisesRegex(Refused, "changed"):
+                runner.run_tests(self.workspace)
+            spawn.assert_not_called()
+
+    @unittest.skipUnless(os.environ.get("OPENRATTLE_TEST_BWRAP"), "set a trusted OPENRATTLE_TEST_BWRAP")
+    def test_actual_isolation_and_limits(self):
+        self.test_file.write_text('''import os, unittest
+from pathlib import Path
+class Example(unittest.TestCase):
+    def test_scope(self):
+        self.assertNotIn("OPENRATTLE_KEY", os.environ)
+        self.assertFalse(Path("source.txt").exists())
+        self.assertFalse(Path("/home").exists())
+        with self.assertRaises(OSError):
+            Path("test_fixture.py").write_text("text")
+''')
+        with patch.object(runner, "BWRAP", Path(os.environ["OPENRATTLE_TEST_BWRAP"])), \
+                patch.dict(os.environ, OPENRATTLE_KEY="fixture"):
+            code, result = runner.run_tests(self.workspace)
+            self.assertEqual(code, 0)
+            self.assertIn("exit 0", result)
+            self.assertIn("Ran 1 test", result)
+            self.test_file.write_text('print("x" * 20000)\n')
+            with self.assertRaisesRegex(Refused, "output"):
+                runner.run_tests(self.workspace)
+            self.test_file.write_text("import time\ntime.sleep(5)\n")
+            with patch.object(runner, "SECONDS", 0.3), self.assertRaisesRegex(Refused, "time limit"):
+                runner.run_tests(self.workspace)

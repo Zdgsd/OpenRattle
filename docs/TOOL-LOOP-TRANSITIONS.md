@@ -1,6 +1,6 @@
 # Tool-loop transition evidence
 
-This table describes the controlled path in [session.rt](../src/session.rt) and [tool_loop.rt](../src/tool_loop.rt). `Loop` holds a registry, pending IDs, `spent` and `budget`. The budget belongs to the session. A fresh benchmark process starts a fresh session. Given room, `Loop::turn` guarantees that `spent` increases by one, the cap stays fixed and the new count stays within it, including on an identity or lookup refusal. Its precondition requires the caller to check the budget.
+This table describes the controlled research path in [session.rt](../src/session.rt) and [tool_loop.rt](../src/tool_loop.rt). `Loop` holds a registry, pending IDs, `spent` and `budget`. The pilot budget belongs to the session. Given room, `Loop::turn` guarantees that `spent` increases by one, the cap stays fixed and the new count stays within it, including on an identity or lookup refusal. Both controlled entry points use `Loop::attempt` to satisfy its precondition. The attempt contract specifies the fixed cap and exact spend on either side of the cutoff. `cut_leaves_last_call_pending_and_spends_nothing` exercises the cut path.
 
 | Case | Behavior | Evidence and limits | Runtime test in [tests.rt](../src/tests.rt) |
 |---|---|---|---|
@@ -19,6 +19,17 @@ An accepted call normally stays pending through the end of its batch. On spawn I
 `Answered` means a response contained no calls. `BudgetExhausted` means the session stopped at its limit. Provider I/O errors set `Failure`; see `provider_failure_ends_turn_failure` and `conventional_arm_constructs`. A refused call can be followed by another model round. The prototype has no session cancellation transition.
 
 The conventional arm checks budget **between rounds**, charges dispatches only, and looks up names without pending-ID checks. It exists as an experimental comparator. The [offline comparison](../benchmark/REPLAY.md) stops at the first verdict difference on the same proposed calls. Later model behavior is unknown.
+
+### Workspace entry point
+
+The [terminal](WORKSPACE.md) passes a fresh remaining cap and batch-local ID numbers to [gate.rt](../src/gate.rt). It reserves admitted IDs until the entire batch has been decided. The worker closes those reservations before returning control to the Python executor. This is a synchronous decision protocol; it does not track operating-system jobs. Each new request has its own budget. Interrupted, declined, paused and over-budget requests stop without a final model call. The pilot's spawn-failure transition does not apply.
+
+| Input to the Rattle library | Checked contract | Runtime controls | Trusted boundary |
+|---|---|---|---|
+| `may_apply(approved, unchanged)` | Returns `unchanged` if approved and false otherwise. | `reviewed_snapshot_required`; stale, declined and fresh proposals in [test_agent.py](../tests/test_agent.py). | Python binds the proposal, reads the terminal and compares file snapshots. |
+| `pause_reads(streak, early)` | Pauses at three or four according to `early`; always continues at streaks below three. | `early_pause_preserves_double_checks`; a prior answered triple read vetoes the candidate. | The terminal classifies read-only rounds and compares their paths and output. |
+
+Both predicates are total. Their contracts say nothing about whether an approval was genuine or repeated reads were useful. Replaying a conflict exercises the decision bits without accessing the original file.
 
 ### Proof boundary
 
