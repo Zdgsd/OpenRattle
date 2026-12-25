@@ -136,6 +136,10 @@ def interactive(session, screen=None):
         except EOFError:
             return 0
         except KeyboardInterrupt:
+            if screen:
+                import curses
+                # ncurses can leave an interrupted read queued as a second input error.
+                curses.flushinp()
             session.clear()
             tell("Interrupted. Check /changes and the files; completed edits remain on disk.")
         except Refused as exc:
