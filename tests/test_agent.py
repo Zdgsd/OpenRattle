@@ -9,7 +9,7 @@ import unittest
 from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from benchmark.replay import read_witness
 from openrattle_cli import runner
@@ -18,7 +18,7 @@ from openrattle_cli.provider import Provider, arguments, parse_reply
 from openrattle_cli.session import Session
 from openrattle_cli.state import Project, project
 from openrattle_cli.terminal import command, confirm, main, visible
-from openrattle_cli.workspace import Refused, Workspace
+from openrattle_cli.workspace import Change, Refused, Workspace
 
 
 def call(name="read", key="private_id", **kwargs):
@@ -57,6 +57,29 @@ class Fixture(unittest.TestCase):
 
 
 class BoundaryTests(Fixture):
+    def test_verification_files_are_readable_but_never_offered_for_approval(self):
+        w = Workspace(self.root, None, self.log.append, lambda _: self.fail("asked for permission"))
+        for path in ("specs/message.antt", "specs/tool-loop.antt", "proofs/Invariants.antt", "rattle.toml",
+                     "pkg/SpEcs/nested/input.json", "proofs/notes", "pkg/RATTLE.TOML", "rule.ANTT",
+                     "antt-project.json", "BUILD.bazel", "MODULE.bazel", "tools/check-specs.sh",
+                     "negative-control/sample.txt"):
+            with self.subTest(path=path):
+                target = self.root / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with self.assertRaisesRegex(Refused, "read-only"):
+                    w.edit(path, "", "new")
+                self.assertFalse(target.exists())
+                target.write_bytes(b"original\n")
+                self.assertEqual(w.read(path), "original\n")
+                with self.assertRaisesRegex(Refused, "read-only"):
+                    w.edit(path, "original", "changed")
+                self.assertFalse(w.undo_stack)
+                w.undo_stack.append(Change(path, None, w.seen[path]))
+                with self.assertRaisesRegex(Refused, "read-only"):
+                    w.undo()
+                self.assertEqual(target.read_bytes(), b"original\n")
+                w.undo_stack.clear()
+
     def test_provider_rejects_incomplete_or_ambiguous_input(self):
         for bad in [{}, {"choices": [None]}, response({}), response({"function": {}}),
                     {"choices": [ANSWER["choices"][0] | {"finish_reason": "length"}]},
@@ -169,8 +192,24 @@ class AgentTests(Fixture):
         self.assertEqual((case.reason, case.budget, len(case.steps)), ("duplicate", 12, 2))
         self.assertEqual(self.requests[1][-2]["content"], "Private fixture\n")
         self.assertIn("Repeated", self.requests[1][-1]["content"])
+        self.assertIn("fresh ID", self.requests[1][-1]["content"])
         self.assertNotEqual(self.requests[1][-1]["tool_call_id"], self.requests[1][-2]["tool_call_id"])
         self.assertEqual(self.requests[2][-1]["content"], "Private fixture\n")
+
+    def test_protected_edit_returns_feedback_and_valid_edit_still_works(self):
+        manifest = self.root / "rattle.toml"
+        manifest.write_text("proved = false\n")
+        self.workspace.confirm = Mock(return_value=True)
+        blocked = response(call("edit", path="rattle.toml", old="false", new="true"))
+        allowed = response(call("edit", path="rattle.toml.example", old="", new="example"))
+        session = self.session([response(call(path="rattle.toml")), blocked, allowed, ANSWER])
+        self.assertEqual(session.turn("prepare an example"), "answered")
+        self.assertIn("read-only", self.requests[2][-1]["content"])
+        self.assertEqual(manifest.read_bytes(), b"proved = false\n")
+        self.workspace.confirm.assert_called_once()
+        self.assertEqual((self.root / "rattle.toml.example").read_text(), "example")
+        self.workspace.undo()
+        self.assertFalse((self.root / "rattle.toml.example").exists())
 
     def test_replay_disagreement_prevents_use_and_live_checker_failure_blocks_batch(self):
         self.policy.batch([call(), call()], 2)
