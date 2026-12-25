@@ -6,7 +6,9 @@ import unicodedata
 from collections import deque
 
 from .terminal import visible
+from .workspace import Refused
 
+MAX_DRAFT = 16384
 COMMANDS = ("/help", "/changes", "/undo", "/check", "/status", "/guard", "/remember", "/memory",
             "/forget", "/skill", "/skills", "/use", "/drop", "/clear", "/quit")
 WORDMARK = (
@@ -37,6 +39,32 @@ def wrap(text, columns):
                 start, used = i, 0
             used += size
         yield line[start:]
+
+
+def paste(win):
+    """After Escape, distinguish an ordinary key from a bracketed paste."""
+    win.timeout(80)
+    try:
+        for expected in "[200~":
+            try:
+                key = win.get_wch()
+            except curses.error:
+                return None
+            if key != expected:
+                curses.unget_wch(key)
+                return None
+        win.timeout(2000)
+        chars = []
+        end = list("\x1b[201~")
+        while chars[-len(end):] != end:
+            key = win.get_wch()
+            if not isinstance(key, str) or len(chars) >= MAX_DRAFT + len(end):
+                raise RuntimeError("Paste interrupted or too large. Use at most 16,384 characters.")
+            chars.append(key)
+        text = "".join(chars[:-len(end)]).replace("\r\n", "\n").replace("\r", "\n")
+        return visible(text.expandtabs(4))
+    finally:
+        win.timeout(-1)
 
 
 class Screen:
@@ -210,9 +238,17 @@ class Screen:
             if key == "\x04":
                 raise EOFError
             if key == "\x1b":
+                block = paste(self.win)
                 if review:
                     return ""
-                value, cursor, selected = "", 0, 0
+                if block is None:
+                    value, cursor, selected = "", 0, 0
+                elif page:
+                    if len(value) + len(block) > MAX_DRAFT:
+                        raise Refused("Draft too long. Use at most 16,384 characters.")
+                    value = value[:cursor] + block + value[cursor:]
+                    cursor += len(block)
+                    selected = 0
             elif key == curses.KEY_RESIZE or not page:
                 if review:
                     value, cursor, fresh = "", 0, True
@@ -249,7 +285,7 @@ class Screen:
                 value = value[:start] + value[cursor + (key == curses.KEY_DC):]
                 cursor, selected = start, 0
             elif isinstance(key, str) and (key.isprintable() or (not review and key == "\x0f")):
-                if len(value) < 16384:
+                if len(value) < MAX_DRAFT:
                     value = value[:cursor] + ("\n" if key == "\x0f" else key) + value[cursor:]
                     cursor += 1
                     selected = 0

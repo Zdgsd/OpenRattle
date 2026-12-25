@@ -7,18 +7,21 @@ from pathlib import Path
 
 from .policy import ROOT, Policy, model_checker
 from .provider import Astra, Provider
-from .session import Session
+from .session import Session, count
 from .state import MAX_BATCH, SKILL, project, valid_text
 from .workspace import Refused, Workspace
 
 HELP = """Enter a coding request, or use a local command:
-  /changes · review session edits       /undo · review reversing the last edit
-  /check   · replay saved cases         /guard [enable|reset] · read loop policy
-  /status  · last request, usage and time
-  /remember TEXT · add a project note   /memory · list notes   /forget · clear notes
-  /skill NAME TEXT · save a prompt      /skills · list   /use NAME [TASK] · send   /drop NAME
-  /clear · clear chat and read cache    /quit · end session
-Project notes go to the configured model. Skills are sent only when used."""
+  /changes    Review edits    /undo     Reverse the latest edit
+  /check      Replay cases    /status   Last request, usage and time
+  /guard [enable|reset]       Review the repeated-read policy
+  /remember TEXT              Add a project note
+  /memory     List notes      /forget   Delete notes and clear chat
+  /skill NAME TEXT            Save a reusable prompt
+  /skills     List prompts    /drop NAME   Delete a prompt
+  /use NAME [TASK]            Send a saved prompt to the model
+  /clear      Clear chat and read cache    /quit   End session
+The model receives notes on every request and skills only on /use."""
 
 
 def visible(text):
@@ -42,9 +45,8 @@ def confirm(question):
 def report(policy):
     s = policy.state
     model = "AnTT dispatch model enabled" if policy.verify else "native replay only"
-    def count(items, label):
-        return f"{len(items)} {label}{'' if len(items) == 1 else 's'}"
-    totals = [count(s.cases, "dispatch case"), count(s.conflicts, "conflict case"), count(s.stalls, "read stall")]
+    totals = [count(len(s.cases), "dispatch case"), count(len(s.conflicts), "conflict case"),
+              count(len(s.stalls), "read stall")]
     return f"Local checks passed · {', '.join(totals)} · {model}"
 
 
@@ -230,7 +232,13 @@ def main():
 
                 def launch(win):
                     screen = Screen(win, root, provider.model, args.budget)
-                    return workspace_session(args, root, state, provider, verify, screen)
+                    try:
+                        sys.stdout.write("\x1b[?2004h")  # Bracket multiline pastes on supporting terminals.
+                        sys.stdout.flush()
+                        return workspace_session(args, root, state, provider, verify, screen)
+                    finally:
+                        sys.stdout.write("\x1b[?2004l")
+                        sys.stdout.flush()
 
                 try:
                     return curses.wrapper(launch)

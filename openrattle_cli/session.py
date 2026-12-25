@@ -9,6 +9,10 @@ from .runner import run_tests
 from .workspace import Declined, Refused
 
 
+def count(n, noun):
+    return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
 def transcript(calls, round_number):
     """Repair invalid/duplicate wire IDs only after dispatch has seen the originals."""
     seen = set()
@@ -96,8 +100,9 @@ class Session:
             return outcome
         finally:
             usage = f"{self.tokens:,} tokens" if self.complete_usage and self.requests else "tokens unknown"
-            self.last = (f"{outcome} · {self.requests} model requests · {self.attempts}/{self.budget} tools · "
-                         f"{self.edits} edits · {self.checks} test runs · {usage} · {time.monotonic()-start:.1f}s")
+            self.last = (f"{outcome} · {count(self.requests, 'model request')} · {self.attempts}/{self.budget} tools · "
+                         f"{count(self.edits, 'edit')} · {count(self.checks, 'test run')} · {usage} · "
+                         f"{time.monotonic()-start:.1f}s")
 
     def _turn(self, prompt):
         self.workspace.stale.clear()

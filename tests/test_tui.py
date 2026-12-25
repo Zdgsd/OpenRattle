@@ -38,6 +38,8 @@ class Window:
 
     def get_wch(self):
         key = next(self.keys)
+        if key is None:
+            raise curses.error('timeout')
         if key == curses.KEY_RESIZE:
             self.width, self.height = 64, 16
         return key
@@ -84,7 +86,7 @@ class TerminalTests(unittest.TestCase):
         self.assertIn('fixture', self.window.frames[0])
 
     def test_approval_is_fresh_exact_and_separate_from_history(self):
-        ui = self.screen([*'yes\n', curses.KEY_UP, '\n', *'YES\n', 'y', '\x1b', *'yes\n', '\x04'])
+        ui = self.screen([*'yes\n', curses.KEY_UP, '\n', *'YES\n', 'y', '\x1b', None, *'yes\n', '\x04'])
         self.assertEqual(ui.read(), 'yes')
         ui.tell('Edit code.py\n--- before\n+++ after\n-old\n+new')
         for expected in (False, False, False, True, False):
