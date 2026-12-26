@@ -30,15 +30,19 @@ def transcript(calls, round_number):
 
 
 class Session:
-    def __init__(self, workspace, provider, budget):
+    def __init__(self, workspace, provider, budget, view=None):
         self.workspace = workspace
         self.policy = workspace.policy
         self.state = self.policy.state
         self.tell = workspace.tell
         self.provider, self.budget = provider, budget
+        self.view = view
+        self.plan = False
+        self.tasks: list[tuple[bool, str]] = []
         self.history = []
         self.last = "No requests yet."
-        self.edits = self.checks = 0
+        self.edits = self.checks = self.attempts = self.requests = self.tokens = 0
+        self.complete_usage = False
 
     def status(self):
         return self.last
@@ -49,6 +53,10 @@ class Session:
 
     def tool(self, fn):
         name = fn["name"]
+        if self.plan and name in ('edit', 'test'):
+            refusal = 'Plan mode is read-only. Only the user can switch to /build.'
+            self.tell(f'Skipped · {name} · {refusal}')
+            return refusal, None
         try:
             args = arguments(fn)
         except (ValueError, RecursionError):
@@ -76,7 +84,11 @@ class Session:
                 text = self.workspace.read(path)
             else:
                 raise Refused("Unknown tool.")
-            self.tell(f"{name.capitalize()} · {path}")
+            label = f"{name.capitalize()} · {path}"
+            if self.view:
+                self.view.tool(label, text)
+            else:
+                self.tell(label)
             # The streak comparison uses the previous round only. A changed
             # result resets it. Results also enter the in-memory chat history.
             return text, (name, path, args.get("text"), text)
@@ -107,6 +119,8 @@ class Session:
     def _turn(self, prompt):
         self.workspace.stale.clear()
         system = SYSTEM
+        if self.plan:
+            system += '\nPlan mode is read-only. Use only list, read and search. Propose steps without editing or testing.'
         if self.state.notes:
             system += "\nUser's project notes:\n" + "\n".join(self.state.notes)
         messages = [{"role": "system", "content": system}, *self.history,
@@ -116,7 +130,7 @@ class Session:
         while remaining:
             self.requests += 1
             try:
-                raw = self.provider(messages)
+                raw = self.view.request(self.provider, messages) if self.view else self.provider(messages)
                 text, calls = parse_reply(raw)
             except (ValueError, RecursionError) as exc:
                 self.complete_usage = False

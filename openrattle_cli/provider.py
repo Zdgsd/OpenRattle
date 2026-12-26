@@ -1,4 +1,4 @@
-"""Bounded, non-streaming providers. Only complete structured replies can request work."""
+"""Bounded providers. Only complete structured replies can request work."""
 import base64
 import http.client
 import json
@@ -70,7 +70,65 @@ def arguments(fn):
     return obj
 
 
-def post(endpoint, path, authorization, payload):
+def read_stream(response, preview):
+    """Assemble one Chat Completions SSE reply. Expose only provisional text to the view."""
+    text, calls = [], []
+    finish = usage = None
+    remaining = 524288
+    while True:
+        line = response.readline(remaining + 1)
+        remaining -= len(line)
+        require(remaining >= 0, 'model response exceeds 512 KiB')
+        require(line.endswith(b'\n'), 'incomplete model stream; no tools released')
+        line = line.strip()
+        if not line or line.startswith(b':'):
+            continue
+        require(line.startswith(b'data:'), 'unsupported stream event')
+        data = line[5:].strip()
+        if data == b'[DONE]':
+            require(finish == ('tool_calls' if calls else 'stop'), 'incomplete model stream; no tools released')
+            return envelope(''.join(text), calls, usage)
+        obj = json.loads(data.decode('utf-8'), object_pairs_hook=unique_fields)
+        require(isinstance(obj, dict) and not obj.get('error'), 'invalid stream event')
+        choices = obj.get('choices')
+        if choices == [] and finish and isinstance(obj.get('usage'), dict) and usage is None:
+            usage = obj['usage']
+            continue
+        if (finish is not None or not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict)
+                or type(choices[0].get('index')) is not int or choices[0]['index'] != 0):
+            raise ValueError('unexpected stream choice')
+        delta = choices[0].get('delta')
+        if (not isinstance(delta, dict) or delta.get('role', 'assistant') != 'assistant'
+                or delta.get('refusal') or delta.get('function_call')):
+            raise ValueError('unsupported stream delta')
+        chunk = delta.get('content')
+        if chunk is not None:
+            require(isinstance(chunk, str), 'invalid stream text')
+            text.append(chunk)
+            if preview and chunk:
+                preview(chunk)
+        parts = delta.get('tool_calls', [])
+        require(isinstance(parts, list), 'invalid stream tools')
+        for part in parts:
+            require(isinstance(part, dict) and isinstance(part.get('function'), dict), 'invalid stream tool')
+            index = part.get('index')
+            if type(index) is not int or not 0 <= index <= len(calls) or index >= MAX_BATCH:
+                raise ValueError('invalid stream index')
+            fn = part['function']
+            if index == len(calls):
+                require(part.get('type') == 'function' and isinstance(part.get('id'), str)
+                        and isinstance(fn.get('name'), str), 'incomplete stream tool')
+                calls.append(function_call(part['id'], fn['name'], ''))
+            else:
+                require('id' not in part and 'name' not in fn and 'type' not in part, 'redefined stream tool')
+            args = fn.get('arguments', '')
+            require(isinstance(args, str), 'invalid stream arguments')
+            calls[index]['function']['arguments'] += args
+        finish = choices[0].get('finish_reason')
+        require(finish in (None, 'tool_calls', 'stop'), 'unfinished model response')
+
+
+def post(endpoint, path, authorization, payload, preview=None):
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     require(len(body) <= 2 * 1024 * 1024, "conversation limit reached; use /clear to start fresh")
     cls = http.client.HTTPSConnection if endpoint.scheme == "https" else http.client.HTTPConnection
@@ -83,6 +141,8 @@ def post(endpoint, path, authorization, payload):
         response = conn.getresponse()
         if response.status != 200:
             raise ValueError(f"model endpoint returned HTTP {response.status}")
+        if payload.get('stream'):
+            return read_stream(response, preview)
         raw = response.read(524289)
         require(len(raw) <= 524288, "model response exceeds 512 KiB")
         return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
@@ -135,7 +195,7 @@ def responses_reply(obj):
 
 
 class Provider:
-    def __init__(self, url, model, key):
+    def __init__(self, url, model, key, stream=False):
         parsed = urlsplit(url)
         if (not parsed.hostname or parsed.username is not None or parsed.password is not None
                 or parsed.query or parsed.fragment or parsed.scheme not in ("http", "https")):
@@ -150,15 +210,17 @@ class Provider:
         self.path = parsed.path.rstrip("/") or "/v1"
         if not self.path.endswith(("/chat/completions", "/responses")):
             self.path += "/chat/completions"
+        require(not stream or self.path.endswith('/chat/completions'), '--stream requires Chat Completions')
+        self.stream = stream
 
-    def __call__(self, messages):
+    def __call__(self, messages, preview=None):
         if self.path.endswith("/responses"):
             payload = {"model": self.model, "instructions": messages[0]["content"], "stream": False,
                        "store": False, "input": list(responses_input(messages[1:])),
                        "tools": [{"type": "function", **t["function"]} for t in TOOLS]}
             return responses_reply(post(self.endpoint, self.path, self.authorization, payload))
         return post(self.endpoint, self.path, self.authorization,
-                    {"model": self.model, "messages": messages, "tools": TOOLS, "stream": False})
+                    {"model": self.model, "messages": messages, "tools": TOOLS, "stream": self.stream}, preview)
 
 
 FORMAT = """You supply the next step for OpenRattle. Reply with exactly one JSON object, no Markdown.

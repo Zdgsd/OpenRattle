@@ -3,15 +3,19 @@ import argparse
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from .policy import ROOT, Policy, model_checker
 from .provider import Astra, Provider
 from .session import Session, count
-from .state import MAX_BATCH, SKILL, project, valid_text
+from .state import MAX_BATCH, SKILL, Project, project, valid_text
 from .workspace import Refused, Workspace
 
 HELP = """Enter a coding request, or use a local command:
+  /plan       Read only       /build    Allow reviewed edits and tests
+  /models     Choose a model  /model ID   Set a direct model on this endpoint
+  /tasks      Show checklist  /todo TEXT  Add task    /done N   Toggle task
   /changes    Review edits    /undo     Reverse the latest edit
   /check      Replay cases    /status   Last request, usage and time
   /guard [enable|reset]       Review the repeated-read policy
@@ -22,6 +26,70 @@ HELP = """Enter a coding request, or use a local command:
   /use NAME [TASK]            Send a saved prompt to the model
   /clear      Clear chat and read cache    /quit   End session
 The model receives notes on every request and skills only on /use."""
+
+
+def doctor():
+    from .runner import BWRAP
+    tell(f'Python {sys.version.split()[0]} · {sys.platform}')
+    try:
+        import curses
+    except ImportError:
+        supported = False
+    else:
+        try:
+            curses.setupterm()
+            supported = bool(curses.tigetstr('cup'))
+        except (curses.error, OSError):
+            supported = False
+    tell('Terminal · ' + ('cursor positioning available' if supported else 'try --plain or a UTF-8 terminal with curses'))
+    available = all(os.access(p, os.X_OK) for p in (BWRAP, '/usr/bin/prlimit', '/usr/bin/python3'))
+    tell('Bubblewrap · ' + ('test tools installed; namespaces untested' if available else
+                            'tests unavailable; install bubblewrap, util-linux and python3'))
+    tell('Model · no network probe. Use --astra or --url URL --model ID. Try --tour offline.')
+    tell('Native gate · running offline controls…')
+    with tempfile.TemporaryDirectory() as tmp:
+        tell(report(Policy(Project(Path(tmp)), tell, verify=model_checker())))
+    return 0
+
+
+def choose_model(session, name, screen):
+    from .demo import Tour
+    if isinstance(session.provider, Tour):
+        raise Refused('The offline tour cannot connect to a provider. Exit and open a project first.')
+    direct = getattr(session, 'direct', session.provider)
+    if not name:
+        if not screen:
+            session.tell(f'{session.provider.model} · {session.provider.host}. Use /model ID or start with --astra.')
+            return
+        options = []
+        if isinstance(direct, Provider):
+            models = [direct.model, *os.environ.get('OPENRATTLE_MODELS', '').split(',')[:24]]
+            options.extend((m, direct.host) for m in dict.fromkeys(models) if valid_text(m))
+        options.append(('Astra', 'Xingchi via local OpenCode'))
+        index = screen.pick('Models · switches clear chat', options)
+        if index is None:
+            return
+        if index == len(options) - 1:
+            try:
+                selected = Astra()
+            except (ValueError, OSError, RecursionError) as exc:
+                raise Refused('Astra unavailable. Start your local OpenCode v2 service configured for Xingchi.') from exc
+        else:
+            name = options[index][0]
+            selected = direct
+    else:
+        if not isinstance(direct, Provider) or not valid_text(name) or ' ' in name:
+            raise Refused('Use /model ID on a direct connection. For a different endpoint restart with --url and --model.')
+        selected = direct
+    if name:
+        selected.model = name
+    session.direct = direct
+    session.provider = selected
+    session.clear()
+    if screen:
+        screen.clear()
+        screen.model = selected.model
+    session.tell(f'{selected.model} · {selected.host}. Chat and read snapshots cleared. Project notes still apply.')
 
 
 def visible(text):
@@ -56,7 +124,27 @@ def command(session, line, screen=None):
     state, policy, w = session.state, session.policy, session.workspace
     tell = session.tell
     if cmd == "/help":
-        tell(HELP)
+        tell(HELP + ('\nCtrl-P commands · Tab models · Ctrl-B sidebar · Ctrl-T theme · Ctrl-Y tool details' if screen else ''))
+    elif cmd in ('/plan', '/build'):
+        session.plan = cmd == '/plan'
+        tell('Plan · model tools are read-only.' if session.plan else 'Build · edits and tests require review.')
+    elif cmd in ('/model', '/models'):
+        choose_model(session, arg, screen)
+    elif cmd in ('/todo', '/done', '/tasks'):
+        tasks = session.tasks
+        if cmd == '/todo':
+            if not valid_text(arg) or len(tasks) >= 24:
+                raise Refused('Use /todo TEXT (up to 24 tasks of 512 characters each).')
+            tasks.append((False, arg))
+        elif cmd == '/done':
+            if len(arg) > 2 or not arg.isdecimal() or not 1 <= int(arg) <= len(tasks):
+                raise Refused('Use /done N with a number from /tasks.')
+            done, task = tasks[int(arg) - 1]
+            tasks[int(arg) - 1] = (not done, task)
+        tell('\n'.join(f'{i}. [{"x" if done else " "}] {task}' for i, (done, task) in enumerate(tasks, 1))
+             or 'No tasks yet. Add one with /todo TEXT.')
+    elif screen and cmd in ('/theme', '/sidebar', '/details'):
+        screen.toggle(cmd)
     elif cmd == "/status":
         tell(session.status())
     elif cmd == "/check":
@@ -149,9 +237,12 @@ def interactive(session, screen=None):
 def workspace_session(args, root, state, provider, verify, screen=None):
     show, approve = (screen.tell, screen.confirm) if screen else (tell, confirm)
     policy = Policy(state, show, verify=verify)
-    session = Session(Workspace(root, policy, show, approve), provider, args.budget)
+    session = Session(Workspace(root, policy, show, approve), provider, args.budget, view=screen)
+    session.plan = args.plan
     if screen:
-        screen.welcome = (f"{provider.model} · {provider.host}", str(root), report(policy))
+        screen.session = session
+        screen.model = provider.model
+        screen.project = visible(root.name).replace('\n', ' ')
     else:
         show(report(policy))
         show(f"OpenRattle · {root}\n{provider.model} at {provider.host} · {args.budget} attempts per request")
@@ -165,7 +256,7 @@ def workspace_session(args, root, state, provider, verify, screen=None):
 
 
 def full_screen(args):
-    if args.plain or args.demo or args.check or args.ask is not None:
+    if args.plain or args.demo or args.check or args.doctor or args.ask is not None:
         return False
     if sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("TERM") not in (None, "", "dumb"):
         try:
@@ -184,16 +275,59 @@ def full_screen(args):
     return False
 
 
+def start(args, verify, screen=None):
+    root = (args.workspace or args.directory or Path.cwd()).expanduser().resolve(strict=True)
+    if screen and not (args.tour or args.workspace or args.directory) and (
+            root == Path.home().resolve() or root.is_relative_to(ROOT) or ROOT.is_relative_to(root)):
+        try:
+            choice = screen.project_prompt()
+        except EOFError:
+            return 0
+        if choice:
+            root = Path(choice).expanduser().resolve(strict=True)
+        else:
+            args.tour = True
+    if args.tour:
+        from .demo import Tour
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'practice'
+            root.mkdir()
+            (root / 'banner.txt').write_text('Hello, Jo!\n')
+            if not screen:
+                tell('Offline tour · Send any request to review a scripted greeting change. Try /undo afterward.')
+            return workspace_session(args, root, Project(Path(tmp)), Tour(), verify, screen)
+    if not root.is_dir():
+        raise ValueError('workspace must be a directory')
+    if not args.check and (ROOT.is_relative_to(root) or root.is_relative_to(ROOT)):
+        raise ValueError('Choose a project separate from the installation, or run openrattle --tour.')
+    with project(root) as state:
+        if args.check:
+            tell(report(Policy(state, tell, verify=verify)))
+            return 0
+        if args.astra:
+            provider = Astra()
+        else:
+            url = args.url or os.environ.get('OPENRATTLE_URL', 'http://127.0.0.1:8080')
+            model = args.model or os.environ.get('OPENRATTLE_MODEL', 'qwythos-35b')
+            provider = Provider(url, model, os.environ.get('OPENRATTLE_KEY', ''), args.stream)
+        return workspace_session(args, root, state, provider, verify, screen)
+
+
 def main():
     parser = argparse.ArgumentParser(prog="openrattle", description="Review coding changes in a local project.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--demo", action="store_true", help="try a scripted session in a temporary project")
+    mode.add_argument('--tour', action='store_true', help='practice a reviewed edit offline in a temporary project')
+    mode.add_argument('--doctor', action='store_true', help='check local installation without contacting a provider')
     mode.add_argument("--check", action="store_true", help="replay local cases offline and exit")
     mode.add_argument("--ask", metavar="TASK", help="handle one request and exit; approvals still require a terminal")
     display = parser.add_mutually_exclusive_group()
     display.add_argument("--tui", action="store_true", help="require the full-screen interface (automatic on supported terminals)")
     display.add_argument("--plain", action="store_true", help="use the line-oriented terminal")
-    parser.add_argument("--workspace", type=Path, default=Path.cwd(), help="project directory (default: here)")
+    parser.add_argument('directory', type=Path, nargs='?', help='project directory (default: here)')
+    parser.add_argument('--workspace', type=Path, help='alternative to the positional project directory')
+    parser.add_argument('--plan', action='store_true', help='start with read-only model tools')
+    parser.add_argument('--stream', action='store_true', help='request streaming Chat Completions; TUI previews answer text')
     parser.add_argument("--astra", action="store_true", help="use GPT-6.3 Astra via your local OpenCode Xingchi connection")
     parser.add_argument("--url", help="Chat Completions base URL or full /v1/responses endpoint")
     parser.add_argument("--model", help="model ID for a direct endpoint")
@@ -202,53 +336,47 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.budget <= MAX_BATCH:
         parser.error("budget must be 1–64")
-    if args.astra and (args.url is not None or args.model is not None):
-        parser.error("--astra selects its own provider and model; omit --url and --model")
+    if args.directory and args.workspace:
+        parser.error('choose either a directory or --workspace')
+    if args.astra and (args.url is not None or args.model is not None or args.stream):
+        parser.error('--astra selects its own provider and model; omit --url, --model and --stream')
     if args.ask is not None and not args.ask.strip():
         parser.error("--ask requires a nonempty request")
-    if args.tui and (args.ask is not None or args.check or args.demo):
-        parser.error("--tui is for interactive sessions; omit --ask, --check and --demo")
+    if args.tui and (args.ask is not None or args.check or args.demo or args.doctor):
+        parser.error('--tui is for interactive sessions; omit --ask, --check, --demo and --doctor')
     try:
+        if args.doctor:
+            return doctor()
         use_tui = full_screen(args)
         verify = model_checker()
         if args.demo:
             from .demo import demonstrate
             demonstrate(tell, verify)
             return 0
-        root = args.workspace.resolve(strict=True)
-        if not root.is_dir():
-            raise ValueError("workspace must be a directory")
-        with project(root) as state:
-            if args.check:
-                tell(report(Policy(state, tell, verify=verify)))
-                return 0
-            if ROOT.is_relative_to(root) or root.is_relative_to(ROOT):
-                raise ValueError("choose a --workspace separate from the running OpenRattle installation")
-            if args.astra:
-                provider = Astra()
-            else:
-                url = args.url or os.environ.get("OPENRATTLE_URL", "http://127.0.0.1:8080")
-                model = args.model or os.environ.get("OPENRATTLE_MODEL", "qwythos-35b")
-                provider = Provider(url, model, os.environ.get("OPENRATTLE_KEY", ""))
-            if use_tui:
-                import curses
-                from .tui import Screen
+        if not use_tui:
+            return start(args, verify)
+        import curses
+        from .tui import Screen
 
-                def launch(win):
-                    screen = Screen(win, root, provider.model, args.budget)
-                    try:
-                        sys.stdout.write("\x1b[?2004h")  # Bracket multiline pastes on supporting terminals.
-                        sys.stdout.flush()
-                        return workspace_session(args, root, state, provider, verify, screen)
-                    finally:
-                        sys.stdout.write("\x1b[?2004l")
-                        sys.stdout.flush()
+        def launch(win):
+            screen = Screen(win, Path.cwd(), '', args.budget)
+            try:
+                curses.set_escdelay(50)
+                curses.mousemask(getattr(curses, 'BUTTON4_PRESSED', 0) | getattr(curses, 'BUTTON5_PRESSED', 0))
+            except curses.error:
+                pass
+            try:
+                sys.stdout.write('\x1b[?2004h')
+                sys.stdout.flush()
+                return start(args, verify, screen)
+            finally:
+                sys.stdout.write('\x1b[?2004l')
+                sys.stdout.flush()
 
-                try:
-                    return curses.wrapper(launch)
-                except curses.error as exc:
-                    raise RuntimeError("Terminal error. Check completed edits before restarting with --plain.") from exc
-            return workspace_session(args, root, state, provider, verify)
+        try:
+            return curses.wrapper(launch)
+        except curses.error as exc:
+            raise RuntimeError('Terminal error. Check completed edits before restarting with --plain.') from exc
     except (OSError, RuntimeError, ValueError, RecursionError, subprocess.TimeoutExpired) as exc:
         print(f"OpenRattle stopped: {visible(exc)}", file=sys.stderr)
         return 1

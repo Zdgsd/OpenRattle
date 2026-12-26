@@ -4,9 +4,28 @@ import tempfile
 from pathlib import Path
 
 from .policy import Policy
+from .provider import envelope, function_call
 from .session import Session
 from .state import Project
 from .workspace import Workspace
+
+
+class Tour:
+    """A single guided edit, always on a disposable workspace with normal approvals."""
+    model = 'Offline tour'
+    host = 'scripted · no network'
+
+    def __call__(self, messages):
+        last = messages[-1]
+        args = {'path': 'banner.txt'}
+        if last['role'] == 'user':
+            return envelope('', [function_call('inspect', 'read', json.dumps(args))])
+        if last['content'] == 'Hello, Jo!\n':
+            args.update(old='Hello', new='Welcome')
+            return envelope('', [function_call('change', 'edit', json.dumps(args))])
+        return envelope('## Try the controls\n- `/changes` shows the reviewed diff.\n'
+                        '- `/undo` lets you restore the original greeting.\n'
+                        '- `/quit` removes this practice project.', [])
 
 
 def demonstrate(tell, verify):
