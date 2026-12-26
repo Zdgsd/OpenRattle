@@ -304,26 +304,48 @@ def full_screen(args):
                     return True
             except curses.error:
                 pass
+    if args.settings:
+        raise ValueError('--settings requires an interactive terminal with curses.')
     if args.tui:
         raise ValueError("--tui requires an interactive terminal with curses. Try --plain.")
     return False
 
 
 def start(args, verify, screen=None):
+    if args.settings:
+        if screen is None:
+            raise ValueError('--settings requires an interactive terminal with curses.')
+        screen.configure(ROOT)
+        try:
+            screen.open_dialog('/settings')
+        except EOFError:
+            pass
+        return 0
     root = (args.workspace or args.directory or Path.cwd()).expanduser().resolve(strict=True)
     if screen and not (args.tour or args.workspace or args.directory) and (
             root == Path.home().resolve() or root.is_relative_to(ROOT) or ROOT.is_relative_to(root)):
-        try:
-            choice = screen.field('Open a project', 'Project path · Enter for offline tour',
-                                  'Choose a disposable project without secrets.')
-        except EOFError:
-            return 0
-        if choice is None:
-            return 0
-        if choice:
-            root = Path(choice).expanduser().resolve(strict=True)
-        else:
-            args.tour = True
+        screen.configure(ROOT)
+        hint = 'Choose a disposable project without secrets.'
+        while True:
+            try:
+                choice = screen.field('Open a project', 'Project path · Enter for offline tour', hint)
+                if choice is None:
+                    return 0
+                if not choice:
+                    args.tour = True
+                    break
+                if choice == '/settings':
+                    screen.open_dialog('/settings')
+                    continue
+                try:
+                    root = Path(choice).expanduser().resolve(strict=True)
+                    if root.is_dir() and not (root.is_relative_to(ROOT) or ROOT.is_relative_to(root)):
+                        break
+                except (OSError, ValueError, RuntimeError):
+                    pass
+                hint = 'Choose an existing folder separate from the installation.'
+            except EOFError:
+                return 0
     if args.tour:
         from .demo import Tour
         with tempfile.TemporaryDirectory() as tmp:
@@ -376,6 +398,9 @@ def main():
         parser.error("budget must be 1–64")
     if args.directory and args.workspace:
         parser.error('choose either a directory or --workspace')
+    if args.settings and (args.plain or args.directory or args.workspace or args.astra or args.url or args.model
+                          or args.stream or args.plan):
+        parser.error('--settings opens the interactive terminal without a project or model')
     if args.astra and (args.url is not None or args.model is not None or args.stream):
         parser.error('--astra selects its own provider and model; omit --url, --model and --stream')
     if args.ask is not None and not args.ask.strip():
@@ -385,23 +410,8 @@ def main():
     try:
         if args.doctor:
             return doctor()
-        if args.settings:
-            if not (sys.stdin.isatty() and sys.stdout.isatty()
-                    and os.environ.get('TERM') not in (None, '', 'dumb')):
-                raise ValueError('Settings require an interactive terminal. Run --settings inside a terminal.')
-            import curses
-            from . import dialogs
-            from .tui import Screen
-
-            def settings_launch(win):
-                screen = Screen(win, Path.cwd(), '', args.budget)
-                screen.configure(Path.cwd())
-                dialogs.settings(screen)
-                return 0
-
-            return curses.wrapper(settings_launch)
         use_tui = full_screen(args)
-        verify = model_checker()
+        verify = None if args.settings else model_checker()
         if args.demo:
             from .demo import demonstrate
             demonstrate(tell, verify)

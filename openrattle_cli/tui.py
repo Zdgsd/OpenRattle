@@ -559,6 +559,8 @@ class Screen:
         keys = 'Ctrl-P commands   F2 settings   F3 dashboard   Tab models   Ctrl-O newline   Ctrl-D exit'
         if self.form:
             info, keys = self.form[0], 'Enter continue   Esc cancel'
+            if self.session is None:
+                keys = 'F2 settings   Enter continue   Esc cancel'
         elif review:
             info = 'Approval · default no'
             keys = 'PgDn to review the rest · Esc declines' if self.top < last else 'Enter confirms · default no · Esc declines'
@@ -781,6 +783,8 @@ class Screen:
                     index, selected, draft = len(self.history), 0, ''
             elif key in (curses.KEY_PPAGE, curses.KEY_NPAGE, curses.KEY_MOUSE):
                 self.scroll(key, page)
+            elif self.form and self.session is None and key == curses.KEY_F2:
+                self.open_dialog('/settings')
             elif chat and self.session and key in HOTKEYS:
                 self.open_dialog(HOTKEYS[key])
                 index = len(self.history)
