@@ -358,6 +358,7 @@ def main():
     mode.add_argument('--doctor', action='store_true', help='check local installation without contacting a provider')
     mode.add_argument("--check", action="store_true", help="replay local cases offline and exit")
     mode.add_argument("--ask", metavar="TASK", help="handle one request and exit; approvals still require a terminal")
+    mode.add_argument('--settings', action='store_true', help='open settings on their own, without a project or model')
     display = parser.add_mutually_exclusive_group()
     display.add_argument("--tui", action="store_true", help="require the full-screen interface (automatic on supported terminals)")
     display.add_argument("--plain", action="store_true", help="use the line-oriented terminal")
@@ -384,6 +385,21 @@ def main():
     try:
         if args.doctor:
             return doctor()
+        if args.settings:
+            if not (sys.stdin.isatty() and sys.stdout.isatty()
+                    and os.environ.get('TERM') not in (None, '', 'dumb')):
+                raise ValueError('Settings require an interactive terminal. Run --settings inside a terminal.')
+            import curses
+            from . import dialogs
+            from .tui import Screen
+
+            def settings_launch(win):
+                screen = Screen(win, Path.cwd(), '', args.budget)
+                screen.configure(Path.cwd())
+                dialogs.settings(screen)
+                return 0
+
+            return curses.wrapper(settings_launch)
         use_tui = full_screen(args)
         verify = model_checker()
         if args.demo:

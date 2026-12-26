@@ -158,13 +158,14 @@ def themes(ui):
 
 def settings(ui, focus=0):
     session = ui.session
-    group = 'Agent · this run only'
-    options = (*SETTINGS,
-               Setting('plan', 'Mode', group, 'Plan permits only list, read and search', False),
-               Setting('budget', 'Tool limit', group, f'Attempts per request · launch cap {ui.budget}', ui.budget),
-               Setting('stream', 'Streaming', group, 'Preview text from Chat Completions only', False),
-               Setting('model', 'Model', group, 'Offline tour · exit to connect' if ui.tour else
-                       'Open connections · switching clears chats', None))
+    options = list(SETTINGS)
+    if session is not None:
+        group = 'Agent · this run only'
+        options += (Setting('plan', 'Mode', group, 'Plan permits only list, read and search', False),
+                    Setting('budget', 'Tool limit', group, f'Attempts per request · launch cap {ui.budget}', ui.budget),
+                    Setting('stream', 'Streaming', group, 'Preview text from Chat Completions only', False),
+                    Setting('model', 'Model', group, 'Offline tour · exit to connect' if ui.tour else
+                            'Open connections · switching clears chats', None))
 
     def streaming():
         return isinstance(session.provider, Provider) and session.provider.path.endswith('/chat/completions')

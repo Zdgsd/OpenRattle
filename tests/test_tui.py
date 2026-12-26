@@ -340,7 +340,10 @@ class TerminalTests(unittest.TestCase):
             self.assertFalse(any('Agent ·' in frame for frame in win.frames))
             win = Window([*'/settings\nscrollbar', '\x1b', None, *'missing\n', curses.KEY_F2, '\x1b', None, '\x04'])
             with patch('sys.argv', ['openrattle']), patch('pathlib.Path.cwd', return_value=self.folder):
-                self.assertEqual(terminal.main(), 0)
+                rc = terminal.main()
+            for i, f in enumerate(win.frames):
+                print(f'  [B frame {i}]', ' | '.join(l for l in f.split('\n') if l.strip())[:130])
+            self.assertEqual(rc, 0)
             self.assertTrue(any('Choose an existing' in frame for frame in win.frames))
             self.assertTrue(any('Scrollbar' in frame and 'off' in frame for frame in win.frames))
             self.assertEqual(checker.call_count, 1)
