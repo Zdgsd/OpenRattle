@@ -244,6 +244,88 @@ class TerminalTests(unittest.TestCase):
             self.assertIn('Approval required', frame)
             self.assertNotIn('Settings', frame)
 
+    def test_alternate_terminal_sequences_navigate_instead_of_leaking_into_draft(self):
+        ui = self.screen('bc\x1b[1~a\x1b[4~d\x1b[D-\n')
+        with patch('curses.unget_wch'):
+            self.assertEqual(ui.read(), 'abc-d')
+        ui = self.screen([curses.KEY_F2, *'\x1b[4~\x1b[1~', '\x1b', None, *'ok\n'])
+        self.attach(ui)
+        self.assertEqual(ui.read(), 'ok')
+        self.assertTrue(any('18/18' in row for row in self.window.frames))
+
+    def test_menu_and_tab_clicks_do_not_supply_approval(self):
+        ui = self.screen([curses.KEY_F2, *'markdown', curses.KEY_MOUSE, '\x1b', None,
+                          '\x18', 'n', curses.KEY_MOUSE, *'question\n', curses.KEY_MOUSE, '\n'], width=96, height=28)
+        self.attach(ui)
+        click = curses.BUTTON1_CLICKED
+        with patch('curses.getmouse', side_effect=[(0, 16, 4, 0, click), (0, 5, 1, 0, click), (0, 10, 12, 0, click)]):
+            self.assertEqual(ui.read(), 'question')
+            self.assertEqual(ui.active, 0)
+            self.assertEqual(ui.pref.values['markdown'], 'source')
+            ui.tell('Edit file\n-before\n+after')
+            self.assertFalse(ui.confirm('Apply this exact change?'))
+
+    def test_storage_fails_safely_preserving_draft_and_atomic_config(self):
+        ui = self.screen([*'draft', '\x10', *'settings\nside', curses.KEY_RIGHT, '\x1b', None, '\n'])
+        self.attach(ui)
+        ui.configure(self.root)
+        ui.set_option('details', True)
+        previous = self.config.read_bytes()
+        with patch('os.replace', side_effect=OSError):
+            self.assertEqual(ui.read(), 'draft')
+        self.assertIn('Settings not saved', self.window.frames[-2])
+        self.assertEqual(self.config.read_bytes(), previous)
+        self.assertEqual(list(self.config.parent.iterdir()), [self.config])
+
+    def test_palette_switch_keeps_unsent_text_while_search_finds_deep_matches(self):
+        ui = self.screen([*'my draft', '\x10', *'new\n', '\x18', '1', '\n', '\x06', *'needle\n', '\x04'],
+                         width=70, height=16)
+        self.attach(ui)
+        self.assertEqual(ui.read(), 'my draft')
+        ui.tell('Model · ' + ('other line\n'*30) + 'needle in text\n' + ('later\n'*30))
+        with self.assertRaises(EOFError):
+            ui.read()
+        self.assertIn('needle in text', self.window.frames[-1])
+
+    def test_theme_variants_use_xterm_colors_and_keep_preferences_in_no_color_mode(self):
+        from openrattle_cli.settings import THEMES, palette
+        ui = self.screen([])
+        with patch('curses.has_colors', return_value=True), patch('curses.COLORS', 256, create=True), \
+                patch('curses.COLOR_PAIRS', 64, create=True), patch('curses.use_default_colors'), \
+                patch('curses.init_pair'), patch('curses.color_pair', side_effect=lambda i: i), \
+                patch.object(self.window, 'bkgd', create=True):
+            for name in THEMES:
+                for mode in ('dark', 'light'):
+                    ui.set_option('theme', name)
+                    ui.set_option('mode', mode)
+                    colors = palette(name, mode)
+                    self.assertEqual(len(colors), 8)
+                    self.assertTrue(all(-1 <= x <= 255 for x in colors))
+                    if name != 'terminal':
+                        self.assertNotEqual(colors[0], colors[1])
+            with patch.dict(os.environ, NO_COLOR='1'):
+                ui.set_option('theme', 'opencode')
+                self.assertEqual(ui.normal, 0)
+                self.assertEqual(ui.theme, 'opencode')
+
+    def test_dashboard_reports_usage_split_per_turn_and_counts_real_attempts(self):
+        ui = self.screen([curses.KEY_F3, '\t', 'q', '\x04'], width=116, height=34)
+        session = self.attach(ui)
+        (self.root/'a.py').write_text('hello')
+        session.policy.batch.return_value = ['run']
+        read = function_call('r', 'read', '{"path":"a.py"}')
+        usage = {'prompt_tokens': 5, 'completion_tokens': 3, 'total_tokens': 8}
+        with patch.object(terminal.Provider, '__call__', side_effect=[envelope('', [read], usage), envelope('ok', [], usage)]):
+            session.turn('please read')
+        session.workspace.seen.clear()
+        with self.assertRaises(EOFError):
+            ui.read()
+        frames = '\n'.join(self.window.frames)
+        for text in ('10 input · 6 output', 'Turn 1', 'read · returned', '0 cached'):
+            self.assertIn(text, frames)
+        self.assertNotIn('0 reads ·', frames)
+        self.assertNotIn('hello', frames)
+
     def test_filename_completion_respects_workspace_and_does_not_read_a_file(self):
         folder = self.root / 'pkg'
         folder.mkdir()
