@@ -327,6 +327,33 @@ class TerminalTests(unittest.TestCase):
         self.assertNotIn('0 reads ·', frames)
         self.assertNotIn('hello', frames)
 
+    def test_standalone_settings_and_project_selector_work_without_a_model(self):
+        win = Window([*'scrollbar', curses.KEY_RIGHT, '\x1b', None], width=56, height=16)
+        with patch.dict(os.environ, HOME=str(self.folder), TERM='xterm'), \
+                patch('sys.stdin.isatty', return_value=True), patch('sys.stdout.isatty', return_value=True), \
+                patch('curses.wrapper', side_effect=lambda fn: fn(win)), patch('sys.stdout.write'), \
+                patch.object(terminal, 'model_checker') as checker, patch.object(terminal, 'Provider') as api, \
+                patch('sys.argv', ['openrattle', '--settings']):
+            self.assertEqual(terminal.main(), 0)
+            self.assertEqual(json.loads(self.config.read_text()), {'scrollbar': False})
+            self.assertFalse((self.folder/'.local').exists())
+            self.assertFalse(any('Agent ·' in frame for frame in win.frames))
+            win = Window([*'/settings\nscrollbar', '\x1b', None, *'missing\n', curses.KEY_F2, '\x1b', None, '\x04'])
+            with patch('sys.argv', ['openrattle']), patch('pathlib.Path.cwd', return_value=self.folder):
+                self.assertEqual(terminal.main(), 0)
+            self.assertTrue(any('Choose an existing' in frame for frame in win.frames))
+            self.assertTrue(any('Scrollbar' in frame and 'off' in frame for frame in win.frames))
+            self.assertEqual(checker.call_count, 1)
+            api.assert_not_called()
+
+    def test_settings_requires_interactive_input_and_cannot_be_piped(self):
+        result = subprocess.run([ROOT/'openrattle', '--settings'], cwd=self.root,
+                                env={'TERM': 'xterm', 'PATH': '/usr/bin:/bin', 'HOME': str(self.folder)},
+                                input='markdown\n', text=True, capture_output=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('interactive terminal', result.stderr)
+        self.assertFalse((self.folder/'.config').exists())
+
     def test_filename_completion_respects_workspace_and_does_not_read_a_file(self):
         folder = self.root / 'pkg'
         folder.mkdir()
