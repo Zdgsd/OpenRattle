@@ -144,8 +144,9 @@ class TerminalTests(unittest.TestCase):
             release.wait(timeout=3)
             return envelope('', [function_call('late', 'edit', '{"path":"late","old":"","new":"x"}')])
 
+        provider = Mock(side_effect=delayed, host='fixture', stream=False)
         try:
-            with patch.object(session, 'provider', delayed), self.assertRaises(KeyboardInterrupt):
+            with patch.object(session, 'provider', provider), self.assertRaises(KeyboardInterrupt):
                 session.turn('wait')
         finally:
             release.set()

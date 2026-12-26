@@ -132,10 +132,13 @@ class Session:
             try:
                 raw = self.view.request(self.provider, messages) if self.view else self.provider(messages)
                 text, calls = parse_reply(raw)
+            except KeyboardInterrupt:
+                self.complete_usage = False
+                raise
             except (ValueError, RecursionError) as exc:
                 self.complete_usage = False
                 self.clear()
-                self.tell(f"Model request stopped: {exc}. Check /changes before retrying. Session undo is available.")
+                self.tell(f"Model request stopped: {exc}. Check /changes before retrying. Use /models for setup.")
                 return "model_error"
             usage = raw.get("usage")
             total = usage.get("total_tokens") if isinstance(usage, dict) else None

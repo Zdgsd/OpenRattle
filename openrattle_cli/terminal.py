@@ -66,10 +66,23 @@ def choose_model(session, name, screen):
             models = [direct.model, *os.environ.get('OPENRATTLE_MODELS', '').split(',')[:24]]
             options.extend((m, direct.host) for m in dict.fromkeys(models) if valid_text(m))
         options.append(('Astra', 'Xingchi via local OpenCode'))
+        options.append(('Connect', 'Use another endpoint without an API key'))
         index = screen.pick('Models · switches clear chat', options)
         if index is None:
             return
         if index == len(options) - 1:
+            url = screen.field('Connect · no API key', 'Model endpoint URL', 'Only enter a trusted URL. No keys or passwords.')
+            if not url:
+                return
+            model = screen.field('Connect · no API key', 'Model ID', 'Enter the model name from your provider.')
+            if not model:
+                return
+            try:
+                selected = direct = Provider(url, model, '')
+                _ = selected.endpoint.port
+            except ValueError as exc:
+                raise Refused('Use an HTTPS or loopback HTTP endpoint without credentials and a valid model ID.') from exc
+        elif index == len(options) - 2:
             try:
                 selected = Astra()
             except (ValueError, OSError, RecursionError) as exc:
@@ -82,6 +95,8 @@ def choose_model(session, name, screen):
             raise Refused('Use /model ID on a direct connection. For a different endpoint restart with --url and --model.')
         selected = direct
     if name:
+        if selected is session.provider and selected.model == name:
+            return
         selected.model = name
     session.direct = direct
     session.provider = selected
@@ -124,7 +139,10 @@ def command(session, line, screen=None):
     state, policy, w = session.state, session.policy, session.workspace
     tell = session.tell
     if cmd == "/help":
-        tell(HELP + ('\nCtrl-P commands · Tab models · Ctrl-B sidebar · Ctrl-T theme · Ctrl-Y tool details' if screen else ''))
+        tell(HELP + ('\n/new fresh chat · /sessions switch chats · @path Tab complete\n'
+                     'Ctrl-P commands · Tab models · Ctrl-B sidebar · Ctrl-T theme · Ctrl-Y tool details' if screen else ''))
+    elif screen and cmd in ('/new', '/sessions'):
+        screen.switch_chat(session, cmd == '/new')
     elif cmd in ('/plan', '/build'):
         session.plan = cmd == '/plan'
         tell('Plan · model tools are read-only.' if session.plan else 'Build · edits and tests require review.')
@@ -241,6 +259,7 @@ def workspace_session(args, root, state, provider, verify, screen=None):
     session.plan = args.plan
     if screen:
         screen.session = session
+        screen.tour = args.tour
         screen.model = provider.model
         screen.project = visible(root.name).replace('\n', ' ')
     else:
@@ -280,8 +299,11 @@ def start(args, verify, screen=None):
     if screen and not (args.tour or args.workspace or args.directory) and (
             root == Path.home().resolve() or root.is_relative_to(ROOT) or ROOT.is_relative_to(root)):
         try:
-            choice = screen.project_prompt()
+            choice = screen.field('Open a project', 'Project path · Enter for offline tour',
+                                  'Choose a disposable project without secrets.')
         except EOFError:
+            return 0
+        if choice is None:
             return 0
         if choice:
             root = Path(choice).expanduser().resolve(strict=True)
