@@ -40,6 +40,9 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse((self.home / '.local/state').exists())
         self.assertFalse((self.launcher.resolve().parent / 'benchmark/results').exists())
         self.assertIn('Native gate', self.run_cli(self.launcher, '--doctor').stdout)
+        notice = self.launcher.resolve().parent / 'notices/opencode/LICENSE'
+        self.assertIn('Copyright (c) 2025 opencode', notice.read_text())
+        self.assertEqual(notice.read_bytes(), (ROOT / 'notices/opencode/LICENSE').read_bytes())
 
     def test_never_overwrites_unrelated_executable_or_link(self):
         self.launcher.parent.mkdir(parents=True)

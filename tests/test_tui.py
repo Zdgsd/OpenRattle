@@ -1,5 +1,6 @@
 """Drive the full-screen front end with terminal keys, real commands and a local model fixture."""
 import curses
+import json
 import os
 import select
 import signal
@@ -18,7 +19,7 @@ from openrattle_cli.provider import envelope, function_call
 from openrattle_cli.session import Session
 from openrattle_cli.state import Project
 from openrattle_cli.tui import Screen, wrap
-from openrattle_cli.workspace import Workspace
+from openrattle_cli.workspace import Change, File, Refused, Workspace
 
 
 class Window:
@@ -63,6 +64,10 @@ class TerminalTests(unittest.TestCase):
         self.folder = Path(tmp.name)
         self.root = self.folder / 'work'
         self.root.mkdir()
+        env = patch.dict(os.environ, XDG_CONFIG_HOME=str(self.folder / 'config'), OPENRATTLE_THEME='')
+        env.start()
+        self.addCleanup(env.stop)
+        self.config = self.folder / 'config/openrattle/cli.json'
         colors = patch('curses.has_colors', return_value=False)
         colors.start()
         self.addCleanup(colors.stop)
@@ -79,6 +84,164 @@ class TerminalTests(unittest.TestCase):
         provider = terminal.Provider('https://example.org', 'fixture', 'example')
         ui.session = Session(Workspace(self.root, policy, ui.tell, ui.confirm), provider, 12, view=ui)
         return ui.session
+
+    def test_settings_from_palette_apply_live_save_only_preferences_and_restore_draft(self):
+        ui = self.screen([*'keep draft', '\x10', *'settings\nmarkdown', curses.KEY_RIGHT, '\x1b', None, '\n'])
+        session = self.attach(ui)
+        ui.configure(self.root)
+        ui.tell('Model · **literal**')
+        self.assertEqual(ui.read(), 'keep draft')
+        self.assertTrue(any('Appearance' in f and 'Theme' in f for f in self.window.frames))
+        self.assertIn('**literal**', self.window.frames[-1])
+        self.assertFalse(session.history)
+        self.assertEqual(json.loads(self.config.read_text()), {'markdown': 'source'})
+        self.assertEqual(self.config.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.config.parent.stat().st_mode & 0o777, 0o700)
+        ui = self.screen([curses.KEY_F2, *'markdown', '\x12', '\x1b', None, '\x04'])
+        self.attach(ui)
+        ui.configure(self.root)
+        ui.tell('Model · **literal**')
+        self.assertIn('**literal**', self.window.frames[-1])
+        with self.assertRaises(EOFError):
+            ui.read()
+        self.assertNotIn('**literal**', self.window.frames[-1])
+        self.assertEqual(json.loads(self.config.read_text()), {})
+
+    def test_bad_or_linked_config_never_overwritten_or_echoed(self):
+        self.config.parent.mkdir(parents=True, mode=0o700)
+        for text in ['{"permissions":"autoaccept"}', '{"sidebar":3}', '{"mouse":1}',
+                     '{"mouse":true,"mouse":false}', 'private-fixture', '[' * 10000]:
+            self.config.write_text(text)
+            self.config.chmod(0o600)
+            ui = self.screen([])
+            ui.configure(self.root)
+            ui.toggle('/details')
+            ui.draw()
+            self.assertTrue(ui.details)
+            self.assertIn('Settings not saved', self.window.frames[-1])
+            self.assertNotIn('private-fixture', self.window.frames[-1])
+            self.assertEqual(self.config.read_text(), text)
+        target = self.folder / 'outside'
+        self.config.rename(target)
+        self.config.symlink_to(target)
+        ui.configure(self.root)
+        ui.toggle('/sidebar')
+        self.assertTrue(self.config.is_symlink())
+        self.assertEqual(target.read_text(), '[' * 10000)
+        with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root)):
+            ui.configure(self.root)
+            ui.toggle('/sidebar')
+            self.assertFalse((self.root / 'openrattle').exists())
+
+    def test_preferences_merge_and_theme_preview_reverts_on_escape(self):
+        ui = self.screen([*'nord', '\x1b', None, *'tokyo\n'])
+        session = self.attach(ui)
+        other = Screen(Window([]), self.root, 'other', 6)
+        for view in (ui, other):
+            view.configure(self.root)
+        original = ui.theme
+        terminal.command(session, '/theme', ui)
+        self.assertEqual(ui.theme, original)
+        self.assertFalse(self.config.exists())
+        terminal.command(session, '/theme', ui)
+        other.toggle('/details')
+        self.assertEqual(json.loads(self.config.read_text()), {'theme': 'tokyonight', 'details': True})
+        self.assertEqual(ui.theme, 'tokyonight')
+
+    def test_settings_runtime_controls_respect_budget_transport_and_approval_boundary(self):
+        ui = self.screen([*'mode', curses.KEY_RIGHT, '\x15', *'tool limit', curses.KEY_RIGHT,
+                          curses.KEY_LEFT, '\x15', *'streaming\n', '\x1b', None,
+                          *'streaming\n', '\x1b', None], width=48, height=12)
+        session = self.attach(ui)
+        ui.configure(self.root)
+        terminal.command(session, '/settings', ui)
+        self.assertTrue(session.plan)
+        self.assertEqual(session.budget, 11)
+        self.assertTrue(session.provider.stream)
+        self.assertFalse(self.config.exists())
+        session.provider = terminal.Provider('https://example.org/v1/responses', 'other', '')
+        terminal.command(session, '/settings', ui)
+        self.assertFalse(session.provider.stream)
+        self.assertTrue(any('unavailable' in f for f in self.window.frames))
+
+    def test_dashboard_reports_real_turns_checks_context_and_attribution_without_credentials(self):
+        ui = self.screen([curses.KEY_F3, *'\t\t\t\t\t', '\x1b', None, '\x04'], width=112, height=32)
+        session = self.attach(ui)
+        session.provider = terminal.Provider('https://example.org/private/v1', 'fixture', 'never-display-me')
+        with patch.object(terminal.Provider, '__call__', return_value=envelope('answer', [], {'total_tokens': 123})):
+            session.turn('prompt')
+        with self.assertRaises(EOFError):
+            ui.read()
+        frames = '\n'.join(self.window.frames)
+        for text in ('Dashboard', 'Session', '123 tokens', 'Chat Completions', 'Context', 'Activity',
+                     'Agent unproved', 'Read snapshots', 'Bubblewrap', 'Ctrl-X', 'OpenCode', 'MIT'):
+            self.assertIn(text, frames)
+        self.assertNotIn('never-display-me', frames)
+        self.assertNotIn('/private/v1', frames)
+        self.assertFalse(self.config.exists())
+
+    def test_tab_shortcuts_rename_close_overflow_and_draft_isolation(self):
+        ui = self.screen([*'draft one', '\x18', 'n', *'other', '\x18', '1', '\n',
+                          '\x18', '2', '\n', *'yes\n'], width=56, height=16)
+        session = self.attach(ui)
+        session.history = [{'role': 'user', 'content': 'question'}, {'role': 'assistant', 'content': 'answer'}]
+        terminal.command(session, '/rename First chat', ui)
+        self.assertEqual(ui.read(), 'draft one')
+        self.assertEqual(session.history[-1]['content'], 'answer')
+        self.assertEqual(ui.read(), 'other')
+        self.assertFalse(session.history)
+        terminal.command(session, '/close', ui)
+        self.assertEqual(session.history[-1]['content'], 'answer')
+        for _ in range(6):
+            terminal.command(session, '/new', ui)
+        with self.assertRaises(Refused):
+            terminal.command(session, '/new', ui)
+        ui.draw()
+        self.assertIn('‹', self.window.frames[-1])
+        self.assertIn('7 ', self.window.frames[-1])
+        self.assertTrue(any('First chat' in frame for frame in self.window.frames))
+        self.assertFalse(self.config.exists())
+
+    def test_diff_browser_switches_edits_and_layout_without_changing_work_or_approving(self):
+        ui = self.screen(['u', '[', ']', 'p', curses.KEY_NPAGE, curses.KEY_RESIZE, 'n', 'q'], width=148, height=32)
+        session = self.attach(ui)
+        changes = [Change('a.py', None, File('created\n', 0o600)),
+                   Change('a.py', File('before\n', 0o600), File('**literal**\x1b', 0o600))]
+        session.workspace.undo_stack.extend(changes)
+        with patch.object(session.workspace, 'load') as load, patch.object(session.workspace, 'confirm') as approve:
+            terminal.command(session, '/diff', ui)
+        for method in (load, approve):
+            method.assert_not_called()
+        frames = '\n'.join(self.window.frames)
+        for text in ('Session edits', 'split', 'unified', '1/2', '2/2', '+created', '-before',
+                     '+**literal**', 'No newline at end of file'):
+            self.assertIn(text, frames)
+        self.assertEqual(session.workspace.undo_stack, changes)
+        self.assertFalse(session.history)
+
+    def test_search_transcript_and_interactive_tasks_are_local(self):
+        ui = self.screen(['\n', '\x1b', None, '\x06', *'needle\n', '\x04'], width=64, height=18)
+        session = self.attach(ui)
+        terminal.command(session, '/todo Add test', ui)
+        terminal.command(session, '/tasks', ui)
+        self.assertEqual(session.tasks, [(True, 'Add test')])
+        ui.tell('Model · a needle in text')
+        ui.tell('later\n' * 40)
+        with self.assertRaises(EOFError):
+            ui.read()
+        self.assertIn('needle in text', self.window.frames[-1])
+        self.assertFalse(session.history or session.state.path.exists())
+
+    def test_dialogs_cannot_open_during_review(self):
+        ui = self.screen([curses.KEY_F1, curses.KEY_F2, curses.KEY_F3, curses.KEY_F4,
+                          '\x06', '\x18', 'n', '\n'])
+        self.attach(ui)
+        ui.tell('Edit test\n-a\n+b')
+        self.assertFalse(ui.confirm('Apply this exact change?'))
+        self.assertFalse(ui.chats)
+        for frame in self.window.frames[1:]:
+            self.assertIn('Approval required', frame)
+            self.assertNotIn('Settings', frame)
 
     def test_filename_completion_respects_workspace_and_does_not_read_a_file(self):
         folder = self.root / 'pkg'
