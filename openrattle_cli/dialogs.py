@@ -98,14 +98,15 @@ def select(ui, title, items, focus=0, *, change=None, value=None, preview=None, 
                     detail = ui.pref.warning
                 ui.put(y + height + 4, x + 2, fit(detail, size - 4), ui.panel_hint)
             hint = help_text or '↑↓ move   Enter choose   Esc cancel'
+            if change and width(hint) > size - 4:
+                hint = '←→ change  Enter select  ^R reset'
             ui.put(y + height + 5, x + 2, fit(hint, size - 4), ui.panel_accent)
             ui.win.move(y + 1, x + 4 + width(shown))
             ui.win.refresh()
-        key = ui.win.get_wch()
+        key = ui.dialog_key()
         if key == '\x04':
             raise EOFError
         if key == '\x1b':
-            ui.consume_escape()
             return None
         if not ready:
             continue
@@ -162,7 +163,8 @@ def settings(ui, focus=0):
                Setting('plan', 'Mode', group, 'Plan permits only list, read and search', False),
                Setting('budget', 'Tool limit', group, f'Attempts per request · launch cap {ui.budget}', ui.budget),
                Setting('stream', 'Streaming', group, 'Preview text from Chat Completions only', False),
-               Setting('model', 'Model', group, 'Open connections · switching clears chats', None))
+               Setting('model', 'Model', group, 'Offline tour · exit to connect' if ui.tour else
+                       'Open connections · switching clears chats', None))
 
     def streaming():
         return isinstance(session.provider, Provider) and session.provider.path.endswith('/chat/completions')
@@ -195,7 +197,7 @@ def settings(ui, focus=0):
             if key == 'speed':
                 following = max(0, min(following, len(opt.values) - 1))
             ui.set_option(key, opt.default if reset else opt.values[following % len(opt.values)])
-        elif key == 'model' and event in ENTER:
+        elif key == 'model' and event in ENTER and not ui.tour:
             choose_model(session, '', ui)
         elif key == 'budget':
             session.budget = ui.budget if reset else min(ui.budget, max(1, session.budget + direction))

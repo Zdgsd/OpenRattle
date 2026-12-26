@@ -11,7 +11,7 @@ from typing import NamedTuple
 from . import dialogs, panels
 from .dialogs import Item, select
 from .render import fit, flow, markdown, width, wrap
-from .session import Session
+from .session import Session, count
 from .settings import SETTINGS, THEMES, Preferences, palette
 from .terminal import visible
 from .workspace import Refused
@@ -67,17 +67,32 @@ class Chat(NamedTuple):
     cursor: int = 0
 
 
+# A multiplexer can send a different Home/End or arrow sequence from terminfo.
+NAVIGATION = {'[1~': curses.KEY_HOME, '[4~': curses.KEY_END, '[7~': curses.KEY_HOME, '[8~': curses.KEY_END,
+              '[H': curses.KEY_HOME, '[F': curses.KEY_END, '[A': curses.KEY_UP, '[B': curses.KEY_DOWN,
+              '[C': curses.KEY_RIGHT, '[D': curses.KEY_LEFT, '[5~': curses.KEY_PPAGE, '[6~': curses.KEY_NPAGE,
+              '[Z': curses.KEY_BTAB, '[3~': curses.KEY_DC}
+
+
 def paste(win):
-    """After Escape, distinguish an ordinary key from a bracketed paste."""
+    """After Escape return a navigation key, paste text, or None for a plain Escape."""
     win.timeout(80)
     try:
-        for expected in '[200~':
+        seq = ''
+        while seq != '[200~':
             try:
                 key = win.get_wch()
             except curses.error:
                 return None
-            if key != expected:
+            if not seq and key != '[':
                 curses.unget_wch(key)
+                return None
+            if not isinstance(key, str):
+                return None
+            seq += key
+            if seq in NAVIGATION:
+                return NAVIGATION[seq]
+            if not '[200~'.startswith(seq) and not any(s.startswith(seq) for s in NAVIGATION):
                 return None
         win.timeout(2000)
         chars = []
@@ -108,7 +123,6 @@ class Screen:
         self.tour = False
         self.chats: list[Chat] = []
         self.tab_hits = {}
-        self.starts = []
         self.preview = self.activity = ''
         self.configure(None)
         self.clear()
@@ -215,7 +229,8 @@ class Screen:
         for message in saved.messages:
             prefix = 'You · ' if message['role'] == 'user' else 'Model · '
             self.entries.append((prefix + visible(message['content']), ''))
-        self.tell(('New chat. /sessions to switch back.' if new else 'Reopened chat. Read files again before editing.')
+        self.tell(('New chat. /sessions to switch back.' if new or (close and not saved.messages) else
+                   'Reopened chat. Read files again before editing.')
                   + ' Edits and undo are shared.')
 
     def tell(self, text, detail=''):
@@ -309,11 +324,9 @@ class Screen:
             # No Markdown, past proposals, tool excerpts or model text in an approval view.
             entries = [entries[-1]] if entries and review.startswith(('Apply ', 'Run ')) else []
         lines = []
-        self.starts = []
         for message, detail in entries:
             if not review and message.startswith(('You · ', 'Model · ')) and lines:
                 lines.append([])
-            self.starts.append(len(lines))
             if not review and message.startswith('Model · ') and self.pref.values['markdown'] == 'rendered':
                 for row in markdown(message[8:], self):
                     lines.extend(flow(row, columns))
@@ -410,7 +423,7 @@ class Screen:
         usage = f'{session.tokens:,} tokens' if session.requests and session.complete_usage and not self.activity else 'tokens unknown'
         row(f'{session.requests} call{"" if session.requests == 1 else "s"} · {usage}', self.muted)
         if self.rows >= 29:
-            row(f'{len(session.workspace.seen)} reads · {session.checks} test runs', self.muted)
+            row(f'{len(session.workspace.seen)} cached · {count(session.checks, "test run")}', self.muted)
         y += 1
         row('Local checks', self.normal | curses.A_BOLD)
         row('✓ Native replay', self.add)
@@ -458,7 +471,7 @@ class Screen:
         if bottom + 3 < self.rows - 1 and self.session and not self.form:
             self.center(bottom + 3, '✓  Local checks passed   ·   /check for details', self.add)
         if bottom + 5 < self.rows - 1 and not self.form and self.pref.values['hints']:
-            self.center(bottom + 5, 'F1 shortcuts    F2 settings    F3 dashboard', self.info)
+            self.center(bottom + 5, 'F1 shortcuts    Ctrl-X N new chat    /help', self.info)
 
     def draw(self, value='', cursor=0, review='', busy=False, choices=()):
         self.page = 0
@@ -602,17 +615,23 @@ class Screen:
         elif cmd == '/diff':
             panels.diff(self)
         elif cmd == '/find':
-            items = [Item(' '.join(text.split())) for text, _ in self.entries]
-            index = select(self, 'Find in chat', items, help_text='Enter jump to message   Esc cancel')
+            self.draw()
+            start = max(0, len(self.lines)-4096)
+            items = [Item(''.join(part for part, _ in row), hint=str(n+1))
+                     for n, row in enumerate(self.lines[start:], start) if row]
+            index = select(self, 'Find in chat · recent lines', items, help_text='Enter jump to line   Esc cancel')
             if index is not None:
-                self.draw()
-                if index < len(self.starts):
-                    self.top = self.starts[index]
+                self.top = int(items[index].hint)-1
         else:
             panels.dashboard(self, PANELS[cmd])
 
-    def consume_escape(self):
-        paste(self.win)
+    def dialog_key(self):
+        key = self.win.get_wch()
+        if key == '\x1b':
+            block = paste(self.win)
+            if isinstance(block, int):
+                return block
+        return key
 
     def mouse(self):
         try:
@@ -662,13 +681,11 @@ class Screen:
         self.win.refresh()
         self.win.timeout(2000)
         try:
-            key = self.win.get_wch()
+            key = self.dialog_key()
         except curses.error:
             return None
         finally:
             self.win.timeout(-1)
-        if key == '\x1b':
-            self.consume_escape()
         if isinstance(key, str) and key in '1234567':
             return int(key)-1
         if key in ('n', 'N', 'l', 'L'):
@@ -710,11 +727,27 @@ class Screen:
             key = self.win.get_wch()
             if key == '\x04':
                 raise EOFError
+            picked = None
+            if chat and page and key == '\x10':
+                picked = self.commands()
+                index = len(self.history)
+                if picked is None:
+                    continue
+                if self.session and picked in self.dialogs:
+                    self.open_dialog(picked)
+                    index = len(self.history)
+                    continue
+                if self.session and picked in ('/new', '/sessions'):
+                    key = '\x18'
+                elif self.session and picked == '/models':
+                    key, choices, mention = '\t', [], None
             if key == '\x1b':
                 block = paste(self.win)
                 if review:
                     return ''
-                if block is None:
+                if isinstance(block, int):
+                    key = block
+                elif block is None:
                     if self.form:
                         return None
                     value, cursor, selected = '', 0, 0
@@ -724,7 +757,7 @@ class Screen:
                     value = value[:cursor] + block + value[cursor:]
                     cursor += len(block)
                     selected = 0
-            elif key == curses.KEY_RESIZE or not page:
+            if key == curses.KEY_RESIZE or not page:
                 if review:
                     value, cursor, fresh, self.top = '', 0, True, 0
             elif chat and self.session and key in ('\x18', curses.KEY_MOUSE):
@@ -733,6 +766,8 @@ class Screen:
                     target = self.tab_hits.get(click[0]) if click and click[1] == 1 else None
                     if wheel:
                         self.scroll(key, page, wheel)
+                elif picked:
+                    target = 'n' if picked == '/new' else 'l'
                 else:
                     target = self.leader()
                 if target is not None:
@@ -770,15 +805,7 @@ class Screen:
                     return value if (self.top or 0) + page >= len(self.lines) else ''
                 if self.form:
                     return value.strip()
-                if key == '\x10':
-                    picked = self.commands()
-                    if picked is None:
-                        index = len(self.history)
-                        continue
-                    if self.session and picked in self.dialogs:
-                        self.open_dialog(picked)
-                        index = len(self.history)
-                        continue
+                if picked:
                     value = picked
                 elif choices and not mention:
                     value = choices[0]

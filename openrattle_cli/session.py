@@ -44,6 +44,8 @@ class Session:
         self.last = "No requests yet."
         self.recent = deque(maxlen=32)
         self.outcomes = deque(maxlen=96)
+        self.turn_number = self.input_tokens = self.output_tokens = 0
+        self.split_usage = False
         self.last_budget = budget
         self.edits = self.checks = self.attempts = self.requests = self.tokens = 0
         self.complete_usage = False
@@ -60,25 +62,25 @@ class Session:
         if self.plan and name in ('edit', 'test'):
             refusal = 'Plan mode is read-only. Only the user can switch to /build.'
             self.tell(f'Skipped · {name} · {refusal}')
-            return refusal, None
+            return refusal, None, 'blocked in Plan'
         try:
             args = arguments(fn)
         except (ValueError, RecursionError):
-            return "Invalid arguments. Follow the tool schema.", None
+            return "Invalid arguments. Follow the tool schema.", None, 'invalid arguments'
         try:
             if name == "test":
                 code, report = run_tests(self.workspace)
                 self.checks += 1
                 if self.edits and code == 0 and re.search(r"^Ran [1-9]\d* tests? in ", report, re.M):
                     self.state.learn("edit-test", self.tell)
-                return report, None
+                return report, None, f'process exit {code}'
             if name == "edit":
                 result = self.workspace.edit(**args)
                 self.edits += 1
                 if args["path"] in self.workspace.stale:
                     self.workspace.stale.remove(args["path"])
                     self.state.learn("refresh-edit", self.tell)
-                return result, None
+                return result, None, 'applied'
             path = args["path"]
             if name == "list":
                 text = json.dumps(self.workspace.listing(path), ensure_ascii=False)
@@ -95,21 +97,22 @@ class Session:
                 self.tell(label)
             # The streak comparison uses the previous round only. A changed
             # result resets it. Results also enter the in-memory chat history.
-            return text, (name, path, args.get("text"), text)
+            return text, (name, path, args.get("text"), text), 'returned'
         except Declined:
             raise
         except Refused as exc:
             self.tell(f"{name}: {exc}")
-            return str(exc), None
+            return str(exc), None, 'refused'
         except OSError:
             self.tell(f"{name}: file or isolation operation failed.")
-            return "Operation failed. Check the visible path and tool availability.", None
+            return "Operation failed. Check the visible path and tool availability.", None, 'operation failed'
 
     def turn(self, prompt):
+        self.turn_number += 1
         self.last_budget = self.budget
         self.edits = self.checks = self.attempts = self.requests = 0
-        self.tokens = 0
-        self.complete_usage = True
+        self.tokens = self.input_tokens = self.output_tokens = 0
+        self.complete_usage = self.split_usage = True
         start = time.monotonic()
         outcome = "interrupted"
         try:
@@ -120,7 +123,21 @@ class Session:
             self.last = (f"{outcome} · {count(self.requests, 'model request')} · {self.attempts}/{self.budget} tools · "
                           f"{count(self.edits, 'edit')} · {count(self.checks, 'test run')} · {usage} · "
                           f"{time.monotonic()-start:.1f}s")
-            self.recent.append(self.last)
+            self.recent.append(f'Turn {self.turn_number} · {self.last}')
+
+    def record_usage(self, usage):
+        if not isinstance(usage, dict) or type(usage.get('total_tokens')) is not int or usage['total_tokens'] <= 0:
+            self.complete_usage = False
+            return
+        self.tokens += usage['total_tokens']
+        incoming = usage.get('prompt_tokens', usage.get('input_tokens'))
+        outgoing = usage.get('completion_tokens', usage.get('output_tokens'))
+        if (type(incoming) is int and type(outgoing) is int and min(incoming, outgoing) >= 0
+                and incoming + outgoing == usage['total_tokens']):
+            self.input_tokens += incoming
+            self.output_tokens += outgoing
+        else:
+            self.split_usage = False
 
     def _turn(self, prompt):
         self.workspace.stale.clear()
@@ -146,12 +163,7 @@ class Session:
                 self.clear()
                 self.tell(f"Model request stopped: {exc}. Check /changes before retrying. Use /models for setup.")
                 return "model_error"
-            usage = raw.get("usage")
-            total = usage.get("total_tokens") if isinstance(usage, dict) else None
-            if type(total) is int and total > 0:
-                self.tokens += total
-            else:
-                self.complete_usage = False
+            self.record_usage(raw.get('usage'))
             reply = {"role": "assistant", "content": text}
             if not calls:
                 self.history = [*messages[1:], reply]
@@ -171,23 +183,19 @@ class Session:
                     break
                 remaining -= 1
                 self.attempts += 1
+                prefix = f'Turn {self.turn_number} · #{self.attempts} · '
                 if verdict == "run":
                     name = call['function']['name']
                     try:
-                        result, observation = self.tool(call["function"])
+                        result, observation, outcome = self.tool(call["function"])
                     except Declined as exc:
-                        self.outcomes.append(f'{name} · declined')
+                        self.outcomes.append(f'{prefix}{name} · declined')
                         self.tell(exc)
                         return "declined"
-                    outcome = 'returned' if observation else 'refused'
-                    if name == 'edit' and result == 'Applied the reviewed change.':
-                        outcome = 'applied'
-                    if name == 'test' and result.startswith('Test process exit '):
-                        outcome = result.partition('.')[0]
-                    self.outcomes.append(f'{name} · {outcome}')
+                    self.outcomes.append(f'{prefix}{name} · {outcome}')
                 else:
                     result, observation = LABEL[verdict], None
-                    self.outcomes.append(f'Skipped · {result}')
+                    self.outcomes.append(f'{prefix}Skipped · {result}')
                     self.tell(f"Skipped · {result}")
                     if verdict in ("duplicate", "empty_id"):
                         result += ". This call was skipped. Check existing results and use a fresh ID only for missing work."

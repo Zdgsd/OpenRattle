@@ -4,6 +4,7 @@ from itertools import zip_longest
 
 from .provider import Astra, Provider
 from .render import fit, flow, width, wrap
+from .session import count
 from .terminal import test_tools_available, visible
 
 PAGES = ('Session', 'Activity', 'Context', 'Checks', 'Keys', 'About')
@@ -20,13 +21,17 @@ def sections(ui, page):
             protocol += ' · streaming' if provider.stream else ' · complete replies'
         elif isinstance(provider, Astra):
             protocol = 'Stateless generation · complete replies'
-        yield 'Workspace', [str(workspace.root), f'{len(ui.chats)+1} open chats · {len(workspace.undo_stack)} session edits',
+        yield 'Workspace', [str(workspace.root), f'{count(len(ui.chats)+1, "open chat")} · {count(len(workspace.undo_stack), "session edit")}',
                             f'{sum(done for done, _ in session.tasks)}/{len(session.tasks)} tasks done']
-        yield 'Model', [f'{ui.model} · {provider.host}', protocol, 'No connection probe · /models to switch']
+        yield 'Model', ([ui.model, protocol] if ui.tour else
+                        [f'{ui.model} · {provider.host}', protocol, 'No connection probe · /models to switch'])
         mode = 'Plan · list, read, search' if session.plan else 'Build · edits and tests require review'
         yield 'Agent', [mode, f'{session.budget} attempts per request · launch cap {ui.budget}',
                         'Approvals require typed yes. No shell tool.']
-        yield 'Last request', [session.status()]
+        usage = [session.status()]
+        if session.requests and session.complete_usage and session.split_usage:
+            usage.append(f'{session.input_tokens:,} input · {session.output_tokens:,} output')
+        yield 'Last request', usage
         yield 'Preferences', [ui.pref.warning or (str(ui.pref.directory / 'cli.json') if ui.pref.directory else 'This run only')]
     elif page == 'Activity':
         yield 'Requests · newest first · last 32', list(reversed(session.recent)) or ['No requests yet.']
@@ -86,11 +91,10 @@ def scroll(key, top, height, last, wheel):
 
 
 def panel_input(ui):
-    key = ui.win.get_wch()
+    key = ui.dialog_key()
     if key == '\x04':
         raise EOFError
     if key == '\x1b':
-        ui.consume_escape()
         return 'q', None, 0
     if key == curses.KEY_MOUSE:
         return key, *ui.mouse()
@@ -192,7 +196,7 @@ def diff(ui):
         tree = ui.cols >= 112 and ui.pref.values['tree']
         x = 30 if tree else 2
         size = ui.cols - x - 2
-        split = layout != 'unified' and size >= (90 if layout == 'auto' else 64)
+        split = layout != 'unified' and size >= (82 if layout == 'auto' else 64)
         columns = (size-3)//2 if split else size
         if cached != (index, columns, split):
             cached = index, columns, split

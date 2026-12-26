@@ -313,10 +313,11 @@ class TerminalTests(unittest.TestCase):
         session = self.attach(ui)
         (self.root/'a.py').write_text('hello')
         session.policy.batch.return_value = ['run']
+        session.policy.pause.return_value = False
         read = function_call('r', 'read', '{"path":"a.py"}')
         usage = {'prompt_tokens': 5, 'completion_tokens': 3, 'total_tokens': 8}
         with patch.object(terminal.Provider, '__call__', side_effect=[envelope('', [read], usage), envelope('ok', [], usage)]):
-            session.turn('please read')
+            self.assertEqual(session.turn('please read'), 'answered')
         session.workspace.seen.clear()
         with self.assertRaises(EOFError):
             ui.read()
