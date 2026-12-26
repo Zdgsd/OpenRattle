@@ -1,5 +1,6 @@
 """Use private fake homes. No network or changes to the developer's launcher."""
 import hashlib
+import importlib.util
 import os
 import subprocess
 import sys
@@ -52,6 +53,16 @@ class InstallerTests(unittest.TestCase):
                 other = self.home / 'other'
                 self.launcher.rename(other)
                 self.launcher.symlink_to(other)
+
+    def test_staging_uses_an_explicit_file_list(self):
+        spec = importlib.util.spec_from_file_location('installer', ROOT / 'install.py')
+        assert spec and spec.loader
+        installer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(installer)
+        modules = {str(p.relative_to(ROOT)) for p in (ROOT / 'openrattle_cli').glob('*.py')}
+        self.assertTrue(modules.issubset(installer.APP))
+        self.assertNotIn('openrattle_cli/local_settings.py', installer.APP)
+        self.assertFalse(any('results/' in str(name) for name in installer.APP))
 
     def test_bad_offline_archive_cannot_run_or_change_the_launcher(self):
         archive = self.home / 'broken.pyz'

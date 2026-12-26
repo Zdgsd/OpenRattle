@@ -51,6 +51,20 @@ class ProviderTests(unittest.TestCase):
                 sent.append((self.path, self.headers.get("Authorization"),
                              json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
                 reply = replies.pop(0)
+                if isinstance(reply, threading.Event):
+                    reply.set()
+                    self.connection.settimeout(4)
+                    try:
+                        self.rfile.read(1)
+                    except TimeoutError:
+                        pass
+                    return
+                if isinstance(reply, bytes):
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/event-stream')
+                    self.end_headers()
+                    self.wfile.write(reply)
+                    return
                 raw = json.dumps(reply).encode()
                 self.send_response(reply.get("http", 200))
                 self.send_header("Content-Length", str(len(raw)))
@@ -71,6 +85,30 @@ class ProviderTests(unittest.TestCase):
         self.registration.parent.mkdir()
         self.registration.write_text(json.dumps({"url": self.url, "password": "local-fixture", "version": "2.6.7"}))
         self.registration.chmod(0o600)
+
+    def test_cancel_closes_the_live_request_and_allows_another_stream(self):
+        api = provider.Provider(self.url, 'fixture', '', stream=True)
+        started = threading.Event()
+        self.replies.extend([started, b'data: {"choices":[{"index":0,"delta":{"content":"ok"},'
+                             b'"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'])
+        stopped = []
+
+        def first():
+            try:
+                api([])
+            except ValueError:
+                stopped.append(True)
+
+        thread = threading.Thread(target=first, daemon=True)
+        thread.start()
+        self.assertTrue(started.wait(timeout=2))
+        api.cancel()
+        thread.join(timeout=2)
+        self.assertEqual(stopped, [True])
+        text = []
+        self.assertEqual(provider.parse_reply(api([], text.append)), ('ok', []))
+        self.assertEqual(text, ['ok'])
+        self.assertTrue(all(body['stream'] for _, _, body in self.sent))
 
     def test_responses_translates_function_calls_and_results(self):
         api = provider.Provider(self.url + "/v1/responses", "fixture", "example")
