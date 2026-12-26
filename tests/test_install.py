@@ -58,12 +58,17 @@ class InstallerTests(unittest.TestCase):
         for name in ('openrattle', '../escape'):
             with zipfile.ZipFile(archive, 'w') as z:
                 z.write(ROOT / 'install.py', '__main__.py')
-                z.writestr('SHA256SUMS', hashlib.sha256(b'expected').hexdigest() + f'  {name}\n')
+                names = ('runtime/antt/bin/antt', 'runtime/gate')
+                for file in names:
+                    z.writestr(file, b'expected')
+                z.writestr('SHA256SUMS', ''.join(hashlib.sha256(b'expected').hexdigest() + f'  {n}\n'
+                                                 for n in (name, *names)))
                 z.writestr(name, b'changed')
             result = self.run_cli(sys.executable, '-IB', archive)
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn('Traceback', result.stderr)
             self.assertIn('Install stopped', result.stderr)
+            self.assertIn('SHA256SUMS' if name == 'openrattle' else 'Invalid archive path', result.stderr)
             self.assertFalse(os.path.lexists(self.launcher))
             self.assertFalse((self.home / 'escape').exists())
 

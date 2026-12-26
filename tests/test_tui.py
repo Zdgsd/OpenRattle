@@ -6,15 +6,19 @@ import signal
 import subprocess
 import tempfile
 import termios
+import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from openrattle_cli import terminal
 from openrattle_cli.policy import GATE, ROOT
 from openrattle_cli.provider import envelope, function_call
+from openrattle_cli.session import Session
+from openrattle_cli.state import Project
 from openrattle_cli.tui import Screen, wrap
+from openrattle_cli.workspace import Workspace
 
 
 class Window:
@@ -69,6 +73,97 @@ class TerminalTests(unittest.TestCase):
     def screen(self, keys, **size):
         self.window = Window(keys, **size)
         return Screen(self.window, self.root, 'fixture', 12)
+
+    def attach(self, ui):
+        policy = Mock(state=Project(self.folder), verify=None)
+        provider = terminal.Provider('https://example.org', 'fixture', 'example')
+        ui.session = Session(Workspace(self.root, policy, ui.tell, ui.confirm), provider, 12, view=ui)
+        return ui.session
+
+    def test_filename_completion_respects_workspace_and_does_not_read_a_file(self):
+        folder = self.root / 'pkg'
+        folder.mkdir()
+        (folder / 'file.py').write_text('not read')
+        (folder / '.env').write_text('hidden')
+        ui = self.screen('explain @pk\tfi\t\n')
+        session = self.attach(ui)
+        self.assertEqual(ui.read(), 'explain @pkg/file.py')
+        self.assertFalse(session.workspace.seen)
+        self.assertNotIn('.env', '\n'.join(self.window.frames))
+
+    def test_models_tasks_themes_sidebar_and_folded_detail_keep_their_bounds(self):
+        ui = self.screen([*'draft', '\t', curses.KEY_DOWN, '\n', '\x02', '\x14', '\x19', '\n'], width=120, height=36)
+        session = self.attach(ui)
+        with patch.dict(os.environ, OPENRATTLE_MODELS='fixture,second'):
+            self.assertEqual(ui.read(), 'draft')
+        self.assertEqual(session.provider.model, 'second')
+        self.assertFalse(ui.sidebar)
+        self.assertTrue(ui.details)
+        ui.tool('Read · file.py', '\x1b[2J' + 'a' * 4000)
+        self.assertIn('preview truncated', self.window.frames[-1])
+        self.assertNotIn('\x1b', self.window.frames[-1])
+        terminal.command(session, '/sidebar', ui)
+        terminal.command(session, '/todo Write test', ui)
+        terminal.command(session, '/done 1', ui)
+        self.assertIn('Tasks  1/1', self.window.frames[-1])
+        self.assertFalse(session.state.path.exists())
+
+    def test_new_connection_never_inherits_credentials_or_drafts_as_chat(self):
+        ui = self.screen(['\t', *'another endpoint\nhttp://127.0.0.1:9999\nother\n', *'question\n'])
+        session = self.attach(ui)
+        session.history.append({'role': 'user', 'content': 'previous'})
+        self.assertEqual(ui.read(), 'question')
+        self.assertEqual(session.provider.endpoint.port, 9999)
+        self.assertIsNone(session.provider.authorization)
+        self.assertFalse(session.history)
+        self.assertEqual(list(ui.history), ['question'])
+
+    def test_chat_switch_restores_dialog_but_never_read_authority_or_tool_contents(self):
+        ui = self.screen(['\n'])
+        session = self.attach(ui)
+        (self.root / 'a.py').write_text('older version')
+        session.workspace.read('a.py')
+        session.history = [{'role': 'user', 'content': 'first task'},
+                           {'role': 'assistant', 'content': '', 'tool_calls': [{}]},
+                           {'role': 'tool', 'content': 'older version'}, {'role': 'assistant', 'content': 'summary'}]
+        ui.tell('You · first task')
+        terminal.command(session, '/new', ui)
+        self.assertFalse(session.history or session.workspace.seen)
+        terminal.command(session, '/sessions', ui)
+        self.assertEqual([x['content'] for x in session.history], ['first task', 'summary'])
+        self.assertFalse(session.workspace.seen or session.state.path.exists())
+        terminal.command(session, '/clear', ui)
+        self.assertFalse(ui.chats)
+
+    def test_interrupt_discards_late_model_calls_before_the_gate(self):
+        ui = self.screen(['\x1b', None])
+        session = self.attach(ui)
+        release = threading.Event()
+
+        def delayed(messages):
+            release.wait(timeout=3)
+            return envelope('', [function_call('late', 'edit', '{"path":"late","old":"","new":"x"}')])
+
+        try:
+            with patch.object(session, 'provider', delayed), self.assertRaises(KeyboardInterrupt):
+                session.turn('wait')
+        finally:
+            release.set()
+        self.assertIsNotNone(ui.pending)
+        if ui.pending:
+            ui.pending.result(timeout=3)
+        session.policy.batch.assert_not_called()
+        self.assertFalse((self.root / 'late').exists())
+        self.assertIn('tokens unknown', session.status())
+        self.assertTrue(any('Thinking' in f for f in self.window.frames))
+
+    def test_short_review_near_diff_instead_of_below_a_blank_page(self):
+        ui = self.screen('\n', height=48, width=144)
+        ui.tell('Edit note\n-one\n+two')
+        self.assertFalse(ui.confirm('Apply this exact change?'))
+        frame = self.window.frames[-1].splitlines()
+        gap = next(i for i, s in enumerate(frame) if 'Apply this' in s) - next(i for i, s in enumerate(frame) if '+two' in s)
+        self.assertLessEqual(gap, 5)
 
     def test_width_and_untrusted_output(self):
         self.assertEqual(list(wrap('a界b\n\n0123', 3)), ['a界', 'b', '', '012', '3'])
