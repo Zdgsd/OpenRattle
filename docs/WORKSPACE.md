@@ -1,16 +1,28 @@
 # OpenRattle workspace agent
 
-Try the agent without an account. From the extracted Linux x86-64 directory (or a built checkout), run:
+Try a real review without an account. Start the installed command and type any request to change the greeting. Enter `yes` to apply it, `/changes` to inspect it, `/undo` to review a reversal and `/quit` to leave. The tour uses a temporary project, scripted replies and the normal gate. It never contacts a model.
 
 ```sh
-./openrattle --demo
+openrattle --tour
 ```
 
-The demo creates a temporary project. A scripted model repeats an ID, requests an edit while someone else changes the file, then gets stuck reading. Approvals are simulated **only in the demo**. Watch the original proposal fail, the corrected one preserve the other edit, and a new session replay the cases. The demo needs no network and removes its files on exit.
+For the automated demo, use `openrattle --demo`. A scripted model repeats an ID, requests an edit while someone else changes the file, then gets stuck reading. Approvals are simulated **only in the demo**. Watch the original proposal fail, the corrected one preserve the other edit, and a new session replay the cases. The demo needs no network and removes its files on exit.
+
+## Installation and upgrades
+
+Use a trusted glibc Linux x86-64 machine with Python 3.10+ and `curses`. Verify any downloaded installer against a trusted external digest **before executing it**. The local offline build has no public release or independent attestation. A digest inside an archive checks consistency only.
+
+- **Offline installer:** `python3 -I OpenRattle-linux-x86_64.pyz`. The file contains the agent, native gate, AnTT checker, library and license notices. No downloads.
+- **Source checkout containing `install.py`:** run `./install.py`. This uses network access and a temporary build directory with executable storage. On Ubuntu, the build prerequisites include `build-essential`, `binutils`, `git`, `curl`, `patch`, `unzip`, CA certificates and Python. It fetches the pinned Rattle and rattle-json sources, checksum-checks Bazel 9.3.1 and the unsigned AVX2 community preview compiler, and builds the gate. No sibling directories or installed Bazel required. `./install.py --from-build` instead uses your already built, trusted `bazel-bin/gate` offline. Both source options install native replay without bundling AnTT.
+- **Start:** `openrattle --doctor` exercises the native controls without opening a project or contacting a model. It checks for the sandbox executables; a successful isolated test also requires working user namespaces. Use `~/.local/bin/openrattle` if your shell has not picked up `~/.local/bin`.
+
+The installer checks the file manifest and runs the demo before activating a build under `~/.local/opt/openrattle-versions/`. Repeating the command rechecks an existing build or switches `~/.local/bin/openrattle` to a newly staged build. The installer leaves unrelated launchers alone. `--replace-preview` accepts a previous preview symlink at the documented location. It keeps the original directory. No changes are made to your shell profile or project memory.
+
+For rollback, run the previous directory's `openrattle` directly or rerun its trusted installer. To uninstall, inspect `readlink ~/.local/bin/openrattle` and remove only the managed symlink and build directories you recognize. User notes and case records remain in your private state directory.
 
 ## Work on a project
 
-Use a **separate, disposable project** with no sensitive data. The terminal needs Python 3.10+ and glibc Linux x86-64. The bundle includes the Rattle decision binary, AnTT checker and its library. No pip packages, compiler or model are needed to replay cases.
+Use a **separate, disposable project** with no sensitive data. Start `openrattle /path/to/sample`, `openrattle --workspace /path/to/sample` or `openrattle` inside it. From your home directory or the installation, the full-screen prompt offers a project path or Enter for the tour. No pip packages, compiler or model are needed to replay cases. From a built checkout or extracted archive, replace `openrattle` with `./openrattle`.
 
 ### Full-screen terminal
 
@@ -20,33 +32,41 @@ On an interactive terminal with `curses` and cursor positioning, OpenRattle open
 |---|---|
 | Enter · Ctrl-O | Send the draft or insert a newline. Terminals with bracketed paste keep a pasted block in one draft. |
 | ↑ / ↓ | Recall a request or command from this session. While choosing a slash command, move through matches. |
-| `/` then Tab | Show commands, then complete the first displayed match. Esc clears the draft. |
+| Ctrl-P · `/` | Search commands by name or description, or type a slash command. ↑/↓ select, Tab completes, Enter chooses. Esc closes the palette or clears the draft. |
+| Tab · Shift-Tab | Pick a model when there is no completion, or switch between Build and Plan. |
+| `@` then Tab | Complete a visible name from the current directory. Complete a folder to list its children. This inserts text; the model must still request a read. |
+| Ctrl-B · Ctrl-Y | Toggle the workspace sidebar (106×20 or larger) or expand read, search and list excerpts (first 2,048 characters). |
+| Ctrl-T | Cycle charcoal, paper and terminal palettes. `OPENRATTLE_THEME=paper` selects the light theme at launch. Terminals with fewer than 256 colors use their own palette. |
 | ← / → · Home / End · Ctrl-U | Move the cursor, jump to either end or clear to the left. |
-| PgUp / PgDn | Scroll the transcript or page through a proposed change. Reach the final page before approval. |
+| PgUp / PgDn · mouse wheel | Scroll the transcript or page through a proposed change. Reach the final page before approval. A resize resets the review. |
 | `yes` then Enter | Approve the displayed operation. Empty Enter or Esc declines. Each review starts with fresh input; history and bracketed paste cannot supply approval. |
-| Ctrl-C · Ctrl-D | Interrupt the current request, or exit at the prompt. Completed edits stay on disk. |
+| Esc · Ctrl-C · Ctrl-D | Stop waiting for a model, interrupt the current request, or exit at the prompt. Completed edits stay on disk. |
 
-The header shows the active project, model and tool limit. Tool activity appears as it happens; each model reply arrives as a whole. The screen keeps up to 64 inputs and 200 recent messages in memory. `/clear` also clears the screen history. Chat and undo do not resume on restart. Review and approve only in a trusted terminal. A paste from a terminal without bracketed paste support can send multiple lines as separate inputs.
+The sidebar shows actual attempts per request, reported usage, local check scope, session edits and your task list. Model answers support headings, bullets, bold, inline code and fenced code highlighting. Approval views show the literal current proposal. The screen keeps up to 64 inputs and 200 recent messages in memory. `/clear` also clears the screen history and saved chats. Chats and undo do not survive restart. Review and approve only in a trusted terminal. A paste from a terminal without bracketed paste support can send multiple inputs.
 
 ### Choose a model
+
+Press Tab or use `/models` to select a configured direct model, Astra or **Connect**. Connect accepts a trusted endpoint URL and model ID for this run without an API key. It never reuses another endpoint's key. To connect to a service that requires a key, configure `OPENRATTLE_KEY` and the matching endpoint before launching. Never paste credentials into the UI. Model changes clear chats and read snapshots. **Saved project notes go to the new model.** Inspect them with `/memory` before switching.
 
 For GPT-6.3 Astra with an existing Xingchi connection, start the local OpenCode v2 service with the `xingchiapi` provider configured, then run:
 
 ```sh
-./openrattle --astra --workspace /path/to/sample
+openrattle --astra /path/to/sample
 ```
 
 `--astra` requests `gpt-6.3-astra` with variant `low` through the local `/api/experimental/generate/text` endpoint (tested with OpenCode 2.6.7). It reads the local service password from a private, user-owned `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`) and uses it only to authenticate to the registered loopback address. The provider key stays with that service. OpenRattle sends its instructions, tool descriptions and transcript, parses a JSON answer or tool batch and runs its own dispatch, review and tests. It does not open an OpenCode agent session. Trust the local service and its provider settings. Its experimental API may change. This option ignores `OPENRATTLE_URL`, `OPENRATTLE_MODEL` and `OPENRATTLE_KEY`.
 
-For direct non-streaming function tools, use a Chat Completions endpoint or specify the full Responses endpoint. For example:
+For direct function tools, use a Chat Completions endpoint or specify the full Responses endpoint. For example:
 
 ```sh
-./openrattle --workspace /path/to/sample --url http://127.0.0.1:8080 --model your-model
-./openrattle --workspace /path/to/sample --url https://example.org/v1/responses --model your-model
-./openrattle --workspace /path/to/sample --astra --ask "Find the function that builds the greeting."
+openrattle /path/to/sample --url http://127.0.0.1:8080 --model your-model --stream
+openrattle /path/to/sample --url https://example.org/v1/responses --model your-model
+openrattle /path/to/sample --astra --ask "Find the function that builds the greeting."
 ```
 
 You can also set `OPENRATTLE_URL`, `OPENRATTLE_MODEL` and, when required, `OPENRATTLE_KEY` in the launching environment. A host or `/v1` base selects Chat Completions. A path ending in `/responses` selects Responses with `store: false`. HTTP is limited to loopback; remote endpoints require HTTPS. Redirects are refused. Choose an endpoint you trust: **the model can request visible files and receives tool results, test output and saved project notes**. The terminal makes no separate learning or telemetry requests.
+
+The direct default is `qwythos-35b` at `http://127.0.0.1:8080`. Supply comma-separated model IDs in `OPENRATTLE_MODELS` to add choices at the configured endpoint. `/model ID` selects a direct model. `--stream` opts into single-choice Chat Completions SSE. Only provisional text appears while receiving events. Tools wait for the final reason, `[DONE]`, structured parsing and dispatch. Astra and Responses return complete replies. Esc discards a pending reply and asks the active socket to shut down; DNS and connection setup can take longer to finish. The provider may still process or bill a request it already received.
 
 `--ask` sends one task and exits. Use it for non-sensitive prompts: arguments may be visible in process listings and shell history. Exit 0 means the model answered. Inspect the results to judge correctness. A failed model request clears chat and read snapshots. During an interactive session, review `/changes` and use `/undo` as needed before retrying. The terminal does not automatically resend the request.
 
@@ -72,6 +92,10 @@ The Python workspace checks names relative to the project root. It cannot recogn
 
 | Command | Effect |
 |---|---|
+| `/plan` · `/build` | Plan permits the model to list, read and search only. Attempts to edit or test still cost budget. Build restores normal review. `--plan` selects Plan on startup. Human commands including `/undo` are independent. |
+| `/todo TEXT` · `/done N` · `/tasks` | Manage up to 24 local checklist items for this run. They are never sent automatically or treated as evidence of success. |
+| `/new` · `/sessions` | In the TUI, keep up to six other chats in memory for this run. Only completed user messages and final answers return to the model. Read snapshots are cleared. The project, task list, latest usage, mode and undo stack are shared. |
+| `/theme` · `/sidebar` · `/details` | Change colors, sidebar visibility or tool excerpt visibility in the TUI. |
 | `/changes` · `/undo` | Show the last 32 applied session edits or review reversing the latest. Undo refuses to overwrite new edits. This is an in-memory stack, separate from Git. |
 | `/check` | Recheck the project library offline. Also available as `./openrattle --check --workspace /path/to/sample`. |
 | `/status` | Show the last outcome, model requests, tool attempts, edits, test runs, usage and elapsed time including review. If any model response lacks a positive token total, usage is unknown. The tested Astra connection returns text only. |
@@ -111,4 +135,4 @@ bazel build //:gate
 
 A checkout always requires the native gate. Set `ANTTPATH` to the absolute path of the trusted pinned checker to also check new and saved dispatch cases. Without it, the checkout visibly reports native replay only. The packaged build uses its own checker. The checker source stamp is checked; a version string cannot authenticate an executable. Trust the source of the bundle and verify an independently supplied archive digest before launching. `sha256sum -c SHA256SUMS` checks extracted files against the enclosed manifest.
 
-For local packaging, build the pinned AnTT release checker first (the specs gate documents the command). With its Cargo sources available, `python3 tools/package-agent.py /path/to/new.tar.gz` copies the runtime, checker library and notices, then runs the staged demo before writing the archive. The archive contains no pilot traces, configured provider, API key, user state or mutable package installer.
+For local packaging, build the pinned AnTT release checker first (the specs gate documents the command). With its Cargo sources available, `python3 -IB tools/package-agent.py OpenRattle-linux-x86_64.pyz` assembles the offline installer and prints its SHA-256 digest. Supply a new `.tar.gz` path for the portable archive. The packager uses an explicit application file list, copies the runtime, checker library and notices, then runs the staged demo. Neither format needs project state, pilot traces, provider registration or API keys.

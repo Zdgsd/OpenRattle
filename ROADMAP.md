@@ -118,7 +118,7 @@ Build coding-agent features on top of the policy and execution boundary:
 
 ## Phase 5 — Provider and protocol hardening
 
-**Status: in progress.** The workspace agent supports non-streaming Chat Completions and Responses with function tools, plus optional stateless Astra generation over an authenticated local OpenCode v2 connection. The pilot provider retains its original wire dialect.
+**Status: in progress.** The workspace agent supports Chat Completions with optional text streaming, non-streaming Responses with function tools and stateless Astra generation over an authenticated local OpenCode v2 connection. The pilot provider retains its original wire dialect.
 
 - [ ] Define a provider-neutral request and response model.
 - [x] Require complete structured tool calls. The explicit Astra adapter requires a JSON envelope and never interprets ordinary prose as calls.
@@ -131,7 +131,7 @@ Build coding-agent features on top of the policy and execution boundary:
 
 ## Phase 6 — Terminal experience
 
-**Status: in progress.** The full-screen interface and `--plain` share a session, project notes and skills, diff review, undo, offline checks and a reviewed earlier pause after a repeated read incident. `--ask` runs a single request. History and undo last for the current session.
+**Status: in progress.** The [Linux installer](README.md#install-the-linux-preview) and `--tour` support a guided first run. The TUI offers a command palette, model picker, project sidebar, task list, themes, path completion, Markdown, tool excerpts and in-memory chat switching. Both interfaces share Plan and Build modes, project memory, diff review, undo and local checks. `--ask` runs a single request. Durable chat resume and provider-side cancellation remain open.
 
 - [x] Interactive TUI with task history, tool activity, scrollable review and request summaries.
 - [x] Diff review and approval interface.

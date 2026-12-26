@@ -19,31 +19,54 @@
 
 ---
 
-## Try the workspace agent
+## Install the Linux preview
 
-**New installation:** [Install the Linux preview](#install-the-linux-preview). The workspace terminal is on [PR #15](https://github.com/Zdgsd/OpenRattle/pull/15). A default clone of `main` currently gives you the earlier research REPL.
+**Linux x86-64 · glibc · Python 3.10+**. Use a UTF-8 terminal with `curses`. Both installers run the offline demo before switching your user-local command. No root, pip, API key or shell profile changes.
 
-From an extracted Linux x86-64 bundle or a checkout built with `bazel build //:gate`:
+**Have the offline installer?** Check its SHA-256 against a trusted digest before running it. This single file includes the native Rattle gate, AnTT checker and library. It needs no compiler or network. The installer is currently a local build; no public binary release is available.
 
 ```sh
-./openrattle --demo
+python3 -I OpenRattle-linux-x86_64.pyz
 ```
 
-The demo runs offline in a temporary directory with scripted replies and approvals. Another editor changes the file during review. OpenRattle refuses the stale change, accepts a freshly reviewed diff, saves a reusable workflow and rechecks the incident when the project reopens.
+**Have this source checkout?** Run the following from its root. The installer downloads pinned dependencies, checks Bazel and the [unsigned community Rattle preview compiler](https://github.com/rattle-foundation/rattle/releases/tag/v0.1.0-preview.2) against fixed SHA-256 digests, and builds the gate in a disposable directory. Use this option only if you trust those distributions. It needs AVX2, internet, Git, curl, Bash, GCC/G++, make, patch, unzip and `ld.gold` in `/usr/bin` or `/bin`. Source installs use native replay only by default.
 
-For a real session, choose a **disposable project** outside the installation. With Python 3.10+ and a UTF-8 terminal, the full-screen interface opens automatically. Choose a model connection:
+```sh
+./install.py
+```
+
+If your shell cannot find `openrattle`, run `export PATH="$HOME/.local/bin:$PATH"`. Repeat the same install command to update. For an old preview symlink, add `--replace-preview` after the installer name. [Upgrades, rollback and prerequisites](docs/WORKSPACE.md#installation-and-upgrades).
+
+## Try the workspace agent
+
+```sh
+openrattle --tour
+```
+
+Type any request. Review the `Hello` → `Welcome` diff, type `yes`, then try `/undo`. The tour uses scripted replies, real review controls and a temporary project that disappears on exit. `openrattle --doctor` checks your setup offline. `openrattle --demo` runs the non-interactive demonstration.
+
+For real work, open a **disposable project** without secrets, separate from the installation. Press **Tab** to choose a connection, or select one at launch:
 
 ```sh
 # Use your running local OpenCode v2 service configured for Xingchi
-./openrattle --astra --workspace /path/to/sample
+openrattle --astra /path/to/sample
 
 # Or connect directly to a model with function tools
-./openrattle --workspace /path/to/sample --url http://127.0.0.1:8080 --model your-model
+openrattle /path/to/sample --url http://127.0.0.1:8080 --model your-model
 ```
 
-Type a request or press `/` to see commands. Use **Tab** to complete a command, **Ctrl-O** to add a line, **↑ / ↓** for history and **PgUp / PgDn** to scroll. Review each diff and test request before typing `yes`. Inspect `/changes`, reverse the latest edit with `/undo`, or check usage and elapsed time with `/status`. `--plain` keeps the line prompt; `--ask "your task"` runs one request. [Terminal and provider guide](docs/WORKSPACE.md#full-screen-terminal).
+| In the terminal | Action |
+|---|---|
+| **Ctrl-P** · `/` | Search commands or complete a slash command. |
+| **Shift-Tab** · `@` then **Tab** | Switch between Plan and Build, or complete a visible project path. |
+| **Ctrl-B** · **Ctrl-T** · **Ctrl-Y** | Toggle the workspace sidebar, cycle themes or expand tool excerpts. |
+| `/new` · `/sessions` | Start another chat or switch back during this run. |
+| `/changes` · `/undo` | Inspect edits or review reversing the latest one. |
+| **Esc** · **Ctrl-C** · **Ctrl-D** | Decline a review or stop generation, interrupt a request, or exit at the prompt. |
 
-OpenRattle runs the agent loop and tools. The optional Astra connection uses OpenCode for stateless text generation. Direct connections support Chat Completions and non-streaming Responses. **Your model can read visible files, test output and project notes.** Use `/skills`, `/guard` and `/check` to inspect what the agent remembers and replays.
+`--plain` keeps the line prompt; `--ask "your task"` runs one request. [Terminal and provider guide](docs/WORKSPACE.md#full-screen-terminal) · [Preview checks and limitations](docs/TERMINAL-CHECKS.md).
+
+OpenRattle runs the agent loop and tools. The optional Astra connection uses OpenCode for stateless text generation. Direct connections support Chat Completions (including `--stream`) and non-streaming Responses. **Your model can read visible files, test output and project notes.** Use `/skills`, `/guard` and `/check` to inspect what the agent remembers and replays.
 
 [Workspace guide](docs/WORKSPACE.md) · [Build from source](#build-from-source) · [Security limits](#security-boundary)
 
@@ -118,50 +141,13 @@ The model can still propose bad code, misunderstand a task, or return malformed 
 
 An AnTT declaration being admitted is not the same as proving the implementation refines it. A proof-enabled library target is not a proof of the whole agent. The package manifest remains <code>proved = false</code>; the REPL binary is also configured unproved.
 
-## Install the Linux preview
-
-This installs the workspace CLI and TUI for your user. It pins the [reviewable source revision](https://github.com/Zdgsd/OpenRattle/tree/77127621dd6b747f63b61804efe2bf86b1d3899e) and uses the **unsigned community Rattle preview compiler**. Only proceed if you trust [that distribution](https://github.com/rattle-foundation/rattle/releases/tag/v0.1.0-preview.2). The checksum checks the download against the tested archive. To build the compiler yourself, see [Build from source](#build-from-source).
-
-Requirements: Linux x86-64 with AVX2, Bash, Python 3.10+ with `curses`, Git, curl, GNU tar with xz, `sha256sum`, build tools and Bazelisk available as `bazel` (or Bazel 9.3.1). The build needs network access. No API key or root access is needed to install or run the demo. The optional test tool also needs [Bubblewrap, util-linux and user namespaces](docs/WORKSPACE.md#execution-limits).
-
-```bash
-(
-  set -eu
-  mkdir -p "$HOME/.local/opt" "$HOME/.local/bin"
-  mkdir "$HOME/.local/opt/openrattle-preview"
-  cd "$HOME/.local/opt/openrattle-preview"
-  git clone --no-checkout https://github.com/Zdgsd/OpenRattle.git src
-  cd src
-  git checkout --detach 77127621dd6b747f63b61804efe2bf86b1d3899e
-  RATTLE_DEST="$PWD/../deps" bash tools/setup-rattle-source.sh
-  curl -q -fsSL --proto '=https' --proto-redir '=https' \
-    https://github.com/rattle-foundation/rattle/releases/download/v0.1.0-preview.2/rattle-x86_64-linux.tar.xz \
-    -o ../compiler.tar.xz
-  echo '66f6d9ab1eab50afab4fb327db193996cc01487e0e582042742ddf9201189d79  ../compiler.tar.xz' | sha256sum -c -
-  mkdir -p ../rattle-src/rattle/build
-  tar -xJf ../compiler.tar.xz -C ../rattle-src/rattle/build --strip-components=1 rattle-x86_64-linux/rattle
-  USE_BAZEL_VERSION=9.3.1 bazel build --lockfile_mode=off --jobs=4 --noshow_progress //:gate
-  ./openrattle --demo
-  ln -sT "$PWD/openrattle" "$HOME/.local/bin/openrattle"
-)
-```
-
-The commands stop on an existing preview directory or launcher. Keep the checkout and Bazel output in place. Use `~/.local/bin/openrattle` if that directory is outside your `PATH`. Try the interactive terminal from a **separate disposable project**:
-
-```bash
-~/.local/bin/openrattle --tui --astra --workspace /path/to/sample
-```
-
-`--astra` requires your own running local OpenCode v2 service configured for Xingchi. For a direct connection use `--url` and `--model` instead. [Provider setup and approval controls](docs/WORKSPACE.md#choose-a-model). Keep keys out of commands, project files and chat.
-
 ## Build from source
 
 To build the compiler from source, start in a new empty parent directory. The setup script creates sibling links and fetches pinned sources. Check the [upstream bootstrap prerequisites](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source), including Rust, memory and build time, before running the bootstrap.
 
 ~~~sh
-git clone --no-checkout https://github.com/Zdgsd/OpenRattle.git
+git clone https://github.com/Zdgsd/OpenRattle.git
 cd OpenRattle
-git checkout --detach 77127621dd6b747f63b61804efe2bf86b1d3899e
 RATTLE_DEST="$PWD/../deps" bash tools/setup-rattle-source.sh
 (cd ../rattle-src/antt && rustup target add x86_64-unknown-linux-musl)
 (cd ../rattle-src/rattle && ./bootstrap.sh)
