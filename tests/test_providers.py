@@ -1,5 +1,6 @@
 """Local HTTP fixtures only. No account, network service or external model required."""
 import base64
+import io
 import json
 import subprocess
 import tempfile
@@ -13,6 +14,29 @@ from openrattle_cli.policy import GATE, ROOT
 
 
 class ProviderTests(unittest.TestCase):
+    def test_stream_previews_only_text_and_waits_for_complete_calls(self):
+        def event(delta, end=None):
+            return b'data: ' + json.dumps({'choices': [{'index': 0, 'delta': delta, 'finish_reason': end}]}).encode() + b'\r\n\r\n'
+
+        chunks = (event({'role': 'assistant', 'content': 'Looking'}) + event({'content': ' now'}) +
+                  event({'tool_calls': [{'index': 0, 'type': 'function', 'id': 'first',
+                                         'function': {'name': 'read', 'arguments': '{"path":'}}]}) +
+                  event({'tool_calls': [{'index': 0, 'function': {'arguments': '"a.py"}'}}]}, 'tool_calls'))
+        done = b'data: [DONE]\n\n'
+        preview = []
+        usage = b'data: {"choices":[],"usage":{"total_tokens":30}}\n\n'
+        raw = provider.read_stream(io.BytesIO(chunks + usage + done), preview.append)
+        text, calls = provider.parse_reply(raw)
+        self.assertEqual(text, 'Looking now')
+        self.assertEqual(preview, ['Looking', ' now'])
+        self.assertEqual(provider.arguments(calls[0]['function']), {'path': 'a.py'})
+        self.assertEqual(raw['usage']['total_tokens'], 30)
+        for partial in (chunks, chunks + event({'content': 'late'}) + done, event({'content': 'hi'}) + done,
+                        chunks.replace(b'"index": 0', b'"index": 2') + done,
+                        chunks.replace(b'"tool_calls"}', b'"length"}') + done, b'x' * 524289):
+            with self.assertRaises(ValueError):
+                provider.parse_reply(provider.read_stream(io.BytesIO(partial), preview.append))
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

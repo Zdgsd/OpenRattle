@@ -206,6 +206,33 @@ class AgentTests(Fixture):
         self.workspace.undo()
         self.assertFalse((self.root / "a").exists())
 
+    def test_plan_mode_blocks_mutations_and_tests_before_review(self):
+        batch = response(call("edit", "create", path="file", old="", new="x"), call("test", "test"))
+        session = self.session([READ, batch, ANSWER, response(call("edit", path="file", old="", new="x")), ANSWER])
+        command(session, "/plan")
+        with patch("openrattle_cli.session.run_tests", return_value=(0, '')) as run, patch.object(self.workspace, "confirm") as approve:
+            self.assertEqual(session.turn("inspect"), "answered")
+            self.assertIn("read-only", self.requests[0][0]["content"])
+            self.assertIn("Private fixture", self.requests[1][-1]["content"])
+            self.assertIn("3/12 tools", session.status())
+            self.assertFalse((self.root / "file").exists())
+            run.assert_not_called()
+            approve.assert_not_called()
+        command(session, "/build")
+        self.assertEqual(session.turn("apply"), "answered")
+        self.assertEqual((self.root / "file").read_text(), "x")
+
+    def test_switch_direct_model_keeps_endpoint_but_drops_chat_and_read_snapshots(self):
+        session = self.session([READ, ANSWER])
+        session.turn('look')
+        session.provider = Provider('https://example.org/v1/responses', 'one', 'fixture')
+        command(session, '/model second')
+        self.assertEqual(session.provider.model, 'second')
+        self.assertEqual(session.provider.host, 'example.org')
+        self.assertEqual(session.provider.path, '/v1/responses')
+        self.assertFalse(session.history or self.workspace.seen)
+        self.assertNotIn('fixture', '\n'.join(self.log))
+
     def test_token_counts_require_complete_usage(self):
         usage = {"usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}}
         session = self.session([READ | usage, ANSWER | usage, READ | usage, ANSWER])

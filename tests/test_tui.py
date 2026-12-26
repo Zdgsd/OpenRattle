@@ -78,6 +78,56 @@ class TerminalTests(unittest.TestCase):
             ui.read()
         self.assertIn(r'\x1b[2J\r\u202e', self.window.frames[-1])
 
+    def test_palette_search_keyboard_selection_and_draft_restore(self):
+        ui = self.screen([*'draft', '\x10', *'undo', '\x1b', None, '\n', '\x10', *'usage', '\n',
+                          *'/cha', '\n', *'/rem', '\t', *' my note', '\n'])
+        self.assertEqual(ui.read(), 'draft')
+        self.assertTrue(any('Commands' in f and '/undo' in f for f in self.window.frames))
+        self.assertEqual(ui.read(), '/status')
+        self.assertEqual(ui.read(), '/changes')
+        self.assertEqual(ui.read(), '/remember my note')
+
+    def test_wide_sidebar_compact_layout_markdown_and_literal_review(self):
+        ui = self.screen([*'yes\n'], height=32, width=126)
+        ui.tell('Model · ## Summary\n- **Read** `app.py`\n```python\nreturn 42\n```')
+        frame = self.window.frames[-1]
+        for text in ('Workspace', 'Tools', 'Summary', 'Read', 'app.py', 'return 42'):
+            self.assertIn(text, frame)
+        for text in ('**Read**', '```', '## Summary'):
+            self.assertNotIn(text, frame)
+        self.window.width = 70
+        ui.draw()
+        self.assertNotIn('Workspace', self.window.frames[-1])
+        self.window.width = 126
+        ui.tell('Edit note.md\n-**Read**\n+`literal`')
+        self.assertTrue(ui.confirm('Apply this exact change?'))
+        frame = self.window.frames[-1]
+        self.assertIn('-**Read**', frame)
+        self.assertIn('+`literal`', frame)
+        self.assertNotIn('Summary', frame)
+        self.assertNotIn('Workspace', frame)
+
+    def test_review_does_not_accept_palette_or_shortcuts_or_skip_long_content(self):
+        ui = self.screen([*'yes\n', '\x10', '\t', '\x02', '\x14', '\n'], width=52, height=12)
+        ui.tell('Edit file\n' + '+line\n' * 50)
+        self.assertFalse(ui.confirm('Apply this exact change?'))
+        self.assertFalse(ui.confirm('Apply this exact change?'))
+        self.assertFalse(any('Commands' in f for f in self.window.frames))
+
+    @unittest.skipUnless(GATE.is_file(), 'build //:gate for native sessions')
+    def test_offline_tour_is_interactive_and_leaves_home_untouched(self):
+        win = Window('show me\nyes\n/changes\n/undo\nyes\n/quit\n', height=32, width=124)
+        with patch.dict(os.environ, HOME=str(self.folder), TERM='xterm'), patch('sys.stdin.isatty', return_value=True), \
+                patch('sys.stdout.isatty', return_value=True), patch('curses.wrapper', side_effect=lambda fn: fn(win)), \
+                patch('sys.stdout.write'), patch('openrattle_cli.terminal.Provider') as api, \
+                patch('sys.argv', ['openrattle', '--tour']):
+            self.assertEqual(terminal.main(), 0)
+        api.assert_not_called()
+        frames = '\n'.join(win.frames)
+        for text in ('Offline tour', 'Apply this exact change?', 'Applied: banner.txt', '+Welcome', '+Hello'):
+            self.assertIn(text, frames)
+        self.assertEqual(list(self.folder.iterdir()), [self.root])
+
     def test_composer_completion_editing_history_and_resize(self):
         ui = self.screen([*'/cha', '\t', '\n', *'fixx', curses.KEY_LEFT, curses.KEY_DC,
                           '\x0f', *'this', '\n', curses.KEY_UP, curses.KEY_RESIZE, '\n',
