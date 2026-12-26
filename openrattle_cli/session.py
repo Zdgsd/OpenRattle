@@ -2,6 +2,7 @@
 import json
 import re
 import time
+from collections import deque
 
 from .policy import LABEL
 from .provider import SYSTEM, arguments, parse_reply
@@ -41,6 +42,9 @@ class Session:
         self.tasks: list[tuple[bool, str]] = []
         self.history = []
         self.last = "No requests yet."
+        self.recent = deque(maxlen=32)
+        self.outcomes = deque(maxlen=96)
+        self.last_budget = budget
         self.edits = self.checks = self.attempts = self.requests = self.tokens = 0
         self.complete_usage = False
 
@@ -102,6 +106,7 @@ class Session:
             return "Operation failed. Check the visible path and tool availability.", None
 
     def turn(self, prompt):
+        self.last_budget = self.budget
         self.edits = self.checks = self.attempts = self.requests = 0
         self.tokens = 0
         self.complete_usage = True
@@ -113,8 +118,9 @@ class Session:
         finally:
             usage = f"{self.tokens:,} tokens" if self.complete_usage and self.requests else "tokens unknown"
             self.last = (f"{outcome} · {count(self.requests, 'model request')} · {self.attempts}/{self.budget} tools · "
-                         f"{count(self.edits, 'edit')} · {count(self.checks, 'test run')} · {usage} · "
-                         f"{time.monotonic()-start:.1f}s")
+                          f"{count(self.edits, 'edit')} · {count(self.checks, 'test run')} · {usage} · "
+                          f"{time.monotonic()-start:.1f}s")
+            self.recent.append(self.last)
 
     def _turn(self, prompt):
         self.workspace.stale.clear()
@@ -166,13 +172,22 @@ class Session:
                 remaining -= 1
                 self.attempts += 1
                 if verdict == "run":
+                    name = call['function']['name']
                     try:
                         result, observation = self.tool(call["function"])
                     except Declined as exc:
+                        self.outcomes.append(f'{name} · declined')
                         self.tell(exc)
                         return "declined"
+                    outcome = 'returned' if observation else 'refused'
+                    if name == 'edit' and result == 'Applied the reviewed change.':
+                        outcome = 'applied'
+                    if name == 'test' and result.startswith('Test process exit '):
+                        outcome = result.partition('.')[0]
+                    self.outcomes.append(f'{name} · {outcome}')
                 else:
                     result, observation = LABEL[verdict], None
+                    self.outcomes.append(f'Skipped · {result}')
                     self.tell(f"Skipped · {result}")
                     if verdict in ("duplicate", "empty_id"):
                         result += ". This call was skipped. Check existing results and use a fresh ID only for missing work."

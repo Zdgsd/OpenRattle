@@ -6,41 +6,65 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import Future
+from typing import NamedTuple
 
+from . import dialogs, panels
+from .dialogs import Item, select
 from .render import fit, flow, markdown, width, wrap
 from .session import Session
+from .settings import SETTINGS, THEMES, Preferences, palette
 from .terminal import visible
 from .workspace import Refused
 
 MAX_DRAFT = 16384
-COMMANDS = {
-    '/help': 'Show commands and shortcuts', '/models': 'Choose a model connection',
-    '/new': 'Start a new chat in this project', '/sessions': 'Reopen a chat from this run',
-    '/plan': 'Inspect with read-only model tools', '/build': 'Allow reviewed edits and tests',
-    '/changes': 'Review session edits', '/undo': 'Review reversing the last edit',
-    '/status': 'Last request, usage and time', '/check': 'Replay local checks offline',
-    '/tasks': 'Show this session’s checklist', '/todo': 'Add a task', '/done': 'Toggle a task by number',
-    '/sidebar': 'Show or hide workspace details', '/details': 'Expand or fold tool output',
-    '/theme': 'Cycle charcoal, paper and terminal colors', '/model': 'Set a model ID on the direct endpoint',
-    '/guard': 'Review the repeated-read policy', '/memory': 'Show project notes',
-    '/remember': 'Save a note for future model requests', '/forget': 'Remove notes and clear chat',
-    '/skills': 'Show project workflows', '/skill': 'Save a reusable prompt',
-    '/use': 'Run a project workflow', '/drop': 'Delete a saved workflow',
-    '/clear': 'Clear chat and read snapshots', '/quit': 'Exit OpenRattle',
+GROUPS = {
+    'Workspace': {
+        '/settings': 'Open settings', '/models': 'Choose a model connection', '/dashboard': 'Inspect this workspace',
+        '/diff': 'Browse applied edits', '/tasks': 'Manage the checklist', '/keys': 'Keyboard shortcuts',
+    },
+    'Chats': {
+        '/new': 'Start a new chat', '/sessions': 'Switch chats from this run', '/rename': 'Rename this tab',
+        '/close': 'Close this chat', '/find': 'Find in transcript', '/clear': 'Clear all chats and read snapshots',
+    },
+    'Agent': {
+        '/plan': 'Inspect with read-only model tools', '/build': 'Allow reviewed edits and tests',
+        '/changes': 'Print session edits', '/undo': 'Review reversing the last edit',
+        '/status': 'Last request, usage and time', '/activity': 'Request and tool outcomes',
+        '/context': 'Inspect model context', '/check': 'Replay local checks offline',
+        '/todo': 'Add a task', '/done': 'Toggle a task by number', '/model': 'Set a direct model ID',
+    },
+    'Project memory': {
+        '/guard': 'Review the repeated-read policy', '/memory': 'Show project notes',
+        '/remember': 'Save a note for future model requests', '/forget': 'Remove notes and clear chat',
+        '/skills': 'Show project workflows', '/skill': 'Save a reusable prompt',
+        '/use': 'Run a project workflow', '/drop': 'Delete a saved workflow',
+    },
+    'Interface': {
+        '/sidebar': 'Show or hide workspace details', '/details': 'Expand or fold tool output',
+        '/theme': 'Preview and select a color theme', '/help': 'Show all commands',
+        '/about': 'Licenses and OpenCode credits', '/quit': 'Exit OpenRattle',
+    },
 }
-NEED_TEXT = {'/todo', '/done', '/remember', '/skill', '/use', '/drop', '/model'}
+COMMANDS = {cmd: desc for group in GROUPS.values() for cmd, desc in group.items()}
+NEED_TEXT = {'/todo', '/done', '/remember', '/skill', '/use', '/drop', '/model', '/rename'}
 SHORTCUTS = {'\x02': '/sidebar', '\x14': '/theme', '\x19': '/details'}
+PANELS = {'/dashboard': 'Session', '/context': 'Context', '/activity': 'Activity', '/keys': 'Keys', '/about': 'About'}
+HOTKEYS = {curses.KEY_F1: '/keys', curses.KEY_F2: '/settings', curses.KEY_F3: '/dashboard',
+           curses.KEY_F4: '/diff', '\x06': '/find'}
+HINTS = {'/new': 'Ctrl-X N', '/sessions': 'Ctrl-X L', '/settings': 'F2', '/dashboard': 'F3', '/diff': 'F4',
+         '/models': 'Tab', '/keys': 'F1', '/find': 'Ctrl-F', '/details': 'Ctrl-Y', '/sidebar': 'Ctrl-B', '/quit': 'Ctrl-D'}
 WORDMARK = (
     ('█▀▀█ █▀▀█ █▀▀ █▀▀▄', '█▀▀█ █▀▀█ ▀█▀ ▀█▀ █   █▀▀'),
     ('█  █ █▄▄█ █▀▀ █  █', '█▄▄▀ █▄▄█  █   █  █   █▀▀'),
     ('▀▀▀▀ █    ▀▀▀ ▀  ▀', '▀  ▀ ▀  ▀  ▀   ▀  ▀▀▀ ▀▀▀'),
 )
-THEMES = {
-    # Canvas, raised panel, text, hint, accent, secondary, positive, negative.
-    'charcoal': (233, 235, 230, 247, 209, 110, 114, 203),
-    'paper': (255, 253, 234, 241, 166, 25, 28, 124),
-    'terminal': (-1, -1, -1, -1, 3, 6, 2, 1),
-}
+
+
+class Chat(NamedTuple):
+    title: str
+    messages: list
+    draft: str = ''
+    cursor: int = 0
 
 
 def paste(win):
@@ -70,45 +94,67 @@ def paste(win):
 
 
 class Screen:
+    dialogs = {*PANELS, '/settings', '/theme', '/tasks', '/diff', '/find'}
+
     def __init__(self, win, root, model, budget):
         self.win = win
         self.project = visible(root.name).replace('\n', ' ')
         self.model, self.budget = visible(model), budget
         self.session: Session | None = None
-        self.sidebar, self.details = True, False
         self.history = deque(maxlen=64)
         self.entries = deque(maxlen=200)
-        self.theme = os.environ.get('OPENRATTLE_THEME', 'charcoal')
-        if self.theme not in THEMES:
-            self.theme = 'charcoal'
         self.pending = None
         self.form: tuple[str, str, str] | None = None
         self.tour = False
-        self.chats = deque(maxlen=6)
+        self.chats: list[Chat] = []
+        self.tab_hits = {}
+        self.starts = []
         self.preview = self.activity = ''
-        self.colors()
+        self.configure(None)
         self.clear()
+
+    def configure(self, root):
+        self.pref = Preferences(root)
+        self.apply_options()
+
+    def set_option(self, key, value):
+        self.pref.set(key, value)
+        self.apply_options()
+
+    def apply_options(self):
+        options = self.pref.values
+        self.theme = options['theme']
+        self.sidebar = options['sidebar'] == 'auto'
+        self.details = options['details']
+        self.cached = self.top = None
+        self.colors()
+        try:
+            mask = curses.BUTTON1_CLICKED | curses.BUTTON4_PRESSED | getattr(curses, 'BUTTON5_PRESSED', 0)
+            curses.mousemask(mask if options['mouse'] else 0)
+        except curses.error:
+            pass
 
     def colors(self):
         self.normal = self.panel = 0
         self.muted = self.panel_hint = curses.A_DIM
-        self.accent = self.info = self.add = self.remove = self.panel_accent = curses.A_BOLD
+        self.accent = self.info = self.add = self.remove = self.panel_accent = self.panel_info = curses.A_BOLD
         self.selected = curses.A_REVERSE
         if not curses.has_colors() or 'NO_COLOR' in os.environ:
             return
-        if curses.COLORS < 256:
-            self.theme = 'terminal'
-        bg, raised, fg, hint, accent, info, add, remove = THEMES[self.theme]
+        name = 'terminal' if curses.COLORS < 256 else self.theme
+        mode = self.pref.values['mode']
+        bg, raised, fg, hint, accent, info, add, remove = palette(name, mode)
+        contrast = 231 if name != 'terminal' and mode == 'light' else 0
         try:
             curses.use_default_colors()
             for i, (name, color, back) in enumerate((
                     ('normal', fg, bg), ('muted', hint, bg), ('accent', accent, bg), ('info', info, bg),
                     ('add', add, bg), ('remove', remove, bg), ('panel', fg, raised), ('panel_hint', hint, raised),
-                    ('panel_accent', accent, raised), ('selected', 0, accent)), 1):
+                    ('panel_accent', accent, raised), ('selected', contrast, accent), ('panel_info', info, raised)), 1):
                 if i < curses.COLOR_PAIRS:
                     curses.init_pair(i, color, back)
                     setattr(self, name, curses.color_pair(i))
-            if self.theme == 'terminal':
+            if name == 'terminal':
                 self.muted |= curses.A_DIM
                 self.panel_hint |= curses.A_DIM
             self.win.bkgd(' ', self.normal)
@@ -117,17 +163,16 @@ class Screen:
 
     def toggle(self, command):
         if command == '/sidebar':
-            self.sidebar = not self.sidebar
+            self.set_option('sidebar', 'hide' if self.sidebar else 'auto')
         elif command == '/details':
-            self.details = not self.details
+            self.set_option('details', not self.details)
         else:
-            names = list(THEMES)
-            self.theme = names[(names.index(self.theme) + 1) % len(names)]
-            self.colors()
-        self.cached = self.top = None
+            self.set_option('theme', THEMES[(THEMES.index(self.theme) + 1) % len(THEMES)])
 
     def clear(self):
         self.chats.clear()
+        self.title = self.draft = ''
+        self.active = self.draft_cursor = 0
         self.clear_view()
 
     def clear_view(self):
@@ -136,28 +181,41 @@ class Screen:
         self.cached = self.top = None
         self.lines = []
 
-    def switch_chat(self, session, new):
-        """Keep only completed dialogue in memory. Workspace changes and undo are shared."""
-        saved = []
-        if not new:
-            if not self.chats:
-                raise Refused('No other chats yet. Use /new after a conversation.')
-            options = [(fit(visible(c[0]['content']).replace('\n', ' '), 40), f'{len(c)//2} turns') for c in self.chats]
-            index = self.pick('Recent chats · this run only', options)
-            if index is None:
+    def chat_title(self):
+        if self.title:
+            return self.title
+        if self.session and self.session.history:
+            return ' '.join(visible(self.session.history[0]['content'][:160]).split()) or 'New session'
+        return 'New session'
+
+    def switch_chat(self, session, new, target=None, close=False):
+        """Stable tab order. Only completed dialogue crosses a tab switch; approvals never do."""
+        if new and len(self.chats) >= 6:
+            raise Refused('Seven tabs open. Use /close to free a tab.')
+        if not new and not close and target is None:
+            options = [(fit(c.title, 40), f'{len(c.messages)//2} turns') for c in self.chats]
+            index = self.pick('Recent chats · this run only', options + [(self.chat_title(), 'current')])
+            if index is None or index == len(self.chats):
                 return
-            saved = self.chats[index]
-            del self.chats[index]
-        current = [m for m in session.history if m['role'] in ('user', 'assistant') and not m.get('tool_calls')]
-        if current:
-            self.chats.appendleft(current)
+            target = index + (index >= self.active)
+        if close:
+            target = min(self.active, max(0, len(self.chats)-1))
+        else:
+            if not new and (target == self.active or target is None or not 0 <= target <= len(self.chats)):
+                return
+            current = [m for m in session.history if m['role'] in ('user', 'assistant') and not m.get('tool_calls')]
+            self.chats.insert(self.active, Chat(self.chat_title(), current, self.draft, self.draft_cursor))
+        self.active = len(self.chats) if new or target is None else target
+        saved = Chat('', []) if new or not self.chats else self.chats.pop(self.active)
+        self.title = '' if saved.title == 'New session' else saved.title
+        self.draft, self.draft_cursor = saved.draft, saved.cursor
         session.clear()
         self.clear_view()
-        session.history = saved
-        for message in saved:
+        session.history = saved.messages
+        for message in saved.messages:
             prefix = 'You · ' if message['role'] == 'user' else 'Model · '
             self.entries.append((prefix + visible(message['content']), ''))
-        self.tell(('Reopened chat. Read files again before editing.' if saved else 'New chat. /sessions to switch back.')
+        self.tell(('New chat. /sessions to switch back.' if new else 'Reopened chat. Read files again before editing.')
                   + ' Edits and undo are shared.')
 
     def tell(self, text, detail=''):
@@ -192,7 +250,7 @@ class Screen:
         try:
             while not future.done():
                 elapsed = time.monotonic() - started
-                spin = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[int(elapsed * 10) % 10]
+                spin = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[int(elapsed * 10) % 10] if self.pref.values['animations'] else '●'
                 preview = visible(''.join(chunks)[-2048:])
                 if self.preview != preview:
                     self.top = None
@@ -251,10 +309,12 @@ class Screen:
             # No Markdown, past proposals, tool excerpts or model text in an approval view.
             entries = [entries[-1]] if entries and review.startswith(('Apply ', 'Run ')) else []
         lines = []
+        self.starts = []
         for message, detail in entries:
             if not review and message.startswith(('You · ', 'Model · ')) and lines:
                 lines.append([])
-            if not review and message.startswith('Model · '):
+            self.starts.append(len(lines))
+            if not review and message.startswith('Model · ') and self.pref.values['markdown'] == 'rendered':
                 for row in markdown(message[8:], self):
                     lines.extend(flow(row, columns))
                 continue
@@ -298,6 +358,31 @@ class Screen:
         self.put(0, x, right, self.info if not review else self.accent)
         self.put(0, 16, fit(' /  ' + self.project, x - 18), self.muted)
 
+    def tabs(self):
+        # OpenCode session-tabs-model.ts: keep a stable order and the active tab in view.
+        mode = self.pref.values['tabs']
+        if mode == 'off' or (mode == 'auto' and not self.chats):
+            return
+        names = [c.title for c in self.chats]
+        names.insert(self.active, self.chat_title())
+        count = min(len(names), max(1, (self.cols-10)//18))
+        first = max(0, min(self.active-count//2, len(names)-count))
+        hidden = len(names)-first-count
+        size = min(32, (self.cols-4-3*bool(first)-3*bool(hidden))//count)
+        x = 2
+        if first:
+            self.put(1, x, f'‹{first}', self.muted)
+            self.tab_hits[x] = self.tab_hits[x+1] = first-1
+            x += 3
+        for i in range(first, first+count):
+            label = f' {i+1} ' + fit(names[i], size-5)
+            self.put(1, x, label + ' '*(size-1-width(label)), self.selected if i == self.active else self.panel)
+            self.tab_hits.update(dict.fromkeys(range(x, x+size-1), i))
+            x += size
+        if hidden:
+            self.put(1, x, f'{hidden}›', self.muted)
+            self.tab_hits[x] = self.tab_hits[x+1] = first+count
+
     def workspace(self, x):
         session = self.session
         for y in range(2, self.rows - 2):
@@ -310,19 +395,22 @@ class Screen:
                 self.put(y, x + 3, fit(text, self.cols - x - 5), color)
             y += 1
 
-        row('Workspace', self.accent | curses.A_BOLD)
+        row('Workspace             F3', self.accent | curses.A_BOLD)
         row(self.project)
         if session:
             row(visible(session.provider.host), self.muted)
         y += 1
         used = session.attempts if session else 0
-        row(f'Tools   {used} / {self.budget}', self.normal | curses.A_BOLD)
-        filled = used * 18 // self.budget
+        budget = (session.last_budget if session.requests else session.budget) if session else self.budget
+        row(f'Tools   {used} / {budget}', self.normal | curses.A_BOLD)
+        filled = used * 18 // budget
         row('━' * filled + '┄' * (18 - filled), self.info)
         if not session:
             return
         usage = f'{session.tokens:,} tokens' if session.requests and session.complete_usage and not self.activity else 'tokens unknown'
         row(f'{session.requests} call{"" if session.requests == 1 else "s"} · {usage}', self.muted)
+        if self.rows >= 29:
+            row(f'{len(session.workspace.seen)} reads · {session.checks} test runs', self.muted)
         y += 1
         row('Local checks', self.normal | curses.A_BOLD)
         row('✓ Native replay', self.add)
@@ -332,8 +420,11 @@ class Screen:
         changes = session.workspace.undo_stack
         y += 1
         row(f'Session edits  {len(changes)}', self.normal | curses.A_BOLD)
-        for change in reversed(changes[-min(4, max(1, self.rows - 23)) :]):
+        limit = min(4, max(1, self.rows - 23))
+        for change in reversed(changes[-limit:]):
             row(('~ ' if change.before else '+ ') + visible(change.path), self.add)
+        if len(changes) > limit:
+            row(f'+{len(changes)-limit} more · /diff', self.muted)
         if not changes:
             row('No edits yet', self.muted)
         y += 1
@@ -342,6 +433,9 @@ class Screen:
         if not tasks:
             row('/todo to add a task', self.muted)
         for i, (done, task) in enumerate(tasks, 1):
+            if y >= self.rows - 3 and i < len(tasks):
+                row(f'+{len(tasks)-i+1} more · /tasks', self.muted)
+                break
             row(f'{"✓" if done else "○"} {i}  {task}', self.add if done else self.normal)
         y += 1
         row(f'{len(session.state.notes)} notes · {len(session.state.skills)} skills', self.muted)
@@ -363,12 +457,17 @@ class Screen:
                 self.center(bottom + n, hint, self.muted)
         if bottom + 3 < self.rows - 1 and self.session and not self.form:
             self.center(bottom + 3, '✓  Local checks passed   ·   /check for details', self.add)
+        if bottom + 5 < self.rows - 1 and not self.form and self.pref.values['hints']:
+            self.center(bottom + 5, 'F1 shortcuts    F2 settings    F3 dashboard', self.info)
 
     def draw(self, value='', cursor=0, review='', busy=False, choices=()):
         self.page = 0
         if not self.frame():
             return 0
         self.header(review)
+        self.tab_hits.clear()
+        if not (review or self.form):
+            self.tabs()
         home = bool(self.form) or not (self.entries or review or busy)
         side = self.sidebar and self.cols >= 106 and self.rows >= 20 and not home and not review
         edge = self.cols - 31 if side else self.cols
@@ -408,6 +507,12 @@ class Screen:
                 x += width(part)
         if last and not options:
             self.put(box - 1, left + 1, f'{self.top+1}–{self.top+page}/{len(lines)} · PgUp/PgDn', self.muted)
+            if self.pref.values['scrollbar'] and not review:
+                thumb = max(1, page * page // len(lines))
+                pos = (page - thumb) * self.top // last
+                for i in range(page):
+                    self.put(first_row+i, edge-2, '┃' if pos <= i < pos+thumb else '│',
+                             self.info if pos <= i < pos+thumb else self.muted)
         for i, cmd in enumerate(options):
             style = self.selected if not i else self.panel
             label = f' {cmd:<13} {COMMANDS[cmd]}' if cmd in COMMANDS else f'  {cmd}'
@@ -433,8 +538,12 @@ class Screen:
                 self.put(y + i, left + 4, row_text, self.panel, field)
         mode = 'Plan' if self.session and self.session.plan else 'Build'
         host = visible(self.session.provider.host) if self.session and not self.tour else ''
-        info = f'{mode}   ·   {self.model}' + (f'   ·   {host}' if host else '')
-        keys = 'Tab models   Ctrl-P commands   Ctrl-O newline   Ctrl-D exit'
+        info = f'{mode}  ·  {self.model}'
+        if host and width(info + host) + 5 <= size - 6:
+            info += '  ·  ' + host
+        if self.session and getattr(self.session.provider, 'stream', False):
+            info += '  ·  SSE'
+        keys = 'Ctrl-P commands   F2 settings   F3 dashboard   Tab models   Ctrl-O newline   Ctrl-D exit'
         if self.form:
             info, keys = self.form[0], 'Enter continue   Esc cancel'
         elif review:
@@ -445,64 +554,82 @@ class Screen:
         elif choices:
             keys = '↑↓ select   Tab complete   Enter choose   Esc clear'
         elif home:
-            keys = 'Tab models   Shift-Tab mode   @ files   Ctrl-P commands   Ctrl-D exit'
+            keys = 'Ctrl-P commands   F2 settings   Tab models   Shift-Tab mode   @ files   Ctrl-D exit'
+        if not (self.form or review) and self.session:
+            cap = self.session.budget
+            tools = f'{cap} tools max' if not self.session.requests else f'{self.session.attempts}/{self.session.last_budget} tools'
+            if width(info) + len(tools) + 9 <= size:
+                self.put(box + height - 1, left + size - 3 - len(tools), tools, self.panel_hint)
         self.put(box + height - 1, left + 3, fit(info, size - 6), self.panel_accent | curses.A_BOLD)
-        if not (home or review or busy or choices) and edge >= 78:
-            keys = 'Ctrl-P commands   Tab models   Ctrl-B sidebar   Ctrl-Y details   Ctrl-D exit'
-        if self.tour and not (review or busy or choices or self.form):
-            keys = 'Ctrl-P commands   /undo revert   Ctrl-D exit'
-        if width(keys) > self.cols - 4:
-            keys = keys.replace('   ', '  ').replace('Ctrl-O newline  ', '').replace('Ctrl-Y details  ', '')
-            if home and not (self.form or choices or self.tour):
-                keys = 'Tab models   Ctrl-P commands   Ctrl-D exit'
+        if not (review or busy or choices or self.form):
+            if self.tour:
+                keys = 'Ctrl-P commands   F2 settings   /undo revert   F3 dashboard   Ctrl-D exit'
+            if not self.pref.values['hints']:
+                keys = ''
+            if self.pref.warning:
+                keys = self.pref.warning
+        # Drop secondary hints as whole units on compact terminals (OpenCode prompt footer).
+        while width(keys) > self.cols - 4 and '   ' in keys:
+            keys = keys.rsplit('   ', 1)[0]
         self.center(self.rows - 1, keys, self.accent if review else self.muted)
         self.win.move(y + line - offset, left + 4 + column)
         self.win.refresh()
         return page
 
     def pick(self, title, options):
-        """Searchable keyboard picker; selection only happens on Enter."""
-        query, selected = '', 0
-        while True:
-            matches = [i for i, (name, desc) in enumerate(options) if query.casefold() in f'{name} {desc}'.casefold()]
-            selected %= max(1, len(matches))
-            ready = self.frame()
-            if ready:
-                self.header('')
-                size, height = min(74, self.cols - 6), min(11, self.rows - 8, len(options))
-                x, y = (self.cols - size) // 2, (self.rows - height - 5) // 2
-                for i in range(height + 5):
-                    self.put(y + i, x, ' ' * size, self.panel)
-                self.put(y, x + 2, title, self.panel_accent | curses.A_BOLD, size - 4)
-                shown = fit(query, size - 8)
-                self.put(y + 1, x + 2, '› ' + (shown or 'Search…'), self.panel if query else self.panel_hint)
-                first = max(0, selected - height + 1)
-                for i, idx in enumerate(matches[first:first+height]):
-                    name, desc = options[idx]
-                    label = f'  {name:<15} {desc}'
-                    self.put(y + i + 3, x, fit(label, size - 1).ljust(size),
-                             self.selected if i + first == selected else self.panel, size)
-                if not matches:
-                    self.put(y + 3, x + 2, 'No matches', self.panel_hint)
-                self.put(y + height + 4, x + 2, '↑↓ move   Enter choose   Esc cancel', self.panel_hint)
-                self.win.move(y + 1, x + 4 + width(shown))
-                self.win.refresh()
-            key = self.win.get_wch()
-            if key == '\x04':
-                raise EOFError
-            if key == '\x1b':
-                paste(self.win)
-                return None
-            if not ready:
-                continue
-            if key in ('\r', '\n', curses.KEY_ENTER) and matches:
-                return matches[selected]
-            if key in (curses.KEY_DOWN, '\t', curses.KEY_UP):
-                selected += -1 if key == curses.KEY_UP else 1
-            elif key in (curses.KEY_BACKSPACE, '\x7f', '\b', '\x15'):
-                query, selected = ('' if key == '\x15' else query[:-1]), 0
-            elif isinstance(key, str) and key.isprintable() and len(query) < 80:
-                query, selected = query + key, 0
+        return select(self, title, [Item(name, desc) for name, desc in options])
+
+    def commands(self):
+        items = [Item(cmd, desc, group, HINTS.get(cmd, ''))
+                 for group, commands in GROUPS.items() for cmd, desc in commands.items()]
+        if self.session:
+            items.extend(Item(opt.title, group='Settings', hint=opt.category, detail=opt.description) for opt in SETTINGS)
+        index = select(self, 'Commands', items)
+        if index is None:
+            return None
+        if index >= len(COMMANDS):
+            dialogs.settings(self, index-len(COMMANDS))
+            return None
+        return items[index].title
+
+    def open_dialog(self, cmd):
+        if cmd == '/theme':
+            dialogs.themes(self)
+        elif cmd == '/settings':
+            dialogs.settings(self)
+        elif cmd == '/tasks':
+            dialogs.tasks(self)
+        elif cmd == '/diff':
+            panels.diff(self)
+        elif cmd == '/find':
+            items = [Item(' '.join(text.split())) for text, _ in self.entries]
+            index = select(self, 'Find in chat', items, help_text='Enter jump to message   Esc cancel')
+            if index is not None:
+                self.draw()
+                if index < len(self.starts):
+                    self.top = self.starts[index]
+        else:
+            panels.dashboard(self, PANELS[cmd])
+
+    def consume_escape(self):
+        paste(self.win)
+
+    def mouse(self):
+        try:
+            _, x, y, _, state = curses.getmouse()
+        except curses.error:
+            return None, 0
+        if not self.pref.values['mouse']:
+            return None, 0
+        if state & curses.BUTTON1_CLICKED:
+            return (x, y), 0
+        speed = self.pref.values['speed']
+        assert isinstance(speed, int)
+        if state & curses.BUTTON4_PRESSED:
+            return None, -speed
+        if state & getattr(curses, 'BUTTON5_PRESSED', 0):
+            return None, speed
+        return None, 0
 
     def field(self, title, placeholder, hint):
         self.form = (title, placeholder, hint)
@@ -512,21 +639,41 @@ class Screen:
             self.form = None
 
     def confirm(self, question):
+        if self.pref.values['bell']:
+            try:
+                curses.beep()
+            except curses.error:
+                pass
         try:
             return self.read(question) == 'yes'
         except EOFError:
             return False
 
-    def scroll(self, key, page):
+    def scroll(self, key, page, wheel=None):
         distance = max(1, page - 1) * (1 if key == curses.KEY_NPAGE else -1)
         if key == curses.KEY_MOUSE:
-            try:
-                state = curses.getmouse()[-1]
-            except curses.error:
-                return
-            distance = 3 if state & getattr(curses, 'BUTTON5_PRESSED', 0) else -3
+            distance = self.mouse()[1] if wheel is None else wheel
             distance = min(abs(distance), max(page - 1, 1)) * (1 if distance > 0 else -1)
         self.top = (self.top or 0) + distance
+
+    def leader(self):
+        self.put(self.rows-1, 0, ' '*(self.cols-1))
+        self.center(self.rows-1, 'Ctrl-X   N new   L list   1–7 tab   Esc back', self.accent)
+        self.win.refresh()
+        self.win.timeout(2000)
+        try:
+            key = self.win.get_wch()
+        except curses.error:
+            return None
+        finally:
+            self.win.timeout(-1)
+        if key == '\x1b':
+            self.consume_escape()
+        if isinstance(key, str) and key in '1234567':
+            return int(key)-1
+        if key in ('n', 'N', 'l', 'L'):
+            return key.lower()
+        return None
 
     def read(self, review=''):
         value = draft = ''
@@ -535,6 +682,9 @@ class Screen:
         self.top = 0 if review else None
         fresh = bool(review)
         chat = not review and not self.form
+        if chat:
+            value, cursor = self.draft, self.draft_cursor
+            self.draft, self.draft_cursor = '', 0
         folder, names = None, []
         while True:
             choices = []
@@ -577,8 +727,28 @@ class Screen:
             elif key == curses.KEY_RESIZE or not page:
                 if review:
                     value, cursor, fresh, self.top = '', 0, True, 0
+            elif chat and self.session and key in ('\x18', curses.KEY_MOUSE):
+                if key == curses.KEY_MOUSE:
+                    click, wheel = self.mouse()
+                    target = self.tab_hits.get(click[0]) if click and click[1] == 1 else None
+                    if wheel:
+                        self.scroll(key, page, wheel)
+                else:
+                    target = self.leader()
+                if target is not None:
+                    self.draft, self.draft_cursor = value, cursor
+                    try:
+                        self.switch_chat(self.session, target == 'n', target if isinstance(target, int) else None)
+                    except Refused as exc:
+                        self.tell(exc)
+                    value, cursor = self.draft, self.draft_cursor
+                    self.draft, self.draft_cursor = '', 0
+                    index, selected, draft = len(self.history), 0, ''
             elif key in (curses.KEY_PPAGE, curses.KEY_NPAGE, curses.KEY_MOUSE):
                 self.scroll(key, page)
+            elif chat and self.session and key in HOTKEYS:
+                self.open_dialog(HOTKEYS[key])
+                index = len(self.history)
             elif chat and key in SHORTCUTS:
                 self.toggle(SHORTCUTS[key])
             elif chat and key == curses.KEY_BTAB and self.session and not self.tour:
@@ -601,10 +771,15 @@ class Screen:
                 if self.form:
                     return value.strip()
                 if key == '\x10':
-                    picked = self.pick('Commands', list(COMMANDS.items()))
+                    picked = self.commands()
                     if picked is None:
+                        index = len(self.history)
                         continue
-                    value = list(COMMANDS)[picked]
+                    if self.session and picked in self.dialogs:
+                        self.open_dialog(picked)
+                        index = len(self.history)
+                        continue
+                    value = picked
                 elif choices and not mention:
                     value = choices[0]
                 if value in NEED_TEXT:
@@ -612,6 +787,10 @@ class Screen:
                     cursor, selected = len(value), 0
                     continue
                 if value.strip():
+                    if self.session and value.strip() in self.dialogs:
+                        self.open_dialog(value.strip())
+                        value, cursor, selected, index = '', 0, 0, len(self.history)
+                        continue
                     self.history.append(value)
                     self.tell('You · ' + value)
                     return value

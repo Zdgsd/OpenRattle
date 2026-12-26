@@ -124,6 +124,7 @@ class TerminalTests(unittest.TestCase):
         target = self.folder / 'outside'
         self.config.rename(target)
         self.config.symlink_to(target)
+        ui = self.screen([])
         ui.configure(self.root)
         ui.toggle('/sidebar')
         self.assertTrue(self.config.is_symlink())

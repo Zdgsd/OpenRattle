@@ -28,8 +28,12 @@ HELP = """Enter a coding request, or use a local command:
 The model receives notes on every request and skills only on /use."""
 
 
-def doctor():
+def test_tools_available():
     from .runner import BWRAP
+    return all(os.access(p, os.X_OK) for p in (BWRAP, '/usr/bin/prlimit', '/usr/bin/python3'))
+
+
+def doctor():
     tell(f'Python {sys.version.split()[0]} · {sys.platform}')
     try:
         import curses
@@ -42,8 +46,7 @@ def doctor():
         except (curses.error, OSError):
             supported = False
     tell('Terminal · ' + ('cursor positioning available' if supported else 'try --plain or a UTF-8 terminal with curses'))
-    available = all(os.access(p, os.X_OK) for p in (BWRAP, '/usr/bin/prlimit', '/usr/bin/python3'))
-    tell('Bubblewrap · ' + ('test tools installed; namespaces untested' if available else
+    tell('Bubblewrap · ' + ('test tools installed; namespaces untested' if test_tools_available() else
                             'tests unavailable; install bubblewrap, util-linux and python3'))
     tell('Model · no network probe. Use --astra or --url URL --model ID. Try --tour offline.')
     tell('Native gate · running offline controls…')
@@ -139,10 +142,21 @@ def command(session, line, screen=None):
     state, policy, w = session.state, session.policy, session.workspace
     tell = session.tell
     if cmd == "/help":
-        tell(HELP + ('\n/new fresh chat · /sessions switch chats · @path Tab complete\n'
-                     'Ctrl-P commands · Tab models · Ctrl-B sidebar · Ctrl-T theme · Ctrl-Y tool details' if screen else ''))
+        tell(HELP + ('\n/new fresh chat · /sessions switch chats · /rename TITLE · /close\n'
+                     'F1 /keys · F2 /settings · F3 /dashboard · F4 /diff · Ctrl-F /find\n'
+                     '/context · /activity · /about · /theme · /sidebar · /details\n'
+                     'Ctrl-P commands · Tab models · @path Tab complete · Ctrl-X then 1–7 for tabs' if screen else ''))
+    elif screen and cmd in screen.dialogs:
+        screen.open_dialog(cmd)
     elif screen and cmd in ('/new', '/sessions'):
         screen.switch_chat(session, cmd == '/new')
+    elif screen and cmd == '/rename':
+        if not valid_text(arg) or len(arg) > 80:
+            raise Refused('Use /rename TITLE (1–80 printable characters).')
+        screen.title = arg
+    elif screen and cmd == '/close':
+        if w.confirm('Close this chat and discard its dialogue and draft? Edits and undo stay.'):
+            screen.switch_chat(session, False, close=True)
     elif cmd in ('/plan', '/build'):
         session.plan = cmd == '/plan'
         tell('Plan · model tools are read-only.' if session.plan else 'Build · edits and tests require review.')
@@ -161,7 +175,7 @@ def command(session, line, screen=None):
             tasks[int(arg) - 1] = (not done, task)
         tell('\n'.join(f'{i}. [{"x" if done else " "}] {task}' for i, (done, task) in enumerate(tasks, 1))
              or 'No tasks yet. Add one with /todo TEXT.')
-    elif screen and cmd in ('/theme', '/sidebar', '/details'):
+    elif screen and cmd in ('/sidebar', '/details'):
         screen.toggle(cmd)
     elif cmd == "/status":
         tell(session.status())
@@ -262,6 +276,7 @@ def workspace_session(args, root, state, provider, verify, screen=None):
         screen.tour = args.tour
         screen.model = provider.model
         screen.project = visible(root.name).replace('\n', ' ')
+        screen.configure(None if args.tour else root)
     else:
         show(report(policy))
         show(f"OpenRattle · {root}\n{provider.model} at {provider.host} · {args.budget} attempts per request")
@@ -384,7 +399,6 @@ def main():
             screen = Screen(win, Path.cwd(), '', args.budget)
             try:
                 curses.set_escdelay(50)
-                curses.mousemask(getattr(curses, 'BUTTON4_PRESSED', 0) | getattr(curses, 'BUTTON5_PRESSED', 0))
             except curses.error:
                 pass
             try:

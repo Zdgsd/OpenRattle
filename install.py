@@ -16,11 +16,12 @@ ROOT = Path(__file__).resolve().parent
 BAZEL = 'https://releases.bazel.build/9.3.1/release/bazel-9.3.1-linux-x86_64'
 COMPILER = ('https://github.com/rattle-foundation/rattle/releases/download/'
             'v0.1.0-preview.2/rattle-x86_64-linux.tar.xz')
-APP = ('LICENSE', 'openrattle', 'docs/WORKSPACE.md', 'benchmark/__init__.py', 'benchmark/replay.py',
+APP = ('LICENSE', 'notices/opencode/LICENSE', 'openrattle', 'docs/WORKSPACE.md', 'benchmark/__init__.py', 'benchmark/replay.py',
        'benchmark/replay_checks.py', 'benchmark/proof/Lib.antt', 'benchmark/proof/antt-project.json',
        'openrattle_cli/__init__.py', 'openrattle_cli/demo.py', 'openrattle_cli/policy.py',
        'openrattle_cli/provider.py', 'openrattle_cli/render.py', 'openrattle_cli/runner.py',
-       'openrattle_cli/session.py', 'openrattle_cli/state.py', 'openrattle_cli/terminal.py',
+       'openrattle_cli/session.py', 'openrattle_cli/settings.py', 'openrattle_cli/state.py', 'openrattle_cli/terminal.py',
+       'openrattle_cli/dialogs.py', 'openrattle_cli/panels.py',
        'openrattle_cli/tui.py', 'openrattle_cli/workspace.py')
 
 
