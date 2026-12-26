@@ -1,6 +1,6 @@
 # OpenRattle roadmap
 
-This roadmap is ordered by dependency, not by calendar date. A later phase should not be treated as complete because an earlier phase has a working demo. Each milestone has an acceptance gate.
+Follow the [OpenRattle 2.0 development plan](docs/DEVELOPMENT-PLAN.md) for the order of work, starting with isolated evaluation (M0). The phases below track subsystem status, dependencies and acceptance criteria.
 
 ## Product direction
 

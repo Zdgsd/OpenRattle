@@ -205,7 +205,8 @@ Rattle contracts govern the control logic that is actually in scope. They do not
 
 - [Tool-loop transition table](docs/TOOL-LOOP-TRANSITIONS.md) — transitions, contracts, proof obligations, and negative tests.
 - [Strategy](STRATEGY.md) — architecture and verification boundaries.
-- [Roadmap](ROADMAP.md) — staged work and acceptance gates.
+- [2.0 development plan](docs/DEVELOPMENT-PLAN.md) — development workflow, milestones and evaluation targets.
+- [Roadmap](ROADMAP.md) — subsystem status and acceptance criteria.
 - [Contributing](CONTRIBUTING.md) — contributor workflow.
 - [Agent instructions](AGENTS.md) — guidance for coding agents working in this repository.
 - [AnTT CI workflow](https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml) — checker run and evidence artifact.

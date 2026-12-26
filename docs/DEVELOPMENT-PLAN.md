@@ -1,0 +1,115 @@
+# OpenRattle 2.0 development plan
+
+**Adopted December 26, 2026. Start with M0: isolated evaluation.**
+
+OpenRattle should solve repository tasks, preserve working behavior through repairs, and show exactly what supports each completion claim. The model proposes changes. Rattle controls execution. Independent checks determine which requirements the resulting patch satisfies. The developer retains approval authority.
+
+Follow **M0 → M1 → M2 → M3 → M4 → M5** for 2.0 development. The [roadmap](../ROADMAP.md) tracks implementation status by subsystem. The checkboxes below record milestone acceptance. Check one only when a reviewer can follow a link to the supporting evidence.
+
+## Workflow for every change
+
+1. **Choose one behavior from the first open milestone.** State the expected outcome, the behavior that must be preserved, and the trust boundary involved. Follow the [contribution rules](../CONTRIBUTING.md) for issues and review.
+2. **Capture the failure.** Add a reproducible failing example and a nearby valid example that must keep working. For a performance change, freeze the comparison and measure the baseline first.
+3. **Implement the smallest change that satisfies both examples.** For a control rule, connect the implementation, contract or specification, and negative control in the [transition table](TOOL-LOOP-TRANSITIONS.md). Mark any open proof obligation explicitly.
+4. **Verify independently.** Run the focused checks, then the applicable [build, proof, replay and workspace checks](../CONTRIBUTING.md#tests-and-proof-evidence). Include failure, interruption and recovery when an external effect changes. Record skips and inconclusive results.
+5. **Review the evidence.** Use the [pull request template](../.github/PULL_REQUEST_TEMPLATE.md). Include the exact revision, commands, actual outcomes, assumptions and remaining gaps. Update the roadmap when implementation status changes. Preserve the previous policy if the candidate fails its acceptance criteria.
+
+## Architecture and authority
+
+| Component | Responsibility | Boundary |
+|---|---|---|
+| Coding engine | Inspect the repository, plan, propose edits, diagnose failures and revise candidates. | The model can suggest requirements and tests. It cannot approve its own patch or change the independent grader. |
+| Rattle execution core | Decide typed actions, identity, permissions, budgets, lifecycle and acceptance transitions. | Keep transitions pure. Derive capabilities, effects, resource keys and costs from trusted tool definitions. |
+| Python workspace and adapters | Normalize provider responses, display reviews, manage isolated candidates, perform authorized operations and record observations. | Preserve the [workspace safeguards](WORKSPACE.md). A dispatch verdict admits a proposal to validation and review. |
+| Verification pipeline | Run qualified tests, build and static checks on a specific candidate. Issue a receipt for the actual result. | Keep final grading separate from the writer and its repair feedback. Model review is advisory. |
+| AnTT and Rattle contracts | Check stated model properties and selected implementation obligations. | Record the scope of each verdict. Establish correspondence between the model and implementation separately. |
+| Blood verification lab | Explore an independent finite model, compare compiled behavior, test mutations and shrink discrepancies. | Separate build and offline CI job. Ordinary coding sessions must work without Blood. |
+
+Build on the existing [workspace agent](WORKSPACE.md), [`Loop::attempt`](../src/tool_loop.rt), [native gate](../src/gate.rt) and [decision replay](../benchmark/REPLAY.md). The earlier `//:repl` has an unrestricted shell and belongs only in disposable research environments. Keep `proved = false` and the [verification boundaries](../STRATEGY.md#verification-levels) visible.
+
+## Milestones
+
+### M0 — Isolate attempts and establish a workspace baseline
+
+**First change:** turn [`reg-create-and-verify`](../benchmark/tasks/reg-create-and-verify.json) into a grader regression fixture outside the frozen pilot. A pre-existing marker plus a plausible answer must fail. A recorded creation followed by a read of the expected bytes in that attempt must pass. Repeat in reverse order to detect shared state.
+
+- Give every attempt a pinned source snapshot, private temporary directory, project memory and build state. Keep the grader and hidden tests outside the writable workspace. A Git worktree alone shares repository metadata and host resources.
+- Freeze tasks, graders, model and decoding settings, permissions, budgets, sample size, primary outcome and stopping rule. Randomize paired execution order. Capture usage per response and retain artifacts for independent regrading.
+- Establish the baseline on the current workspace agent. Keep the [pilot](../benchmark/README.md) and [B1 follow-up](RESEARCH.md#five-repetition-follow-up) frozen. B1 stopped at 23/30 controlled versus 24/30 conventional majority successes. Neither study measures workspace coding success.
+
+- [ ] **M0 acceptance:** Two clean runs reproduce the grader controls in either order. Missing actions, no-op patches and stale artifacts cannot earn credit. Timeouts count as failures to finish; missing usage stays unknown. Publish the baseline manifest and per-task outcomes.
+
+### M1 — Check the Rattle protocol independently with Blood
+
+- Create a separate `verification/blood/` workspace. Start from [Blood v0.0.23](https://github.com/anomalyco/blood/tree/f3fc22cb0beab5bef698feaf274a7d472deb61af/pkg/verify). Pin compiler, source, dependencies and target. Compare its added coverage, diagnostic quality and CI cost with the Python reference.
+- Write the model from the intended rules independently of the Rattle and Python implementations. Use a test-only, effect-free Rattle probe exposing reset, attempt, completion, verdict, spent budget and pending IDs. The current gate exposes verdicts and closes reservations at batch end. Use an external coordinator for process I/O and label offline trace comparisons separately from live conformance.
+- Start with two registered tools and one unknown tool, empty and two nonempty IDs, budgets 0–3 and batches of 0–4 calls. Cover pending duplicates, reuse after completion, mismatched and repeated results, and cuts masking identity refusals. Distinguish gate-only inputs from reachable workspace histories.
+- Track 24 dispatch conditions: remaining attempts (0, 1, 2+) × ID status (empty, fresh, pending, previously seen only on an unknown tool) × registration (yes/no). Compare the pilot and startup cases with generated cases. Retain a small set of witnesses and contrasts that preserves the measured coverage.
+- Check observable state **and** exact verdicts. In [Blood's conformance API](https://github.com/anomalyco/blood/blob/v0.0.23/pkg/verify/conform.blood), use `conform` for reset-based comparisons and `refine_out` for snapshot-backed output checks where supported. A refusal that spends an attempt is a legal transition with a refusal verdict. A budget cut spends nothing.
+- Seed one implementation mutation per critical rule and use `verify.breaks` to require the expected failure. Build failures and unrelated errors earn no detection credit. Add seeded property tests for longer histories. Work toward proving that an actual Rattle step implements the specified transition, then extend that argument across a batch.
+
+- [ ] **M1 acceptance:** Reproduce all 24 conditions, account for every discrepancy, detect every applicable critical mutation for the intended reason, and preserve the valid controls. Record finite bounds, state and edge counts, depth, seeds, survivors and exclusions. Document any unresolved correspondence proof.
+
+### M2 — Require current evidence before accepting a change
+
+- Record the user request, constraints and checkable obligations. Ask for clarification when an assumption changes scope or authority. An ordinary question can end as `Answered`. A coding request can produce `CandidateReady`, `VerificationFailed`, `VerificationIncomplete`, `Blocked` or `Accepted`.
+- Separate registration from authorization. Bind each permit to the exact operation, arguments, workspace, candidate, scope and expiry. Give each execution attempt its own identity. A reused provider ID cannot establish that two operations are equivalent.
+- Journal proposal, review, reservation, start, result and completion separately. Reconcile `Unknown` outcomes before retrying effects. Reject late results from an earlier use of an ID. Extend the isolated test runner with reviewed project-specific recipes, resource limits and cancellation cleanup.
+- Stage edits in isolated candidates with recoverable multi-file checkpoints. Bind tests, approvals and reviews to the exact candidate and verification inputs. Invalidate affected evidence after a change; rerun all required checks when dependencies are uncertain. Preserve the last supported candidate.
+- Exercise evidence freshness and completion in Blood. A reported success, zero discovered tests, failed check, stale approval or unresolved operation cannot satisfy a required check. Promote only a reviewed candidate meeting the declared policy.
+
+- [ ] **M2 acceptance:** Demonstrate a passing change, an unsupported completion claim, a failed test, a post-test edit and an interrupted operation. Only the eligible candidate advances. A reviewer can reproduce each decision from its receipt or see exactly which evidence is missing.
+
+### M3 — Repair failures while preserving progress
+
+- Reproduce a bug when feasible. Qualify and freeze a regression test against the original state. Run it on the candidate alongside previously passing tests, then run relevant broader checks. Keep search-visible feedback separate from held-out grading.
+- Start with one solve and up to two targeted repairs under a shared budget. Require new evidence or a distinct hypothesis for each repair. Preserve the successful parts of an earlier candidate. Escalate with the blocker, remaining obligations and best supported patch when progress stops.
+- Summarize observed facts, failed hypotheses, file revisions, checks and remaining budget. Compare ordinary repair with [RETRACE-style review](https://arxiv.org/abs/2608.08950): reconstruct intent without the patch, infer behavior without the issue or its restatements, then reconcile discrepancies. Give the reviewer read-only access.
+
+- [ ] **M3 acceptance:** Demonstrate recovery from a patch that fixes the target and breaks existing behavior. Recheck both obligations on the final candidate. Report repairs, lost fixes, false acceptances, false rejections and cost against the same-budget baseline. Use [Repair-the-Repair](https://arxiv.org/abs/2612.41320) where supported.
+
+### M4 — Improve retrieval, planning and context efficiency
+
+- Start with bounded lexical search and range reads. Compare symbol retrieval with that baseline. Evaluate Blood's `pkg/tree_sitter` only after validating the target grammars and scanners. Compare `pkg/diff` on shared single-file edit semantics and `pkg/git` on read-only repository queries.
+- Use a checklist for small edits and a dependency graph for complex work. Check tool availability, prerequisites, ordering and remaining resources. Reserve enough budget for final verification. Track model calls, tokens, attempts, writes, repairs, elapsed time and cost separately.
+- Remove repeated output before summarizing. Keep original requirements, recent interactions, unresolved actions and evidence references available. Refresh source before editing. Revalidate project facts before reuse. Test proposed policy changes against past failures, successful controls and held-out tasks before human approval.
+
+- [ ] **M4 acceptance:** Demonstrate improved independently graded success or lower cost per successful change within the predeclared quality margin. Report results by model and task type, including retrieval misses, false pauses and regressions.
+
+### M5 — Validate concurrency before extending access
+
+- Run independent verification jobs in isolated environments first. Enable parallel reads only with explicit independence and a consistent snapshot. Serialize conflicting writes and Git mutations. Correlate results by execution identity and return them in deterministic conversation order.
+- Record invocation and return order, client, resource, outcome and uncertain calls. Check concurrent histories for linearizability and model progress under stated fairness assumptions. Exercise cancellation, timeouts, partial writes, out-of-order results and recovery. A legal sequential explanation cannot guarantee exactly-once external effects.
+- Evaluate optional read-only explorers, additional candidate generation and MCP/IDE adapters separately. Keep a single writer. Validate each adapter's input and route every effect through the same controller and approval policy.
+
+- [ ] **M5 acceptance:** Replay recorded histories and known invalid controls. Demonstrate interruption recovery without duplicate effects on the fixtures, consistent results under reordering, and equivalent permissions across entry points. Report inconclusive histories separately.
+
+## Evidence to keep
+
+| Artifact | Contents and use |
+|---|---|
+| Private journal | Ordered events, execution identities, candidate revisions, authorization, observations and usage. Store outside the editable project. Exclude secrets and minimize retained content. |
+| Portable regression case | Versioned semantics, necessary input facts, first disagreement and a nearby control. Replay against the native implementation. Keep raw prompts, paths, arguments and outputs private. |
+| Verification manifest | Source, binary, compiler, checker and model revisions; exact commands; exploration limits, counts, seeds, mutation results, assumptions, holes, axioms and exclusions. Generate it from the runs. |
+| Change receipt | Base revision, patch and candidate digests, obligations, approvals, test identities and outcomes, independent review, unresolved items and acceptance decision. The verification pipeline issues it. |
+
+When two histories share an export but require different decisions, save the pair, identify the missing fact and report insufficient evidence. Version the format before extending `dispatch-v1` to completion, caching or recovery. Preserve failure identity during shrinking and test that a second implementation can replay the result.
+
+Report Blood's `Proved` with its finite model or history scope. Preserve `Bounded`, `Sampled`, `Violated` and `Unknown` separately. Report AnTT admission, Rattle compiler obligations, native comparisons and behavioral test outcomes independently. None establishes whole-agent correctness.
+
+## How to decide whether a change helps
+
+Use identical protections in all coding comparisons. Compare ordinary checks with Rattle implementing the same policy, then isolate completion checks, regression testing, repair, context selection, review, planning and concurrency. Measure Blood separately through added detection, reproducible counterexamples and CI cost. Keep the weakened REPL comparison confined to historical control research.
+
+**Planning targets relative to M0** (hypotheses to test):
+
+| Measure | Initial target |
+|---|---:|
+| Independently accepted changes per attempted task | +3–5 percentage points |
+| Total tokens per attempt, including review and repair | 5–15% fewer |
+| Total cost of all attempts divided by independently accepted changes | 10–20% lower |
+| Median end-to-end time | 5–10% lower; also report p95 |
+| Unsupported acceptance on modeled negative fixtures | 0 |
+| Applicable critical mutations detected for the intended reason | 100% |
+
+Report paired task-level differences and confidence intervals, repetitions, timeouts, missing data, approval time and regressions. Separate first-attempt success from success after repair. Keep execution integrity and coding quality as separate results. Publish unfavorable outcomes and apply the stopping rule registered before the run.
