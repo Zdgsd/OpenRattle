@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import re
+import socket
 import stat
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -128,28 +129,47 @@ def read_stream(response, preview):
         require(finish in (None, 'tool_calls', 'stop'), 'unfinished model response')
 
 
-def post(endpoint, path, authorization, payload, preview=None):
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    require(len(body) <= 2 * 1024 * 1024, "conversation limit reached; use /clear to start fresh")
-    cls = http.client.HTTPSConnection if endpoint.scheme == "https" else http.client.HTTPConnection
-    conn = cls(endpoint.hostname, endpoint.port, timeout=60)
-    headers = {"Content-Type": "application/json", "User-Agent": "OpenRattle/0.1"}
-    if authorization:
-        headers["Authorization"] = authorization
-    try:
-        conn.request("POST", path, body, headers)
-        response = conn.getresponse()
-        if response.status != 200:
-            raise ValueError(f"model endpoint returned HTTP {response.status}")
-        if payload.get('stream'):
-            return read_stream(response, preview)
-        raw = response.read(524289)
-        require(len(raw) <= 524288, "model response exceeds 512 KiB")
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
-    except (http.client.HTTPException, OSError) as exc:
-        raise ValueError("model connection failed; check the endpoint and model") from exc
-    finally:
-        conn.close()
+class Transport:
+    """One foreground generation at a time. Shutdown wakes a blocked socket read."""
+    active: socket.socket | None = None
+    cancelled = False
+
+    def cancel(self):
+        self.cancelled = True
+        sock = self.active
+        if sock:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # The worker has already closed the socket.
+
+    def post(self, endpoint, path, authorization, payload, preview=None):
+        self.cancelled = False
+        body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        require(len(body) <= 2 * 1024 * 1024, 'conversation limit reached; use /clear to start fresh')
+        cls = http.client.HTTPSConnection if endpoint.scheme == 'https' else http.client.HTTPConnection
+        conn = cls(endpoint.hostname, endpoint.port, timeout=60)
+        headers = {'Content-Type': 'application/json', 'User-Agent': 'OpenRattle/0.1'}
+        if authorization:
+            headers['Authorization'] = authorization
+        try:
+            conn.connect()
+            self.active = conn.sock
+            require(not self.cancelled, 'model request interrupted')
+            conn.request('POST', path, body, headers)
+            with conn.getresponse() as response:
+                if response.status != 200:
+                    raise ValueError(f'model endpoint returned HTTP {response.status}')
+                if payload.get('stream'):
+                    return read_stream(response, preview)
+                raw = response.read(524289)
+                require(len(raw) <= 524288, 'model response exceeds 512 KiB')
+                return json.loads(raw.decode('utf-8'), object_pairs_hook=unique_fields)
+        except (http.client.HTTPException, OSError) as exc:
+            raise ValueError('model connection failed; check the endpoint and model') from exc
+        finally:
+            self.active = None
+            conn.close()
 
 
 def envelope(text, calls, usage=None):
@@ -194,7 +214,7 @@ def responses_reply(obj):
     return envelope("\n".join(text), calls, obj.get("usage"))
 
 
-class Provider:
+class Provider(Transport):
     def __init__(self, url, model, key, stream=False):
         parsed = urlsplit(url)
         if (not parsed.hostname or parsed.username is not None or parsed.password is not None
@@ -218,9 +238,9 @@ class Provider:
             payload = {"model": self.model, "instructions": messages[0]["content"], "stream": False,
                        "store": False, "input": list(responses_input(messages[1:])),
                        "tools": [{"type": "function", **t["function"]} for t in TOOLS]}
-            return responses_reply(post(self.endpoint, self.path, self.authorization, payload))
-        return post(self.endpoint, self.path, self.authorization,
-                    {"model": self.model, "messages": messages, "tools": TOOLS, "stream": self.stream}, preview)
+            return responses_reply(self.post(self.endpoint, self.path, self.authorization, payload))
+        return self.post(self.endpoint, self.path, self.authorization,
+                         {"model": self.model, "messages": messages, "tools": TOOLS, "stream": self.stream}, preview)
 
 
 FORMAT = """You supply the next step for OpenRattle. Reply with exactly one JSON object, no Markdown.
@@ -247,7 +267,7 @@ def astra_reply(text):
     return envelope("", calls)
 
 
-class Astra:
+class Astra(Transport):
     """Use the local OpenCode v2 stateless model API. No session, provider key or external executor."""
     model = "gpt-6.3-astra"
     host = "Xingchi via local OpenCode"
@@ -280,7 +300,7 @@ class Astra:
         request = {"tools": SCHEMAS, "transcript": messages[1:]}
         prompt = messages[0]["content"] + "\n" + FORMAT + "\n" + json.dumps(request, ensure_ascii=False)
         model = {"providerID": "xingchiapi", "id": self.model, "variant": "low"}
-        result = post(self.endpoint, "/api/experimental/generate/text", self.authorization,
-                      {"model": model, "prompt": prompt})
+        result = self.post(self.endpoint, "/api/experimental/generate/text", self.authorization,
+                           {"model": model, "prompt": prompt})
         require(isinstance(result, dict) and isinstance(result.get("data"), dict), "invalid generation result")
         return astra_reply(result["data"].get("text"))

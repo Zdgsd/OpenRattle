@@ -215,6 +215,10 @@ class Screen:
             self.win.timeout(-1)
             self.preview = self.activity = ''
             self.top = None
+            if not future.done() and hasattr(provider, 'cancel'):
+                provider.cancel()
+            if future.done():
+                self.pending = None
 
     def put(self, y, x, text, style=None, limit=None):
         room = self.cols - x - 1
@@ -343,7 +347,7 @@ class Screen:
         row(f'{len(session.state.notes)} notes · {len(session.state.skills)} skills', self.muted)
 
     def home(self, y, bottom):
-        if y >= 6:
+        if y >= 5:
             start = (self.cols - 44) // 2
             for n, (left, right) in enumerate(WORDMARK):
                 self.put(y - 4 + n, start, left, self.normal | curses.A_BOLD)
@@ -351,7 +355,7 @@ class Screen:
         if self.form:
             hints = [self.form[2]]
         elif self.tour:
-            hints = ['Send any request to review a greeting change.', 'Scripted replies · temporary files · no network']
+            hints = ['Send a request to review a greeting edit.', 'Scripted replies · temporary files · no network']
         else:
             hints = ['Visible files, notes and results may reach the model.', 'Use a disposable project. Edits and tests require review.']
         for n, hint in enumerate(hints):
@@ -446,7 +450,7 @@ class Screen:
         if not (home or review or busy or choices) and edge >= 78:
             keys = 'Ctrl-P commands   Tab models   Ctrl-B sidebar   Ctrl-Y details   Ctrl-D exit'
         if self.tour and not (review or busy or choices or self.form):
-            keys = 'Ctrl-P commands   /changes diff   /undo revert   Ctrl-D exit'
+            keys = 'Ctrl-P commands   /undo revert   Ctrl-D exit'
         if width(keys) > self.cols - 4:
             keys = keys.replace('   ', '  ').replace('Ctrl-O newline  ', '').replace('Ctrl-Y details  ', '')
             if home and not (self.form or choices or self.tour):

@@ -5,6 +5,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import zipapp
@@ -12,6 +13,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = ROOT.parent / "rattle-fork"
+sys.path.insert(0, str(ROOT))
+from install import APP  # noqa: E402
 
 
 def copy(src, target):
@@ -26,12 +29,9 @@ def notices(source, out):
 
 
 def stage(folder):
-    for name in ("LICENSE", "openrattle", "docs/WORKSPACE.md", "benchmark/__init__.py", "benchmark/replay.py",
-                 "benchmark/replay_checks.py", "benchmark/proof/Lib.antt", "benchmark/proof/antt-project.json"):
+    for name in APP:
         copy(ROOT / name, folder / name)
     (folder / "openrattle").chmod(0o755)
-    for file in (ROOT / "openrattle_cli").glob("*.py"):
-        copy(file, folder / file.relative_to(ROOT))
     for src, name in [(ROOT / "bazel-bin/gate", "gate"),
                       (UPSTREAM / "antt/target/release/antt", "antt/bin/antt")]:
         target = folder / "runtime" / name

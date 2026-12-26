@@ -17,7 +17,11 @@ BAZEL = 'https://releases.bazel.build/9.3.1/release/bazel-9.3.1-linux-x86_64'
 COMPILER = ('https://github.com/rattle-foundation/rattle/releases/download/'
             'v0.1.0-preview.2/rattle-x86_64-linux.tar.xz')
 APP = ('LICENSE', 'openrattle', 'docs/WORKSPACE.md', 'benchmark/__init__.py', 'benchmark/replay.py',
-       'benchmark/replay_checks.py', 'benchmark/proof/Lib.antt', 'benchmark/proof/antt-project.json')
+       'benchmark/replay_checks.py', 'benchmark/proof/Lib.antt', 'benchmark/proof/antt-project.json',
+       'openrattle_cli/__init__.py', 'openrattle_cli/demo.py', 'openrattle_cli/policy.py',
+       'openrattle_cli/provider.py', 'openrattle_cli/render.py', 'openrattle_cli/runner.py',
+       'openrattle_cli/session.py', 'openrattle_cli/state.py', 'openrattle_cli/terminal.py',
+       'openrattle_cli/tui.py', 'openrattle_cli/workspace.py')
 
 
 def digest(path):
@@ -77,7 +81,7 @@ def source_install(stage, local):
             raise ValueError('Missing bazel-bin/gate. Run install.py without --from-build to build it.')
         (stage / 'bazel-bin').mkdir()
         shutil.copyfile(gate, stage / 'bazel-bin/gate')
-    for name in (*APP, *(p.relative_to(ROOT) for p in (ROOT / 'openrattle_cli').glob('*.py'))):
+    for name in APP:
         (stage / name).parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(ROOT / name, stage / name)
     sums = ''.join(f'{digest(f)}  {f.relative_to(stage)}\n' for f in sorted(stage.rglob('*')) if f.is_file())
