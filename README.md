@@ -51,7 +51,9 @@ Interactive turns have **no total tool count cap by default**. Use `--budget 24`
 
 To keep edits off the project until review, use **`/stage-python TASK`**. Inspect `/candidate` even after a restart, then run `/review-python /absolute/path/to/checks.json` with your own checks. A separate approval applies the combined diff. [Example, limits and rollback](docs/WORKSPACE.md#stage-and-review-python-changes).
 
-For a project with one failing `unittest` and at least one pass, try **`/repair-python TASK`**. It reproduces the failure before inference, then allows a staged fix and up to two repairs within the same tool budget. [Repair workflow](docs/WORKSPACE.md#repair-a-failing-python-test).
+For a project with one failing `unittest` and at least one pass, try **`/repair-python TASK`**. It reproduces the failure before inference, then allows a staged fix and up to two repairs within the same tool budget. After a restart, inspect `/candidate` and use **`/retry-repair TASK`** to review a saved partial fix and start a fresh request. [Repair workflow](docs/WORKSPACE.md#repair-a-failing-python-test).
+
+On a fresh build, `--read-pages` lets the model request specific lines of visible text files. A full read is still required before editing an existing file. The [scripted input counts](benchmark/README.md#m4-scripted-range-read-control) show why this option is off by default.
 
 - `/tools` lists the workspace tools. `/status` reports output tokens per second of provider time when usage is available.
 - On this branch, `/journal` shows the latest request and its recorded decisions. After an interrupted operation, [inspect the files and use `/recover`](docs/WORKSPACE.md#execution-journal-and-recovery) before continuing.

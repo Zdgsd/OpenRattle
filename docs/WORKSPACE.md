@@ -61,12 +61,18 @@ Start with a request such as `Read greeting.py, change the welcome text, and run
 | Tool | What happens |
 |---|---|
 | `list` | List a visible directory (`.` for the root), up to 256 entries. |
-| `read` | Read a single UTF-8 text file up to 64 KiB. |
+| `read` | Read a single UTF-8 text file up to 64 KiB. With `--read-pages`, the model can [request a line range](#reading-by-line). |
 | `search` | Find literal text under a directory, up to 512 entries and 32 matching lines. Skips binary and oversized files. An edit still needs a full read of the existing file. |
 | `edit` | After a read, propose a unique exact replacement. An empty original creates a file in an existing directory or fills a file read as empty. Review the diff. Only typing `yes` in a terminal approves that proposal. |
 | `test` | Request approval to run Python `unittest` discovery in Bubblewrap on a read-only snapshot of visible `.py` files. The reviewed snapshot must still match before execution. |
 
 Declining an edit or test stops the request. Piped input cannot approve either. Ctrl-C interrupts the foreground request; completed edits stay on disk. An edit I/O error stops the batch and clears chat. Check the actual files before retrying, since a write may already have taken effect. `--budget N` or `OPENRATTLE_BUDGET` sets the attempted calls **per request**. Use any positive integer or `unlimited`. With interactive input and output the default is `unlimited`; `--ask`, `--python-change` and pipes default to 24. Each reply can contain up to 64 calls. Multiple batches can continue beyond 64. Every refusal counts. At a finite limit the remaining calls are skipped and the turn stops without another model request. Incomplete turns are omitted from chat history. An uncapped turn can keep incurring provider charges until completion, refusal, pause, failure or interruption. It has no spend limit.
+
+### Reading by line
+
+For a lookup in a longer file, start `./openrattle --read-pages --workspace /path/to/sample` with your usual model options. Try `Search for def normalize, read its next ten lines and explain the return value.` The model can use `read` with `{"path":"sample.py","offset":50,"limit":10}` to see lines 50–59. `/tools` shows whether the extra fields are enabled. Both fields are optional integers. When either is present, `offset` defaults to 1 and `limit` to 100 (maximum 200). Search and read count lines from 1 using LF. The result includes the actual range and total line count.
+
+The agent still loads the entire bounded file locally. It sends only the requested page for that call. The same visibility, UTF-8 and 64 KiB limits apply. Every page costs a tool attempt. A page cannot establish an edit snapshot, even when it spans the file. The model must omit both options to read the whole file before editing. It can still request complete files. This option adds [schema overhead](../benchmark/README.md#m4-scripted-range-read-control) to every direct model request.
 
 ### Python change checks
 
@@ -118,11 +124,20 @@ With a fresh build, put **one failing regression test and at least one passing t
 
 The writer works on a new [private candidate](#stage-and-review-python-changes). The usual test paths are read-only in this mode. The original run, reads, edits, refusals and candidate tests share the same tool budget. For example, launch with `--budget 12` to limit the entire turn to 12 tool attempts. An uncapped turn still permits at most two repairs following the first tested change. Several edits can precede one test. Each test must end its batch so the model can see the result before proposing another change.
 
-On a new, current assertion failure, the controller names the failing checks, the original target, the snapshot and remaining attempts. A repeated failed snapshot, changed count, unavailable result, exhausted repair allowance or insufficient budget to edit, test and request an answer stops the loop. A pass must cover the original test count. The model can also finish early. Check `/status` for the actual decision. If a later attempt lost a partial fix, `/status` can show the earlier diff and outstanding failures for this turn. `/candidate` holds the **latest** reviewed versions. The earlier diff is a session reference only; it cannot be promoted from that display.
+On a new, current assertion failure, the controller names the failing checks, the original target, the snapshot and remaining attempts. A repeated failed snapshot, changed count, unavailable result, exhausted repair allowance or insufficient budget to edit, test and request an answer stops the loop. A pass must cover the original test count. The model can also finish early. Check `/status` for the actual decision. If a later attempt lost a partial fix, `/status` can show the earlier diff and outstanding failures for this turn. `/candidate` shows the **latest** reviewed versions first and can also show a saved partial fix. Neither display grants acceptance.
 
 After a pass, further edits stop the request. A repeat test on the unchanged candidate needs fresh approval and uses a remaining check within the four-run limit (original, solve and two follow-ups). A failed, declined or incomplete recheck invalidates the earlier pass.
 
 This feedback uses the names and counts reported by the project. They can be misleading; equal counts alone cannot establish test identity. Finish with `/review-python` using a separate plan that checks the original target, previously working cases and additional examples. Keep those inputs out of the request and project. No repair automatically grants acceptance or restarts an interrupted request.
+
+### Retry a saved partial fix
+
+When the original test stops appearing among the reported failures, OpenRattle keeps the reviewed version with the fewest remaining failures, preferring the first on ties. This is a heuristic based on untrusted public output. The saved version still failed a test. It shares `candidate.json` and its 512 KiB limit with the latest changes. Only differing file text needs an extra copy. A new edit that would exceed the limit is refused. `/discard-candidate` removes both versions after confirmation. Keep this file private. Older builds cannot read the new `candidate-v2` checkpoints; current builds still open `candidate-v1`.
+
+1. Reopen the original workspace and run `/candidate`. If `/journal` reports an unresolved effect, inspect it and use `/recover` first. Recovery only records which checkpoint was observed.
+2. Run `/retry-repair Fix the upper bound in bounds.py` using the **exact original task**. This starts a new request with the current session's tool budget. It needs the original project snapshot, test recipe and retained history of the failed check and latest stage. Missing history, a successful test exit in either stage, readiness or an earlier project write prevents reuse.
+3. Review the original test run. If it qualifies, inspect the latest diff and saved partial diff. Approving the restore replaces the latest **private** candidate. Declining leaves it intact. Project files stay unchanged. The next test of the restored version needs its own approval. Declining that test leaves the restored version in place for inspection. No previous grade, permit or answer carries over.
+4. Those three steps consume three tool attempts. The restored version counts as the first proposal. A fresh qualifying failure allows up to two further repairs in this request, subject to remaining budget. Only the new request and its fresh public results go into the repair prompt, along with the usual system instructions and project notes. The model can read the restored files. A new `CandidateReady` still requires a separate `/review-python` review for acceptance.
 
 ### Execution journal and recovery
 
@@ -152,6 +167,7 @@ The Python workspace checks names relative to the project root. It cannot recogn
 | `/python-change TASK` | Request reviewed `.py` edits followed by a test run. See [Python change checks](#python-change-checks). |
 | `/stage-python TASK` · `/candidate` | Stage privately or show the saved diff and its eligibility. [Staging guide](#stage-and-review-python-changes). |
 | `/repair-python TASK` | [Reproduce one failure](#repair-a-failing-python-test) and allow up to two targeted repairs on a new private candidate. |
+| `/retry-repair TASK` | [Review a saved partial fix](#retry-a-saved-partial-fix) and recheck it in a fresh repair request. |
 | `/review-python /absolute/path` | Run developer-supplied checks and separately review the whole diff for promotion. |
 | `/rollback-candidate` · `/discard-candidate` | Review restoring promoted files or removing the private checkpoint. |
 | `/journal` · `/recover` | Inspect the latest request or acknowledge an unknown outcome in the original project. [Recovery procedure](#execution-journal-and-recovery). |

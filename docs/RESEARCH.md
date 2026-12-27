@@ -289,3 +289,33 @@ uv run --offline --no-project --isolated --with tokenizers==0.22.1 --with jinja2
 The proof-enabled library and both unproved binaries built. The resulting gate SHA-256 was `488eef517a8ca2cfb542eff98dd1d74f7985af6749dda9360e38261a2955b14e`. With the [temporary compiler action procedure](#python-change-evidence), the unchanged `contracts` and `theorem` actions exited 0. In separate body-only mutations, raising the two-repair limit to three, dropping freshness or dropping room each gave `contracts` exit 0 and `theorem` exit 1 at `tool_loop-may_repair-returns`. Dropping each of the four promotion inputs in turn gave the same exits at `tool_loop-may_promote-returns`. These checks cover the predicates only. AnTT admitted 17 core and 244 separate replay declarations with zero holes or rejections; both invalid controls exited 1. Native replay matched 234 examples. The AnTT files and `proved = false` are unchanged.
 
 The workspace suite passed 134 tests at 93% statement coverage (repair 94%); the benchmark suite passed 80 at 82% (repair evaluator 88%). Ruff passed and Pyright reported zero errors or warnings. Both demos ended `Final banner: Welcome, Jo!`. All 453 package digests matched. In a disposable extraction with the trusted Bubblewrap binary added, a scripted loopback provider and pseudo-terminal reproduced the clamp regression, repaired it, read the file and requested a fresh confirmation. Six approvals and nine replies yielded `CandidateReady` with the project unchanged. A restart, separate grading and promotion approvals yielded `Accepted`, `/journal` replayed, and `--check` exited 0. A second restart and approved rollback restored the original bytes. No further model requests occurred during review or rollback. This local test leaves the installed preview unchanged.
+
+### Repair restarts and range reads
+
+**December 27, 2026.** The [Qwen4 35B confirmation series](../benchmark/REPAIR.md#m31-results) ran at `9bb1340`. These later features have scripted and sandbox coverage only. The [workspace instructions](WORKSPACE.md#retry-a-saved-partial-fix) describe the new approval boundary.
+
+| Control | Failure observed | Result after change |
+|---|---|---|
+| [Restore a tested partial](../tests/test_repair.py) | At `834e0af` the earlier bytes were missing (`KeyError: 'partial'`) and the command was unavailable. | `c25ec4a` passed 19 repair tests and terminal completion. A stale base, changed checkpoint, wrong objective, changed recipe or missing failure blocks reuse. |
+| Decline or interrupt a restore | At `796fe25` a declined retest and an interruption after replacement lost the ability to retry. The earlier diff was also absent from `/candidate`. | `08acc6b` passed 21 repair tests. An earlier failed test ID can identify the partial again. The two-file Bubblewrap case selected the better of two partials, repaired both obligations after restart, replayed a fresh promotion and rolled back. |
+| [Read a range](../tests/test_agent.py) | `925f230` rejected valid offsets and lacked `read_lines`. At `49071da` a direct invalid range reached the file loader. | `b232836` passed 56 agent tests. Pages use the existing file boundary and cannot supply an edit snapshot. Different limits on the same output did not trigger a false pause; four identical pages paused. |
+| [Provider opt-in](../tests/test_providers.py) | `081a5d2` advertised the larger schema to ordinary sessions. | At `e13c8c0` eight provider tests passed. Loopback Chat checked both CLI modes. Messages and Responses fixtures included the optional fields. The default direct schemas matched `9bb1340` byte for byte. [Input counts and reproduction](../benchmark/README.md#m4-scripted-range-read-control). |
+
+Use `e7f452029d977d8853154f92959b1fb309e562e7` for the final sources. Use the [same toolchain and verification commands](#bounded-repair-verification), including the [workspace paths](#december-27-workspace-and-benchmark-controls), trusted `OPENRATTLE_TEST_BWRAP`, Blood environment and a fresh private directory `$d`. The focused checks also used:
+
+```sh
+python3 -B -m unittest discover -s tests -p test_tui.py -k complete_staged
+python3 -B -m unittest discover -s tests -p test_agent.py
+python3 -B -m unittest discover -s tests -p test_providers.py
+python3 -B -m unittest discover -s tests -p test_candidate.py
+python3 -B -m unittest discover -s tests -p test_journal.py
+python3 -B -m unittest benchmark.test_skill_tokens benchmark.test_create_and_verify
+python3 -B -m benchmark.repair_eval --bwrap "$OPENRATTLE_TEST_BWRAP" --out "$d/current-controls"
+python3 -B -m benchmark.repair_eval --bwrap "$OPENRATTLE_TEST_BWRAP" --regrade "$d/current-controls"
+```
+
+The workspace suite at `b232836` passed 147 tests at 93% statement coverage. `e7f4520` shared the offline token counter without changing the workspace. The benchmark suite passed 82 tests at 82% coverage, including Blood VM. An initial native Blood invocation skipped four tests without the Bubblewrap variable. All four passed with it set. Both scripted repair arms recovered 6/6; regrading matched. Ruff passed; Pyright reported zero errors and warnings.
+
+The Rattle targets built and all 18 native tests passed. AnTT admitted 17 core and 244 separate replay declarations with zero rejections and zero holes. The type-error and hole controls each exited 1. Runtime replay matched 234 examples. No Rattle contract or AnTT specification changed. The new Python decisions, persistence, read handling and host operations remain outside those checks. The package still declares `proved = false`.
+
+Both demos ended `Final banner: Welcome, Jo!`. A local archive built with the updated workspace guide had SHA-256 `fb3345e3a61898a7d44e9ee62ef51d1e7757b12818b9c344329e9a64fdb5c425`. All 453 internal digests matched. In a private extraction with trusted Bubblewrap added, a pseudo-terminal and scripted loopback provider lost a clamp fix. A restart, reviewed restore, page read, full read, edit and test gave `CandidateReady` with the original project intact. On subsequent restarts independent checks and approval gave `Accepted`, replay and `--check` passed, and rollback restored the original bytes. The two private sentinel values were absent from all 12 provider requests. No install or release was performed.

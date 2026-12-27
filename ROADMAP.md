@@ -111,11 +111,13 @@ Build coding-agent features on top of the policy and execution boundary:
 
 - [ ] Workspace discovery and repository status.
 - [x] File listing, bounded file reads and literal text search.
+- [x] [Optional line ranges](docs/WORKSPACE.md#reading-by-line) on the existing read tool. [Scripted token counts](benchmark/README.md#m4-scripted-range-read-control) include the schema overhead. Independently graded M4 outcomes remain open.
 - [x] Structured single-file replacement with exact matching and reviewed application.
 - [x] Diff preview before approval.
 - [x] [Report Python change readiness separately from a model answer](docs/WORKSPACE.md#python-change-checks). Require current local evidence and invalidate it on a later edit or unsuccessful retry. Retained complete Python change decisions can be replayed offline.
 - [x] [Review a staged Python diff against separate function checks](docs/WORKSPACE.md#stage-and-review-python-changes). Require fresh human approval for promotion and rollback. Acceptance covers only the reviewed examples.
 - [x] [Reproduce a failing Python test and allow two attempts to repair a tested change](docs/WORKSPACE.md#repair-a-failing-python-test). Public failure feedback stays separate from developer grading. Broader project workflows remain open.
+- [x] [Reopen a partial repair](docs/WORKSPACE.md#retry-a-saved-partial-fix) in a fresh, approved request. The saved version and its failed test must still be available. Full session restoration remains open.
 - [ ] Atomic writes, backup or rollback behavior, and conflict detection.
 - [ ] Explicit test/build command execution.
 - [ ] Git diff and status summaries.

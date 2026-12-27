@@ -173,6 +173,24 @@ uv run --no-project --isolated --with tokenizers==0.22.1 --with jinja2==3.1.6 \
 
 Before adding ranges, freeze one literal search, one read and one final answer per file. Use [the same script](read_tokens.py) on 8, 100 and 1,000 LF-terminated lines with a two-line function in the middle. Require the exact search location and source. Use the above pinned tokenizer and template offline. Count all three inputs including schemas and growing history, separately by size. Compare the current whole-file tool, the expanded tool with a whole-file call and the expanded tool with a two-line call. Keep the existing four-input edit control to show added overhead when no ranges are used. No model, output-token estimate or claim about independent success.
 
+**December 27, 2026.** With the [protocol and original tools at `925f230`](https://github.com/Zdgsd/OpenRattle/blob/925f230/benchmark/read_tokens.py) the three totals were 2,496, 3,318 and 13,216. `e7f4520` reproduced them with the default schemas and compared both uses of `--read-pages`:
+
+| File length | Default whole file | Pages enabled, whole file | Pages enabled, two lines | Two lines vs default |
+|---|---:|---:|---:|---:|
+| 8 | 2,496 | 2,739 | 2,731 | +9.42% |
+| 100 | 3,318 | 3,561 | 2,738 | −17.48% |
+| 1,000 | 13,216 | 13,459 | 2,744 | −79.24% |
+
+The expanded schema added 81 input tokens per request on this template. The four-request stock edit control went from 3,442 to 3,766 when the larger schema was always present at `6cd2cdb`. Opt-in restored the original default. The lookup script knows the function takes two lines. A real model might need several reads, miss the function or need the full file before editing. This control measures only the inputs of those scripted lookups. It does not meet the [M4 acceptance criterion](../docs/DEVELOPMENT-PLAN.md#m4--improve-retrieval-planning-and-context-efficiency).
+
+Use `//:gate` and the [same pinned files](#ponytail-input-cost) in `$d`:
+
+```sh
+python3 -B -m unittest benchmark.test_skill_tokens -v
+uv run --offline --no-project --isolated --with tokenizers==0.22.1 --with jinja2==3.1.6 \
+  python -B -m benchmark.read_tokens "$d/tokenizer.json" "$d/template.jinja"
+```
+
 ## What the pilot measured
 
 | Outcome | Conventional | Controlled |
