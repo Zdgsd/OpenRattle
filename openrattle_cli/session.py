@@ -4,6 +4,7 @@ import re
 import time
 from pathlib import Path
 
+from . import parallel
 from .evidence import ChangeEvidence
 from .policy import LABEL
 from .provider import SYSTEM, arguments, function_call, parse_reply
@@ -75,7 +76,7 @@ class ReadContext:
 
 class Session:
     def __init__(self, workspace, provider, budget, *, ponytail=False, read_pages=False, repo_search=None,
-                 reserve_verification=False, compact_context=False):
+                 reserve_verification=False, compact_context=False, parallel_reads=False):
         self.workspace = workspace
         self.policy = workspace.policy
         self.state = self.policy.state
@@ -86,6 +87,7 @@ class Session:
         self.repo_search = repo_search
         self.reserve_verification = reserve_verification
         self.compact_context = compact_context
+        self.parallel_reads = parallel_reads
         self.planned = self.edit_scope = ()
         self.history = []
         self.last = "No requests yet."
@@ -410,15 +412,37 @@ class Session:
             messages.append(reply | {"tool_calls": wire})
             observations = []
             effects = self.edits + self.checks
-            for raw_call, call, verdict in zip(calls, wire, verdicts, strict=True):
+            paths = []
+            if self.parallel_reads and not self.reserve:
+                paths = parallel.independent_paths(self.policy, calls, verdicts)
+            group, texts = [], None
+            if paths:
+                if remaining is not None:
+                    remaining -= len(paths)
+                self.attempts += len(paths)
+                group = [self.workspace.journal.attempt("read", c["id"], c["function"]["arguments"], "run") for c in calls]
+                texts = parallel.read_group(self.workspace, paths, group)
+            for i, (raw_call, call, verdict) in enumerate(zip(calls, wire, verdicts, strict=True)):
                 if verdict == "cut":
                     break
-                if remaining is not None:
-                    remaining -= 1
-                self.attempts += 1
                 fn = call["function"]
-                attempt = self.workspace.journal.attempt(fn["name"], raw_call["id"], fn["arguments"], verdict)
-                if verdict == "run":
+                if paths:
+                    attempt = group[i]
+                else:
+                    if remaining is not None:
+                        remaining -= 1
+                    self.attempts += 1
+                    attempt = self.workspace.journal.attempt(fn["name"], raw_call["id"], fn["arguments"], verdict)
+                if paths:
+                    if texts is None:
+                        result, observation = "Read group unavailable or changed. Request fresh reads separately.", None
+                        self.tell(result)
+                    else:
+                        attempt["events"] = ["read-only"]
+                        result = texts[i]
+                        observation = ("read", {"path": paths[i]}, result)
+                        self.tell(f"Read · {paths[i]}")
+                elif verdict == "run":
                     # A confirmation run spends a remaining check (base, solve, two repairs).
                     if self.repair and self.repair.passed and (fn["name"] == "edit" or (
                             fn["name"] == "test" and self.checks >= 4)):

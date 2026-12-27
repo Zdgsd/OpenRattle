@@ -235,7 +235,7 @@ def workspace_session(args, root, state, provider, verify, screen=None):
     policy = Policy(state, show, verify=verify)
     session = Session(Workspace(root, policy, show, approve), provider, args.budget, ponytail=args.ponytail,
                       read_pages=args.read_pages, repo_search=args.repo_search, reserve_verification=args.reserve_verification,
-                      compact_context=args.compact_context)
+                      compact_context=args.compact_context, parallel_reads=args.parallel_reads)
     risk = "No tool count cap. Provider charges can accumulate. Ctrl-C to interrupt."
     if screen:
         screen.welcome = (f"{provider.model} · {provider.host}", str(root), report(policy))
@@ -313,6 +313,8 @@ def main():
                         help="reserve room for a full read, edit, test and answer on finite Python changes")
     parser.add_argument("--compact-context", action="store_true",
                         help="shorten repeated or pre-edit reads and prompt for a report after passing Python tests")
+    parser.add_argument("--parallel-reads", action="store_true",
+                        help="collect 2–4 independent full-file reads together, rechecking the group before delivery")
     parser.add_argument("--budget", type=tool_budget, default=os.environ.get("OPENRATTLE_BUDGET", argparse.SUPPRESS),
                         help="positive tool count or unlimited (interactive: unlimited; one-shot and pipes: 24)")
     args = parser.parse_args()

@@ -181,7 +181,9 @@ class Workspace:
             return snapshot(parent, name)
 
     def read(self, path):
-        file = self.load(path)
+        return self.remember(path, self.load(path))
+
+    def remember(self, path, file):
         if file is None:
             raise Refused("File does not exist.")
         if len(self.seen) >= 128 and path not in self.seen:

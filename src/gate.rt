@@ -58,6 +58,17 @@ fn main() -> ExitCode {
         let op = fields.next().unwrap_or("");
         let a = fields.next().unwrap_or("");
         let b = fields.next().unwrap_or("");
+        if op == "group" || op == "publish" {
+            let c = bit(fields.next().unwrap_or(""));
+            if fields.next().is_some() { return ExitCode::FAILURE; }
+            let allowed = if op == "group" {
+                tool_loop::may_group(number(a), bit(b), c)
+            } else {
+                tool_loop::may_publish(bit(a), bit(b), c)
+            };
+            if allowed { println!("allow"); } else { println!("deny"); }
+            continue;
+        }
         if op == "reserve" {
             let phase = number(b);
             let action = number(fields.next().unwrap_or(""));

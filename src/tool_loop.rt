@@ -72,6 +72,22 @@ pub fn may_repair(repairs: usize, fresh: bool, room: bool) -> bool
     if repairs >= 2 { false } else { fresh && room }
 }
 
+/// Only small, fully admitted independent reads can share a collection window.
+#[total]
+pub fn may_group(count: usize, independent: bool, admitted: bool) -> bool
+    ensures { result ≡ cond (leb 2 count) (cond (leb count 4) (cond independent admitted false) false) false }
+{
+    count >= 2 && count <= 4 && independent && admitted
+}
+
+/// The caller checks execution identities and rechecks each selected file.
+#[total]
+pub fn may_publish(complete: bool, matched: bool, current: bool) -> bool
+    ensures { result ≡ cond complete (cond matched current false) false }
+{
+    complete && matched && current
+}
+
 /// Budget left after charging this proposal. Phases: edit due, test due,
 /// tested. Actions: other, full Python read, edit, test (both zero-based).
 #[total]

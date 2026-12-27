@@ -581,6 +581,22 @@ class CandidateTests(unittest.TestCase):
                 command(self.session(), "/discard-candidate")
         self.unchanged()
 
+    def test_parallel_reads_use_private_overlay_and_keep_reserved_batches_serial(self):
+        from openrattle_cli import parallel
+
+        self.new.write_text("value = 2\n")
+        read = envelope("", [function_call("a", "read", '{"path":"app.py"}'),
+                             function_call("b", "read", '{"path":"lib.py"}')])
+        for reserved in (True, False):
+            s = self.session(read, EDIT, read, TEST, ANSWER, budget=9, reserve_verification=reserved, parallel_reads=True)
+            with patch.object(parallel, "ordered", wraps=parallel.ordered) as groups, patch.object(runner, "sandbox", return_value=PASS):
+                self.assertEqual(s.stage("change"), "CandidateReady")
+                self.assertEqual(groups.call_count, 0 if reserved else 2)
+                self.assertEqual(s.provider.call_args[0][0][-4]["content"], BASE.replace("0", "1"))
+                self.assertEqual(self.file.read_text(), BASE)
+                self.assertEqual(s.attempts, 6)
+            command(self.session(), "/discard-candidate")
+
     def test_map_and_plan_refresh_dependencies_and_label_scopes_without_granting_reads(self):
         self.new.write_text("def value(): return 1\n")
         self.file.write_text("from lib import value\ndef f(): return value()\ndef g(value): return value\n")

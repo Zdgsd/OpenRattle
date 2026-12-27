@@ -71,6 +71,16 @@ def reserve_check(left, phase, action):
     return f"reserve {min(left, 4)} {p} {a}", "allow" if left >= minimum else "deny"
 
 
+def group_check(size, independent, admitted):
+    allowed = 2 <= size <= 4 and independent and admitted
+    return f"group {size} {int(independent)} {int(admitted)}", "allow" if allowed else "deny"
+
+
+def publish_check(complete, matched, current):
+    allowed = complete and matched and current
+    return f"publish {int(complete)} {int(matched)} {int(current)}", "allow" if allowed else "deny"
+
+
 def guard_checks(state, early):
     # Exercise each real name and the refusal paths even on an empty project.
     n = len(TOOLS)
@@ -82,6 +92,9 @@ def guard_checks(state, early):
         yield execution_check(phase, action, same, live)
     for bits in product((False, True), repeat=3):
         yield evidence_check(*bits)
+        yield publish_check(*bits)
+    for size, independent, admitted in product(range(6), (False, True), (False, True)):
+        yield group_check(size, independent, admitted)
     for bits in product((False, True), repeat=4):
         yield promotion_check(*bits)
     for repairs, fresh, room in product(range(4), (False, True), (False, True)):
@@ -172,6 +185,12 @@ class Policy:
 
     def leaves_room(self, left, phase, action):
         return self.run([reserve_check(left, phase, action)]) == ["allow"]
+
+    def may_group(self, size, independent, admitted):
+        return self.run([group_check(size, independent, admitted)]) == ["allow"]
+
+    def may_publish(self, complete, matched, current):
+        return self.run([publish_check(complete, matched, current)]) == ["allow"]
 
     def batch(self, calls, budget):
         if not 1 <= len(calls) <= MAX_BATCH or not 1 <= budget <= MAX_BATCH:
