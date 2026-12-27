@@ -13,7 +13,7 @@ Usage:
 
 Environment:
     OPENRATTLE_KEY    the model endpoint key (required)
-    OPENRATTLE_MODEL  must be qwythos-35b if set
+    OPENRATTLE_MODEL  must be qwen4-35b if set
     OPENRATTLE_URL    local llama.cpp endpoint (default http://127.0.0.1:8080)
 
 The harness never combines the two arms into one number: every record keeps
@@ -32,10 +32,10 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPL = os.path.join(REPO, "bazel-bin", "repl")
-MODEL = "qwythos-35b"
+MODEL = "qwen4-35b"
 
 
-def check_model(base):
+def check_model(base, alias=MODEL):
     """Catch a stale server alias before launching the REPL. This does not attest weights."""
     match = re.fullmatch(r"http://(127\.0\.0\.1|localhost):([0-9]{1,5})", base)
     if not match or not 0 < int(match[2]) < 65536:
@@ -46,13 +46,16 @@ def check_model(base):
         response = conn.getresponse()
         if response.status != 200:
             raise ValueError("cannot check llama.cpp model metadata")
-        meta = json.loads(response.read(524288))
+        data = response.read(524289)
+        if len(data) > 524288:
+            raise ValueError("llama.cpp metadata exceeds 512 KiB")
+        meta = json.loads(data)
     finally:
         conn.close()
-    if not isinstance(meta, dict) or meta.get("model_alias") != MODEL:
-        raise ValueError(f"expected server alias {MODEL}")
+    if not isinstance(meta, dict) or meta.get("model_alias") != alias:
+        raise ValueError(f"expected server alias {alias}")
     path = meta.get("model_path")
-    if not isinstance(path, str) or not re.search(r"(?:^|[-_.])qwythos[-_]35b(?:$|[-_.])", os.path.basename(path), re.I):
+    if not isinstance(path, str) or not re.fullmatch(r"qwen4[-_]35b(?:[-_.][\w.-]+)?\.gguf", os.path.basename(path), re.I):
         raise ValueError(f"server weights do not identify {MODEL}; verify the model before benchmarking")
     return meta
 

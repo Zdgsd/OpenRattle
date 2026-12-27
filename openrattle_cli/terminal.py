@@ -264,7 +264,7 @@ def main():
                 provider = Astra()
             else:
                 url = args.url or os.environ.get("OPENRATTLE_URL", "http://127.0.0.1:8080")
-                model = args.model or os.environ.get("OPENRATTLE_MODEL", "qwythos-35b")
+                model = args.model or os.environ.get("OPENRATTLE_MODEL", "qwen4-35b")
                 provider = Provider(url, model, os.environ.get("OPENRATTLE_KEY", ""))
             if use_tui:
                 import curses

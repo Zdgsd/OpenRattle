@@ -64,9 +64,10 @@ def scripted(task):
 def probe(task, candidate):
     """Compare returned values on the host. Only the isolated child imports the candidate."""
     inputs, expected = zip(*task.cases)
-    driver = ("import json, unittest, solution\n\nclass Probe(unittest.TestCase):\n"
+    # The fixtures use only Python ints, strings and lists. JSON erases tuple/list differences.
+    driver = ("import unittest, solution\n\nclass Probe(unittest.TestCase):\n"
               "    def test_values(self):\n"
-              f"        print(json.dumps([solution.solve(*a) for a in {inputs!r}]), flush=True)\n")
+              f"        print(repr([solution.solve(*a) for a in {inputs!r}]), flush=True)\n")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "solution.py").write_text(candidate, encoding="utf-8")
@@ -78,4 +79,4 @@ def probe(task, candidate):
     result, _, report = output.partition("\n")
     if code or not re.fullmatch(r"\.\n-+\nRan 1 test in [0-9.]+s\n\nOK\n", report):
         return "probe_error"
-    return "pass" if result == json.dumps(expected) else "mismatch"
+    return "pass" if result == repr(list(expected)) else "mismatch"

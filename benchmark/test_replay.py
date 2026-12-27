@@ -72,7 +72,10 @@ class TraceTest(unittest.TestCase):
         self.assertEqual(short.witness.reason, "duplicate")
         self.assertEqual((short.later_tokens, long.later_tokens), (3, 6))
         self.assertEqual(short.witness.budget_range(), {"min": 2, "max": None})
-        self.assertEqual(short.witness.contrast().steps[-1].key, 2)
+        contrast = short.witness.contrast()
+        if contrast is None:
+            self.fail("missing duplicate-ID contrast")
+        self.assertEqual(contrast.steps[-1].key, 2)
         self.assertEqual(antt_source([short.witness]), antt_source([long.witness]))
 
     def test_only_pending_registered_calls_block_reuse(self):
@@ -107,6 +110,8 @@ class TraceTest(unittest.TestCase):
                 row = replay(raw, "conventional", 1)
                 self.assertEqual(row.witness.reason, "cut")
                 fixed = row.witness.contrast()
+                if fixed is None:
+                    self.fail("missing budget contrast")
                 self.assertEqual((fixed.budget, fixed.steps[-1].key), (2, 2))
 
     def test_empty_id_precedes_lookup(self):

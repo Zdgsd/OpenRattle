@@ -110,14 +110,13 @@ class ModelTests(unittest.TestCase):
 
     def test_cli_refuses_incomplete_pin_and_digest_before_inference(self):
         folder = self.weights.parent
-        pin = folder / "pin.json"
-        pin.write_text(json.dumps(self.pin | {"sha256": "0" * 64}))
         out = folder / "series"
-        for flags in [[], ["--pin", str(pin), "--weights", str(self.weights), "--skill", "unused"]]:
+        for flags in [[], ["--weights", str(self.weights), "--draft", str(folder / "draft.gguf"), "--skill", "unused"]]:
             with patch("sys.argv", ["calibrate", "--out", str(out), "--live", *flags]), \
                     patch.object(bench, "check_model", return_value=self.props), \
-                    patch.object(bench, "post") as post, redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    patch.object(bench, "post") as post, redirect_stderr(io.StringIO()) as log, self.assertRaises(SystemExit):
                 bench.main()
+            self.assertIn("digest" if flags else "requires", log.getvalue())
             post.assert_not_called()
             self.assertFalse(out.exists())
 
@@ -131,13 +130,15 @@ class AccountingTests(unittest.TestCase):
                             good | {"total_tokens": 8}, good | {"prompt_tokens_details": "invalid"},
                             good | {"prompt_tokens_details": {"cached_tokens": 10}}]:
             self.assertIsNone(bench.usage(observation))
-        rows = [{"arm": "stock", "passed": True, "tokens": 30},
-                {"arm": "stock", "passed": False, "tokens": 10},
-                {"arm": "compact", "passed": False, "tokens": 12}]
+        def row(arm, passed, tokens):
+            return {"arm": arm, "passed": passed, "tokens": tokens, "seconds": 1, "provider_seconds": 1,
+                    "usage": [{"input": tokens - 1, "output": 1, "cached": 0}]}
+
+        rows = [row("stock", True, 30), row("stock", False, 10), row("compact", False, 12)]
         report = bench.summarize(rows)
         self.assertEqual(report["stock"]["tokens_per_pass"], 40)
         self.assertIsNone(report["compact"]["tokens_per_pass"])
-        rows.append({"arm": "compact", "passed": True, "tokens": 18})
+        rows.append(row("compact", True, 18))
         self.assertEqual(bench.summarize(rows)["compact"]["savings_pct_vs_stock"], 25)
         rows[1]["tokens"] = None
         self.assertIsNone(bench.summarize(rows)["stock"]["tokens_per_pass"])
@@ -259,7 +260,7 @@ class GradingTests(unittest.TestCase):
     def test_three_arm_accounting_with_a_local_stub_and_a_partial_response(self):
         # All messages are scripted; exercise live accounting without contacting any server.
         model = Mock()
-        model.record = {"model": "qwen4-35b", "revision": "a" * 40, "sha256": "b" * 64}
+        model.record = json.loads(bench.PIN.read_bytes()) | {"server_alias": "qwen4-35b", "build": "fixture"}
         task = bench.TASKS[0]
         script = None
 
