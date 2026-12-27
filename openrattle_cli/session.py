@@ -52,7 +52,12 @@ class Session:
     def status(self):
         if not self.decision:
             return self.last
-        if self.decision[0] in ("CandidateReady", "VerificationFailed"):
+        journal = self.workspace.journal
+        if journal.failed:
+            self.decision = ("Blocked", "journal unavailable; restart OpenRattle")
+        elif journal.pending:
+            self.decision = ("Blocked", "unknown outcome; use /recover")
+        elif self.decision[0] in ("CandidateReady", "VerificationFailed"):
             self.decision = self.evidence.assess(self.workspace)
         verdict, reason = self.decision
         return f"{self.last}\nPython change · {verdict} · {reason}"
@@ -61,13 +66,14 @@ class Session:
         self.history.clear()
         self.workspace.seen.clear()
 
-    def tool(self, fn):
+    def tool(self, fn, attempt):
         name = fn["name"]
         if name == "test":
             self.evidence.testing()
         try:
             args = arguments(fn)
         except (ValueError, RecursionError):
+            attempt["events"] = ["invalid"]
             return "Invalid arguments. Follow the tool schema.", None
         try:
             if name == "test":
@@ -94,15 +100,20 @@ class Session:
             else:
                 raise Refused("Unknown tool.")
             self.tell(f"{name.capitalize()} · {path}")
+            attempt["events"] = ["read-only"]
             # The streak comparison uses the previous round only. A changed
             # result resets it. Results also enter the in-memory chat history.
             return text, (name, path, args.get("text"), text)
         except Declined:
             raise
         except Refused as exc:
+            if attempt["events"] == ["run"]:
+                attempt["events"] = ["refused"]
             self.tell(f"{name}: {exc}")
             return str(exc), None
         except OSError as exc:
+            if attempt["events"] == ["run"]:
+                attempt["events"] = ["refused"]
             if name == "edit":
                 raise UnknownEdit from exc
             self.tell(f"{name}: file or isolation operation failed.")
@@ -137,8 +148,6 @@ class Session:
             result = self._turn(prompt)
             if result == "answered" and (python_change or self.evidence.reviewed):
                 self.decision = self.evidence.assess(self.workspace)
-                if self.decision[0] == "CandidateReady":
-                    self.state.learn("edit-test", self.tell)
             elif python_change:
                 self.decision = ("Blocked", result)
             outcome = result
@@ -169,6 +178,8 @@ class Session:
             known = self.complete_usage and self.requests
             journal.end(outcome, self.decision, self.tokens if known else None,
                         self.output_tokens if known and self.complete_output else None)
+            if self.decision and self.decision[0] == "CandidateReady":
+                self.state.learn("edit-test", self.tell)
 
     def _turn(self, prompt):
         self.workspace.stale.clear()
@@ -232,10 +243,10 @@ class Session:
                     remaining -= 1
                 self.attempts += 1
                 fn = call["function"]
-                self.workspace.journal.attempt(fn["name"], raw_call["id"], fn["arguments"], verdict)
+                attempt = self.workspace.journal.attempt(fn["name"], raw_call["id"], fn["arguments"], verdict)
                 if verdict == "run":
                     try:
-                        result, observation = self.tool(fn)
+                        result, observation = self.tool(fn, attempt)
                     except Declined as exc:
                         self.tell(exc)
                         return "declined"

@@ -69,6 +69,8 @@ def command(session, line, screen=None):
         tell(w.journal.summary())
     elif cmd == "/recover":
         session.clear()
+        if w.journal.pending and session.decision:
+            session.decision = ("Blocked", "interrupted operation; start a fresh request")
         tell(w.journal.recover())
     elif cmd == "/python-change":
         if not arg:
@@ -277,7 +279,12 @@ def main():
             raise ValueError("workspace must be a directory")
         with project(root) as state:
             if args.check:
-                tell(report(Policy(state, tell, verify=verify)))
+                policy = Policy(state, tell, verify=verify)
+                journal = Workspace(root, policy, tell, confirm).journal
+                if journal.pending:
+                    tell(journal.summary())
+                    return 1
+                tell(report(policy))
                 return 0
             if ROOT.is_relative_to(root) or root.is_relative_to(ROOT):
                 raise ValueError("choose a --workspace separate from the running OpenRattle installation")

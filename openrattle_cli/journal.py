@@ -1,22 +1,28 @@
 """Private, sequential execution records. A saved proposal never confers authority."""
 import hashlib
 import json
+import re
 import secrets
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from benchmark.replay import require
+from benchmark.replay import natural, require
 
 from .policy import TOOLS
 from .runner import file_id, snapshot_id, sources
 from .state import MAX_BYTES, read_private, save_private
-from .workspace import Refused, parts
+from .workspace import Refused
 
 SCHEMA = "openrattle/journal-v1"
 WINDOW_NS = 300 * 10**9
 PHASE = {"reserved": 1, "started": 2, "result": 3}
 OBLIGATIONS = ["reviewed-python-diff", "current-unittest", "exit-zero", "positive-test-count"]
+ORDER = ["proposal", "approved", "reserved", "started", "result", "completed"]
+PREFIXES = [ORDER[:i] for i in range(1, len(ORDER) + 1)]
+PREFIXES += [ORDER[:i] + ["cancelled"] for i in (1, 2, 3)]
+PREFIXES += [["proposal", "declined"], ORDER[:4] + ["unknown"]]
+ATTEMPTS = ("run", "invalid", "refused", "read-only", "refused-unknown", "refused-duplicate", "refused-empty_id")
 
 
 def digest(value):
@@ -29,6 +35,35 @@ def fingerprint(file):
 
 def clock():
     return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+
+
+def binding(request, op, target, expires):
+    return digest([request["workspace"], request["id"], request["scope"], op["id"], op["tool"],
+                   op["arguments"], target, expires])
+
+
+def check_entry(request, op):
+    base = {"id", "tool", "provider", "arguments", "events"}
+    require(isinstance(op, dict) and base <= op.keys() and op["tool"] in (*TOOLS, "undo", "unknown")
+            and isinstance(op["id"], str) and re.fullmatch("[0-9a-f]{32}", op["id"])
+            and isinstance(op["events"], list) and op["events"], "invalid journal entry")
+    events = op["events"]
+    if events[0] in ATTEMPTS:
+        require(len(events) == 1 and op.keys() == base, "invalid attempt history")
+        return
+    recovered = ("discarded",) if op["tool"] == "test" else ("observed-before", "observed-after")
+    require(events in PREFIXES or (events[-1] in recovered and events[:-1] in (ORDER[:4], ORDER[:4] + ["unknown"])),
+            "invalid execution history")
+    if "result" in events:
+        base.add("result")
+        require(isinstance(op.get("result"), dict), "invalid journal result")
+    require(op.keys() == base | {"permit", "target", "expires"} and natural(op["expires"])
+            and op["tool"] in ("edit", "undo", "test") and isinstance(op["target"], dict)
+            and op["permit"] == binding(request, op, op["target"], op["expires"]), "invalid execution permit")
+    target = op["target"]
+    if op["tool"] != "test":
+        require(isinstance(target.get("path"), str) and {"before", "after"} <= target.keys()
+                and target["before"] != target["after"], "invalid journal edit")
 
 
 @dataclass(frozen=True)
@@ -54,17 +89,19 @@ class Journal:
                     and isinstance(data["requests"], list) and 1 <= len(data["requests"]) <= 16
                     and digest(data["requests"]) == data["checksum"], "invalid execution journal")
             self.requests = data["requests"]
+            identities = set()
             for request in self.requests:
                 require(isinstance(request, dict) and isinstance(request.get("calls"), list)
                         and request.keys() == {"id", "workspace", "scope", "objective", "budget", "requires",
-                                               "calls", "omitted", "end"}, "invalid journal request")
+                                               "calls", "omitted", "end"} and len(request["calls"]) <= 128
+                        and natural(request["omitted"]) and request["scope"] in ("chat", "python-change", "edit", "undo", "test")
+                        and (request["end"] is None or isinstance(request["end"], dict)), "invalid journal request")
                 for call in request["calls"]:
-                    require(isinstance(call, dict) and isinstance(call.get("events"), list) and call["events"]
-                            and isinstance(call.get("id"), str) and isinstance(call.get("tool"), str),
-                            "invalid journal entry")
+                    check_entry(request, call)
+                    require(call["id"] not in identities, "duplicate execution identity")
+                    identities.add(call["id"])
                     if call["events"][-1] in ("started", "unknown"):
-                        require(call is self.pending and call["tool"] in ("edit", "test", "undo")
-                                and isinstance(call.get("target"), dict), "invalid pending operation")
+                        require(call is self.pending, "invalid pending operation")
 
     @property
     def pending(self):
@@ -125,6 +162,7 @@ class Journal:
         calls.append({"id": secrets.token_hex(16), "tool": tool if tool in (*TOOLS, "undo") else "unknown",
                       "provider": digest(provider) if provider is not None else None,
                       "arguments": digest(arguments), "events": ["run" if verdict == "run" else "refused-" + verdict]})
+        return calls[-1]
 
     def edit_target(self, change):
         target = {"path": change.path, "before": fingerprint(change.before), "after": fingerprint(change.after)}
@@ -134,11 +172,6 @@ class Journal:
             files[change.path] = change.after
             target["candidate"] = snapshot_id(files)
         return target
-
-    def _binding(self, target, expires):
-        request = self.requests[-1]
-        op = request["calls"][-1]
-        return digest([self.key, request["id"], request["scope"], op["id"], op["tool"], op["arguments"], target, expires])
 
     @contextmanager
     def operation(self, tool, target):
@@ -150,7 +183,7 @@ class Journal:
         if op["tool"] != tool or op["events"] != ["run"] or self.ticket:
             raise RuntimeError("Operation does not match the admitted tool.")
         expires = clock() + WINDOW_NS
-        ticket = Ticket(op["id"], self._binding(target, expires), expires)
+        ticket = Ticket(op["id"], binding(self.requests[-1], op, target, expires), expires)
         op.update(events=["proposal"], target=target, permit=ticket.permit, expires=expires)
         self.ticket = ticket
         try:
@@ -181,7 +214,7 @@ class Journal:
         op = self.requests[-1]["calls"][-1]
         phase = PHASE.get(op["events"][-1], 0)
         same = (self.ticket is ticket and op["id"] == ticket.identity and op["permit"] == ticket.permit
-                and (action != 1 or self._binding(target, ticket.expires) == ticket.permit))
+                and (action != 1 or binding(self.requests[-1], op, target, ticket.expires) == ticket.permit))
         if not self.work.policy.may_advance(phase, action, same, clock() < ticket.expires):
             if action == 1 and phase == 1:
                 raise Refused("Approval expired or inputs changed. Request fresh review.")
@@ -216,11 +249,19 @@ class Journal:
         request = self.requests[-1]
         end = request["end"] or {}
         label = end.get("decision") or end.get("outcome") or "interrupted"
-        lines = [f"Last request · historical only · {request['scope']} · {label} · {end.get('reason') or ''}"]
+        lines = [f"Last request · historical only · {request['scope']} · {label}"]
+        if end.get("reason"):
+            lines.append(str(end["reason"]))
         if request["omitted"]:
             lines.append(f"{request['omitted']} earlier attempts omitted.")
         for op in request["calls"]:
-            lines.append(f"{op['id'][:12]} · {op['tool']} · {' → '.join(op['events'])}")
+            path = op.get("target", {}).get("path", "")
+            result = op.get("result", {})
+            detail = result.get("outcome", "")
+            if "code" in result:
+                detail = f"exit {result['code']} · tests {result.get('tests') if result.get('tests') is not None else 'unknown'}"
+            fields = [op["id"][:12], op["tool"], path, " → ".join(op["events"]), detail]
+            lines.append(" · ".join(str(field) for field in fields if field))
         if self.pending:
             lines.append("Unknown outcome. Use /recover before continuing.")
         return "\n".join(lines)
@@ -238,7 +279,6 @@ class Journal:
             message = "Interrupted test · discard the unknown result. A new test needs fresh approval."
         else:
             path = target["path"]
-            parts(path)
             observed = fingerprint(self.work.load(path))
             if observed == target["before"]:
                 finding = "observed-before"
