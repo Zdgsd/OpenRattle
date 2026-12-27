@@ -55,6 +55,11 @@ def promotion_check(ready, passed, current, approved):
     return "promote " + " ".join(str(int(b)) for b in bits), "allow" if all(bits) else "deny"
 
 
+def repair_check(repairs, fresh, room):
+    allowed = repairs < 2 and fresh and room
+    return f"repair {repairs} {int(fresh)} {int(room)}", "allow" if allowed else "deny"
+
+
 def guard_checks(state, early):
     # Exercise each real name and the refusal paths even on an empty project.
     n = len(TOOLS)
@@ -68,6 +73,8 @@ def guard_checks(state, early):
         yield evidence_check(*bits)
     for bits in product((False, True), repeat=4):
         yield promotion_check(*bits)
+    for repairs, fresh, room in product(range(4), (False, True), (False, True)):
+        yield repair_check(repairs, fresh, room)
     for approved in (0, 1):
         for current in (0, 1):
             yield f"apply {approved} {current}", "allow" if approved and current else "deny"
@@ -146,6 +153,9 @@ class Policy:
 
     def may_promote(self, ready, passed, current, approved):
         return self.run([promotion_check(ready, passed, current, approved)]) == ["allow"]
+
+    def may_repair(self, repairs, fresh, room):
+        return self.run([repair_check(repairs, fresh, room)]) == ["allow"]
 
     def batch(self, calls, budget):
         if not 1 <= len(calls) <= MAX_BATCH or not 1 <= budget <= MAX_BATCH:

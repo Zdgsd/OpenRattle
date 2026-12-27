@@ -58,6 +58,16 @@ fn main() -> ExitCode {
         let op = fields.next().unwrap_or("");
         let a = fields.next().unwrap_or("");
         let b = fields.next().unwrap_or("");
+        if op == "repair" {
+            let room = bit(fields.next().unwrap_or(""));
+            if fields.next().is_some() { return ExitCode::FAILURE; }
+            if tool_loop::may_repair(number(a), bit(b), room) {
+                println!("allow");
+            } else {
+                println!("deny");
+            }
+            continue;
+        }
         if op == "promote" {
             let current = bit(fields.next().unwrap_or(""));
             let approved = bit(fields.next().unwrap_or(""));

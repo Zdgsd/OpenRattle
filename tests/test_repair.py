@@ -61,7 +61,7 @@ class RepairTests(unittest.TestCase):
         installed.start()
         self.addCleanup(installed.stop)
 
-    def session(self, *replies, budget=12, confirm=lambda _: True):
+    def session(self, *replies, budget: int | None = 12, confirm=lambda _: True):
         policy = Policy(Project(self.base), self.log.append)
         return Session(Workspace(self.root, policy, policy.tell, confirm), Mock(side_effect=list(replies)), budget)
 

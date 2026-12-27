@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 from . import runner
-from .candidate import Candidate
+from .candidate import Candidate, protect_tests
 from .state import digest, read_private
 from .workspace import Change, Refused, snapshot, writable
 
@@ -108,9 +108,7 @@ def review(work, path):
     if not changes or sorted(plan["paths"]) != [c.path for c in changes] or digest(plan["task"]) != stage["objective"]:
         raise Refused("Checks must name the exact staged task and every changed path.")
     for change in changes:
-        *folders, leaf = change.path.lower().split("/")
-        if leaf.startswith("test") or leaf.endswith("_test.py") or leaf == "conftest.py" or {"test", "tests"}.intersection(folders):
-            raise Refused("This review policy does not promote changes to test files.")
+        protect_tests(change.path)
     files = runner.sources(candidate)
     cases = plan["cases"]
     if any(c["module"] + ".py" not in files for c in cases):

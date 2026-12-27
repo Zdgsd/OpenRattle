@@ -6,7 +6,8 @@ from pathlib import Path
 
 from .evidence import ChangeEvidence
 from .policy import LABEL
-from .provider import SYSTEM, arguments, parse_reply
+from .provider import SYSTEM, arguments, function_call, parse_reply
+from .repair import Repair, StopRepair
 from .runner import run_tests, test_tools_installed
 from .skills import PONYTAIL
 from .state import MAX_BATCH
@@ -131,11 +132,11 @@ class Session:
             self.tell(f"{name}: file or isolation operation failed.")
             return "Operation failed. Check the visible path and tool availability.", None
 
-    def stage(self, prompt):
+    def stage(self, prompt, *, repair=False):
         from .candidate import Candidate
 
         original = self.workspace
-        candidate = Candidate(original)
+        candidate = Candidate(original, repair=repair)
         candidate.begin()
         self.clear()
         self.workspace = candidate
@@ -150,6 +151,7 @@ class Session:
         self.accepted = None
         self.python_change = python_change
         self.evidence = ChangeEvidence()
+        self.repair = Repair() if getattr(self.workspace, "repair", False) else None
         self.decision = None
         self.edits = self.checks = self.attempts = self.requests = 0
         self.tokens = 0
@@ -173,7 +175,13 @@ class Session:
                 outcome = "unavailable"
                 self.decision = ("Blocked", "Bubblewrap and util-linux required for Python changes")
                 return "Blocked"
-            result = self._turn(prompt)
+            try:
+                result = self._turn(prompt)
+            except StopRepair as exc:
+                self.tell(str(exc))
+                self.decision = ("Blocked", str(exc))
+                outcome = "paused"
+                return "Blocked"
             if result == "answered" and (python_change or self.evidence.reviewed):
                 self.decision = self.evidence.assess(self.workspace)
             elif python_change:
@@ -203,6 +211,8 @@ class Session:
             self.last = (f"{outcome} · {count(self.requests, 'model request')} · {tools} · "
                          f"{count(self.edits, 'edit')} · {count(self.checks, 'test run')} · {usage} · "
                          f"{time.monotonic()-start:.1f}s")
+            if self.repair and self.repair.best and (not self.decision or self.decision[0] != "CandidateReady"):
+                self.last += "\n" + self.repair.best
             known = self.complete_usage and self.requests
             journal.end(outcome, self.decision, self.tokens if known else None,
                         self.output_tokens if known and self.complete_output else None, self.evidence.observed)
@@ -219,9 +229,26 @@ class Session:
                 system += " Edits and tests use a private candidate. No files in the project will be written."
         if self.state.notes:
             system += "\nUser's project notes:\n" + "\n".join(self.state.notes)
+        remaining = self.budget
+        if self.repair:
+            # Charge the developer-requested original check to this same turn.
+            call = function_call("baseline", "test", "{}")
+            if remaining == 0 or self.policy.batch([call], 1) != ["run"]:
+                return "budget"
+            self.attempts += 1
+            if remaining is not None:
+                remaining -= 1
+            attempt = self.workspace.journal.attempt("test", None, {}, "run")
+            try:
+                report, _ = self.tool(call["function"], attempt)
+            except Declined as exc:
+                self.tell(exc)
+                return "declined"
+            prompt += "\n" + self.repair.baseline(self.evidence.receipt, report)
+            if remaining == 0:
+                return "budget"
         messages = [{"role": "system", "content": system}, *self.history,
                     {"role": "user", "content": prompt}]
-        remaining = self.budget
         previous, streak, longest = None, 0, 0
         refused_rounds = 0
         while remaining is None or remaining > 0:
@@ -275,11 +302,20 @@ class Session:
                 fn = call["function"]
                 attempt = self.workspace.journal.attempt(fn["name"], raw_call["id"], fn["arguments"], verdict)
                 if verdict == "run":
+                    if self.repair and self.repair.passed and fn["name"] in ("edit", "test"):
+                        attempt["events"] = ["refused"]
+                        raise StopRepair("Public checks already passed. Stopped before a further change or test.")
                     try:
                         result, observation = self.tool(fn, attempt)
                     except Declined as exc:
                         self.tell(exc)
                         return "declined"
+                    if self.repair and fn["name"] == "test":
+                        if call is not wire[-1]:
+                            raise StopRepair("A repair test must end the batch. Review the result before continuing.")
+                        feedback = self.repair.checked(self.workspace, self.evidence, result, remaining)
+                        self.tell(feedback)
+                        result += "\n" + feedback
                 else:
                     result, observation = LABEL[verdict], None
                     self.tell(f"Skipped · {result}")

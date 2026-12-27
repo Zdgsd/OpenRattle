@@ -18,6 +18,7 @@ HELP = """Enter a coding request, or use a local command:
   /journal    Last request    /recover  Inspect an interrupted operation
   /python-change TASK         Require a reviewed Python edit and current unittest results
   /stage-python TASK          Review and test Python changes in a private candidate
+  /repair-python TASK         Reproduce one failure, stage a fix and allow two repairs
   /candidate                  Show the combined diff    /discard-candidate   Remove checkpoint
   /review-python /path/to/checks.json    Check and review a staged candidate offline
   /rollback-candidate         Review restoring promoted files from the checkpoint
@@ -76,13 +77,13 @@ def command(session, line, screen=None):
         if w.journal.pending and session.decision:
             session.decision = ("Blocked", "interrupted operation; start a fresh request")
         tell(w.journal.recover())
-    elif cmd in ("/python-change", "/stage-python"):
+    elif cmd in ("/python-change", "/stage-python", "/repair-python"):
         if not arg:
             raise Refused(f"Use {cmd} TASK to request a Python edit and test run.")
-        if cmd == "/stage-python":
-            session.stage(arg)
-        else:
+        if cmd == "/python-change":
             session.turn(arg, python_change=True)
+        else:
+            session.stage(arg, repair=cmd == "/repair-python")
         tell(session.status())
     elif cmd in ("/candidate", "/discard-candidate"):
         from .candidate import Candidate

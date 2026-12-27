@@ -13,6 +13,12 @@ from .workspace import MAX_FILE, Change, Declined, File, Refused, Workspace, wri
 SCHEMA = "openrattle/candidate-v1"
 
 
+def protect_tests(path):
+    *folders, leaf = path.lower().split("/")
+    if leaf.startswith("test") or leaf.endswith("_test.py") or leaf == "conftest.py" or {"test", "tests"}.intersection(folders):
+        raise Refused("This policy does not allow changes to test files.")
+
+
 def checked_file(value):
     require(isinstance(value, dict) and value.keys() == {"text", "mode"}
             and type(value["mode"]) is int and 0 <= value["mode"] <= 0o777
@@ -24,8 +30,9 @@ def checked_file(value):
 class Candidate(Workspace):
     python_scope = "stage-python"
 
-    def __init__(self, base):
+    def __init__(self, base, *, repair=False):
         super().__init__(base.root, base.policy, base.tell, base.confirm, journal=base.journal)
+        self.repair = repair
         self.base = base
         self.path = base.policy.state.directory / "candidate.json"
         self.changes: dict[str, Change] = {}
@@ -86,6 +93,8 @@ class Candidate(Workspace):
 
     def _apply(self, change: Change, tool):
         writable(change.path)
+        if self.repair:
+            protect_tests(change.path)
         journal = self.journal
         request = journal.active
         if (not request or request["scope"] != self.python_scope or tool != "edit"

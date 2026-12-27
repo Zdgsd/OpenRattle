@@ -63,6 +63,15 @@ pub fn may_promote(ready: bool, passed: bool, current: bool, approved: bool) -> 
     ready && passed && current && approved
 }
 
+/// A failed solve can lead to at most two targeted repair rounds. Python
+/// binds the failure to a new snapshot and accounts for the shared budget.
+#[total]
+pub fn may_repair(repairs: usize, fresh: bool, room: bool) -> bool
+    ensures { result ≡ cond (leb 2 repairs) false (cond fresh room false) }
+{
+    if repairs >= 2 { false } else { fresh && room }
+}
+
 /// The only selectable intervention is one round earlier on an unchanged
 /// read-only streak. Neither selection can stop an ordinary double-check.
 #[total]
