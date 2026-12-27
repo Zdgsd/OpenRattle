@@ -85,6 +85,58 @@ class TerminalTests(unittest.TestCase):
         ui.session = Session(Workspace(self.root, policy, ui.tell, ui.confirm), provider, 12, view=ui)
         return ui.session
 
+    def test_wing_and_agent_description_share_the_welcome_screen(self):
+        for cols, rows in ((80, 24), (110, 28), (140, 42)):
+            with self.subTest(size=(cols, rows)):
+                ui = self.screen([], width=cols, height=rows)
+                self.attach(ui)
+                ui.set_option('tabs', 'on')
+                with patch.object(self.window, 'addstr', wraps=self.window.addstr) as put:
+                    ui.draw()
+                cells = [call.args[:3] for call in put.call_args_list]
+                art = [(y, x, s) for y, x, s in cells if any('⠁' <= ch <= '⣿' for ch in s)]
+                self.assertEqual(len(art), 16)
+                self.assertIn('⡠⠴⠒⢲', art[0][2])
+                self.assertIn('⠈⠁', art[-1][2])
+                divider = [(y, x) for y, x, s in cells if s == '│']
+                self.assertEqual(divider, [(y, divider[0][1]) for y, _, _ in art])
+                self.assertTrue(all(x + len(s) < divider[0][1] for _, x, s in art))
+                self.assertTrue(any(art[0][0] <= y <= art[-1][0] and x > divider[0][1] and 'coding agent' in s
+                                    for y, x, s in cells))
+                self.assertGreater(art[0][0], 1)  # Leave room for the header and tabs.
+                self.assertGreater(next(y for y, _, s in cells if 'Ask about' in s), art[-1][0])
+                for text in ('disposable project', 'model', 'Local checks passed', 'New session'):
+                    self.assertIn(text, self.window.frames[-1])
+
+    def test_wing_adapts_to_small_windows_and_stays_out_of_review(self):
+        ui = self.screen([], width=48, height=12)
+        self.attach(ui)
+        ui.tour = True
+        for cols, rows in ((48, 12), (64, 16), (80, 24), (112, 32)):
+            self.window.width, self.window.height = cols, rows
+            ui.draw()
+            frame = self.window.frames[-1]
+            for text in ('│', 'coding agent', 'no network', 'Ask about this project'):
+                self.assertIn(text, frame)
+            ui.draw('/', 1, choices=('/settings', '/diff', '/models', '/tasks', '/about'))
+            self.assertIn('/settings', self.window.frames[-1])
+            ui.draw('one\ntwo\nthree\nfour', 18)
+            self.assertIn('four', self.window.frames[-1])
+        ui.tell('Edit file\n-one\n+two')
+        ui.draw(review='Apply this exact change?')
+        for frame in self.window.frames[-2:]:
+            self.assertNotIn('⡠⠴⠒⢲', frame)
+            self.assertNotIn('coding agent', frame)
+        self.assertIn('Type yes to approve', self.window.frames[-1])
+
+    def test_wing_at_project_chooser_does_not_claim_checks_ran(self):
+        ui = self.screen(['\n'], width=96, height=26)
+        self.assertEqual(ui.field('Open a project', 'Project path', 'Choose a disposable project without secrets.'), '')
+        frame = self.window.frames[0]
+        for text in ('⡠⠴⠒⢲', '│', 'coding agent', 'Project path', 'without secrets', 'F2 settings'):
+            self.assertIn(text, frame)
+        self.assertNotIn('Local checks passed', frame)
+
     def test_settings_from_palette_apply_live_save_only_preferences_and_restore_draft(self):
         ui = self.screen([*'keep draft', '\x10', *'settings\nmarkdown', curses.KEY_RIGHT, '\x1b', None, '\n'])
         session = self.attach(ui)
