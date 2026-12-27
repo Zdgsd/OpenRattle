@@ -253,7 +253,12 @@ class Journal:
         phase = PHASE.get(op["events"][-1], 0)
         same = (self.ticket is ticket and op["id"] == ticket.identity and op["permit"] == ticket.permit
                 and (action != 1 or binding(self.requests[-1], op, target, ticket.expires) == ticket.permit))
-        if not self.work.policy.may_advance(phase, action, same, clock() < ticket.expires):
+        try:
+            allowed = self.work.policy.may_advance(phase, action, same, clock() < ticket.expires)
+        except OSError as exc:
+            # Tool I/O can be reported to the model. A broken gate must stop the request.
+            raise RuntimeError("Execution gate unavailable. Inspect /journal after restarting.") from exc
+        if not allowed:
             if action == 1 and phase == 1:
                 raise Refused("Approval expired or inputs changed. Request fresh review.")
             raise RuntimeError("Mismatched or out-of-order execution result.")
