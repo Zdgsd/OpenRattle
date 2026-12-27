@@ -6,22 +6,26 @@ import sys
 from pathlib import Path
 
 from .policy import ROOT, Policy, model_checker
-from .provider import Astra, Provider
+from .provider import SCHEMAS, Astra, Provider
+from .runner import test_tools_installed
 from .session import Session, count
-from .state import MAX_BATCH, SKILL, project, valid_text
+from .skills import BUILTINS
+from .state import SKILL, project, valid_text
 from .workspace import Refused, Workspace
 
 HELP = """Enter a coding request, or use a local command:
   /changes    Review edits    /undo     Reverse the latest edit
   /check      Replay cases    /status   Last request, usage and time
+  /tools      List workspace tools and test prerequisites
   /guard [enable|reset]       Review the repeated-read policy
   /remember TEXT              Add a project note
-  /memory     List notes      /forget   Delete notes and clear chat
+  /memory     List notes      /forget [N]  Delete one or all notes and clear chat
+  /ponytail [on|off]          Inspect or change compact coding guidance
   /skill NAME TEXT            Save a reusable prompt
-  /skills     List prompts    /drop NAME   Delete a prompt
-  /use NAME [TASK]            Send a saved prompt to the model
+  /skills     List prompts    /drop NAME   Delete a project prompt
+  /use NAME [TASK]            Send a project or bundled ECC prompt
   /clear      Clear chat and read cache    /quit   End session
-The model receives notes on every request and skills only on /use."""
+The model receives notes on every request. /use adds a prompt to this chat."""
 
 
 def visible(text):
@@ -59,6 +63,11 @@ def command(session, line, screen=None):
         tell(HELP)
     elif cmd == "/status":
         tell(session.status())
+    elif cmd == "/tools":
+        descriptions = {name: text for name, (text, _) in SCHEMAS.items()}
+        if not test_tools_installed():
+            descriptions["test"] = "unavailable · Bubblewrap and util-linux required."
+        tell("\n".join(f"{name} · {text}" for name, text in descriptions.items()))
     elif cmd == "/check":
         policy.check(state.early)
         if policy.verify:
@@ -80,7 +89,7 @@ def command(session, line, screen=None):
         w.undo()
         session.clear()
     elif cmd == "/memory":
-        tell("\n".join(state.notes) or "No project notes.")
+        tell("\n".join(f"{i}. {note}" for i, note in enumerate(state.notes, 1)) or "No project notes.")
     elif cmd == "/remember":
         if not valid_text(arg) or len(state.notes) >= 12:
             raise Refused("Use /remember TEXT (1–512 printable characters, up to 12 notes).")
@@ -88,13 +97,25 @@ def command(session, line, screen=None):
         state.save()
         tell("Saved. This note goes to the model with future requests in this project.")
     elif cmd == "/forget":
-        if w.confirm("Remove all project notes and clear this chat?"):
-            state.notes.clear()
+        if arg and arg not in {str(i) for i in range(1, len(state.notes) + 1)}:
+            raise Refused("Use /memory to find the note number, then /forget N.")
+        target = f"note {arg}" if arg else "all project notes"
+        if w.confirm(f"Remove {target} and clear this chat?"):
+            if arg:
+                del state.notes[int(arg) - 1]
+            else:
+                state.notes.clear()
             state.save()
             session.clear()
             if screen:
                 screen.clear()
-            tell("Notes and chat cleared.")
+            tell("Note removed and chat cleared." if arg else "Notes and chat cleared.")
+    elif cmd == "/ponytail":
+        if arg not in ("", "on", "off"):
+            raise Refused("Use /ponytail on or /ponytail off.")
+        if arg:
+            session.ponytail = arg == "on"
+        tell(f"Ponytail guidance: {'on' if session.ponytail else 'off'} for this session.")
     elif cmd == "/skill":
         name, _, text = arg.partition(" ")
         if not SKILL.fullmatch(name) or not valid_text(text) or len(state.skills) >= 12:
@@ -105,13 +126,14 @@ def command(session, line, screen=None):
         state.save()
         tell(f"Saved. Run with /use {name}.")
     elif cmd == "/skills":
-        tell("\n".join(f"{k} · {v}" for k, v in state.skills.items()) or "No project skills.")
+        tell("\n".join(f"{k} · {v}" for k, v in (BUILTINS | state.skills).items()))
     elif cmd in ("/use", "/drop"):
         name, _, task = arg.partition(" ")
-        if name not in state.skills or (cmd == "/drop" and task):
+        prompts = BUILTINS | state.skills if cmd == "/use" else state.skills
+        if name not in prompts or (cmd == "/drop" and task):
             raise Refused("Unknown skill. Use /skills to list saved prompts.")
         if cmd == "/use":
-            session.turn(state.skills[name] + (f"\nTask: {task}" if task else ""))
+            session.turn(prompts[name] + (f"\nTask: {task}" if task else ""))
             tell(session.status())
         elif w.confirm(f"Delete skill {name}?"):
             del state.skills[name]
@@ -149,12 +171,16 @@ def interactive(session, screen=None):
 def workspace_session(args, root, state, provider, verify, screen=None):
     show, approve = (screen.tell, screen.confirm) if screen else (tell, confirm)
     policy = Policy(state, show, verify=verify)
-    session = Session(Workspace(root, policy, show, approve), provider, args.budget)
+    session = Session(Workspace(root, policy, show, approve), provider, args.budget, ponytail=args.ponytail)
+    risk = "No tool count cap. Provider charges can accumulate. Ctrl-C to interrupt."
     if screen:
         screen.welcome = (f"{provider.model} · {provider.host}", str(root), report(policy))
+        if args.budget is None:
+            screen.welcome += (risk,)
     else:
         show(report(policy))
-        show(f"OpenRattle · {root}\n{provider.model} at {provider.host} · {args.budget} attempts per request")
+        limit = risk if args.budget is None else f"{args.budget} attempts per request"
+        show(f"OpenRattle · {root}\n{provider.model} at {provider.host} · {limit}")
         show("Use a disposable project. Visible files, results and saved notes can go to the model.\n"
              "Edits and tests require review. /help for commands · Ctrl-C to interrupt.")
     if args.ask is not None:
@@ -184,6 +210,14 @@ def full_screen(args):
     return False
 
 
+def tool_budget(text):
+    if text == "unlimited":
+        return None
+    if not text.isascii() or not text.isdecimal() or int(text) < 1:
+        raise argparse.ArgumentTypeError("expected a positive tool count or unlimited")
+    return int(text)
+
+
 def main():
     parser = argparse.ArgumentParser(prog="openrattle", description="Review coding changes in a local project.")
     mode = parser.add_mutually_exclusive_group()
@@ -195,13 +229,15 @@ def main():
     display.add_argument("--plain", action="store_true", help="use the line-oriented terminal")
     parser.add_argument("--workspace", type=Path, default=Path.cwd(), help="project directory (default: here)")
     parser.add_argument("--astra", action="store_true", help="use GPT-6.3 Astra via your local OpenCode Xingchi connection")
-    parser.add_argument("--url", help="Chat Completions base URL or full /v1/responses endpoint")
+    parser.add_argument("--url", help="Chat Completions base URL, /v1/responses or /v1/messages endpoint")
     parser.add_argument("--model", help="model ID for a direct endpoint")
-    parser.add_argument("--budget", type=int, default=os.environ.get("OPENRATTLE_BUDGET", "24"),
-                        help="tool attempts per user request (1–64)")
+    parser.add_argument("--ponytail", action="store_true", help="use compact Ponytail coding guidance")
+    parser.add_argument("--budget", type=tool_budget, default=os.environ.get("OPENRATTLE_BUDGET", argparse.SUPPRESS),
+                        help="positive tool count or unlimited (interactive: unlimited; --ask and pipes: 24)")
     args = parser.parse_args()
-    if not 1 <= args.budget <= MAX_BATCH:
-        parser.error("budget must be 1–64")
+    if not hasattr(args, "budget"):
+        interactive_turn = args.ask is None and sys.stdin.isatty() and sys.stdout.isatty()
+        args.budget = None if interactive_turn else 24
     if args.astra and (args.url is not None or args.model is not None):
         parser.error("--astra selects its own provider and model; omit --url and --model")
     if args.ask is not None and not args.ask.strip():

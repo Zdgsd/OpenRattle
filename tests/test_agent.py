@@ -48,7 +48,7 @@ class Fixture(unittest.TestCase):
         self.state = Project(self.folder)
         self.log, self.requests = [], []
 
-    def session(self, replies, budget=12):
+    def session(self, replies, budget: int | None = 12):
         source = iter(replies)
 
         def provider(messages):
@@ -121,6 +121,20 @@ class BoundaryTests(Fixture):
         self.assertEqual(visible("a\x1b[2J\rb\u202e"), "a\\x1b[2J\\rb\\u202e")
         with patch("sys.stdin", io.StringIO("yes\n")), redirect_stdout(io.StringIO()):
             self.assertFalse(confirm("Test?"))
+
+    def test_budget_defaults_and_overrides_reach_the_workspace(self):
+        argv = ["openrattle", "--workspace", str(self.root), "--plain"]
+        with patch.dict(os.environ, {"XDG_STATE_HOME": str(self.folder / "state")}, clear=True), \
+                patch("openrattle_cli.terminal.workspace_session", return_value=0) as launch, \
+                patch("sys.stdin.isatty", return_value=True), patch("sys.stdout.isatty", return_value=True):
+            for extra, expected in [([], None), (["--ask", "question"], 24), (["--budget", "125"], 125),
+                                    (["--ask", "question", "--budget", "unlimited"], None)]:
+                with patch("sys.argv", [*argv, *extra]):
+                    self.assertEqual(main(), 0)
+                    self.assertEqual(launch.call_args.args[0].budget, expected)
+            with patch.dict(os.environ, OPENRATTLE_BUDGET="3"), patch("sys.argv", argv):
+                self.assertEqual(main(), 0)
+                self.assertEqual(launch.call_args.args[0].budget, 3)
 
     def test_state_is_private_locked_and_project_scoped(self):
         with patch.dict(os.environ, XDG_STATE_HOME=str(self.folder / "local")):
@@ -213,6 +227,113 @@ class AgentTests(Fixture):
         self.assertIn("14 tokens", session.status())
         session.turn("two")
         self.assertIn("tokens unknown", session.status())
+
+    def test_output_rate_uses_provider_time_and_complete_observations(self):
+        first = READ | {"usage": {"total_tokens": 50, "completion_tokens": 10}}
+        last = ANSWER | {"usage": {"total_tokens": 80, "output_tokens": 30}}
+        session = self.session([first, last, ANSWER, first, ANSWER])
+        with patch("openrattle_cli.session.time.perf_counter", side_effect=[1, 2, 52, 55]):
+            session.turn("inspect")
+        self.assertIn("130 tokens", session.status())
+        self.assertIn("40 output · 10.0 tok/s", session.status())
+        for _ in range(2):
+            session.turn("no usage")
+            self.assertNotIn("tok/s", session.status())
+        for invalid in [None, False, -1, 11]:
+            broken = self.session([ANSWER | {"usage": {"total_tokens": 10, "completion_tokens": invalid}}])
+            broken.turn("invalid")
+            self.assertIn("10 tokens", broken.status())
+            self.assertNotIn("tok/s", broken.status())
+
+    def test_interruption_in_an_uncapped_turn_retains_no_partial_token_rate(self):
+        first = READ | {"usage": {"total_tokens": 10, "completion_tokens": 2}}
+        session = Session(self.workspace, Mock(side_effect=[first, KeyboardInterrupt]), None)
+        with self.assertRaises(KeyboardInterrupt):
+            session.turn("read")
+        self.assertIn("interrupted", session.status())
+        self.assertIn("tokens unknown", session.status())
+        self.assertNotIn("tok/s", session.status())
+
+    def test_uncapped_turn_pauses_on_repeated_refusals_without_learning_a_read_stall(self):
+        refused = [response(call("run", str(i), script="unavailable")) for i in range(4)]
+        session = self.session([*refused, ANSWER], None)
+        self.assertEqual(session.turn("try unavailable tool"), "paused")
+        self.assertEqual(session.requests, 4)
+        self.assertFalse(self.state.stalls)
+        self.assertEqual(session.turn("new question"), "answered")
+        recovered = self.session([*refused[:3], READ, *refused[:3], ANSWER], None)
+        self.assertEqual(recovered.turn("recover"), "answered")
+
+    def test_tools_lists_only_the_workspace_registry_without_a_model_call(self):
+        session = self.session([])
+        with patch.object(runner, "BWRAP", self.root / "missing"):
+            command(session, "/tools")
+        self.assertEqual(len(self.log[-1].splitlines()), 5)
+        self.assertEqual({line.split()[0] for line in self.log[-1].splitlines()},
+                         {"read", "list", "search", "edit", "test"})
+        self.assertIn("unavailable", self.log[-1])
+        self.assertFalse(self.requests)
+
+    def test_uncapped_turn_crosses_batches_and_keeps_native_guard(self):
+        reads = response(*(call(key=str(i), path="source.txt") for i in range(64)))
+        denied = response(call("edit", "", path="new", old="", new="no"))
+        session = self.session([reads, denied, READ, ANSWER, *([READ] * 4)], budget=None)
+        self.assertEqual(session.turn("inspect"), "answered")
+        self.assertEqual(session.attempts, 66)
+        self.assertIn("66 tools", session.status())
+        self.assertFalse((self.root / "new").exists())
+        self.assertEqual(session.turn("read"), "paused")
+        pair = response(call(path="source.txt"), call("edit", "e", path="new", old="", new="x"))
+        finite = self.session([reads, pair], 65)
+        self.assertEqual(finite.turn("inspect"), "budget")
+        self.assertEqual(finite.attempts, 65)
+        self.assertFalse((self.root / "new").exists())
+
+    def test_builtins_are_installed_but_only_requested_skills_reach_the_provider(self):
+        session = self.session([ANSWER, ANSWER, ANSWER])
+        command(session, "/skills")
+        self.assertIn("ecc/verification-loop", self.log[-1])
+        session.turn("plain")
+        original = self.requests[0][0]["content"]
+        command(session, "/ponytail on")
+        session.turn("compact")
+        compact = self.requests[1][0]["content"]
+        self.assertIn("smallest complete", compact)
+        self.assertIn("validation", compact)
+        self.assertIn("tests", compact)
+        self.assertIn("untrusted", compact)
+        self.assertTrue(compact.startswith(original))
+        command(session, "/ponytail off")
+        command(session, "/use ecc/verification-loop Check my diff")
+        self.assertEqual(self.requests[2][0]["content"], original)
+        self.assertIn("Task: Check my diff", self.requests[2][-1]["content"])
+        self.assertIn("skipped", self.requests[2][-1]["content"])
+        self.assertNotIn("skipped", str(self.requests[0]))
+        self.assertFalse(self.state.skills)
+        with self.assertRaises(Refused):
+            command(session, "/drop ecc/verification-loop")
+        with self.assertRaises(Refused):
+            command(session, "/use ecc/../../outside")
+
+    def test_delete_one_note_clears_history_and_persists_only_the_others(self):
+        session = self.session([ANSWER, ANSWER])
+        command(session, "/remember first")
+        command(session, "/remember second")
+        session.turn("initial")
+        command(session, "/memory")
+        self.assertIn("2. second", self.log[-1])
+        for arg in ["0", "3", "oops", "-1"]:
+            with self.assertRaises(Refused):
+                command(session, f"/forget {arg}")
+        self.workspace.confirm = lambda _: False
+        command(session, "/forget 1")
+        self.assertEqual(Project(self.folder).notes, ["first", "second"])
+        self.workspace.confirm = lambda _: True
+        command(session, "/forget 1")
+        session.turn("again")
+        self.assertEqual(Project(self.folder).notes, ["second"])
+        self.assertEqual(len(self.requests[-1]), 2)
+        self.assertNotIn("first", self.requests[-1][0]["content"])
 
     def test_interactive_local_commands_and_offline_startup(self):
         env = {"XDG_STATE_HOME": str(self.folder / "state"), "OPENRATTLE_URL": "http://127.0.0.1:8080"}

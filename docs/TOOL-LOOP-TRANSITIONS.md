@@ -22,7 +22,11 @@ The conventional arm checks budget **between rounds**, charges dispatches only, 
 
 ### Workspace entry point
 
-The [terminal](WORKSPACE.md) passes a fresh remaining cap and batch-local ID numbers to [gate.rt](../src/gate.rt). It reserves admitted IDs until the entire batch has been decided. The worker closes those reservations before returning control to the Python executor. This is a synchronous decision protocol; it does not track operating-system jobs. Each new request has its own budget. Interrupted, declined, paused and over-budget requests stop without a final model call. The pilot's spawn-failure transition does not apply.
+The [terminal](WORKSPACE.md) passes a batch cap and batch-local ID numbers to [gate.rt](../src/gate.rt). Each reply is limited to 64 proposals. For a finite request the cap is `min(64, remaining)`; `unlimited` supplies 64 for each new batch. No batch can spend more than 64. The replay case records this local cap. The Python session tracks any cumulative limit. `test_uncapped_turn_crosses_batches_and_keeps_native_guard` in [test_agent.py](../tests/test_agent.py) contrasts an uncapped 66-attempt request with a cut at 65. This runtime control gives no termination guarantee for uncapped requests.
+
+The gate reserves admitted IDs until the entire batch has been decided. The worker closes those reservations before returning control to the Python executor. This is a synchronous decision protocol; it does not track operating-system jobs. Interrupted, declined, paused and over-budget requests stop without a final model call. The pilot's spawn-failure transition does not apply.
+
+The Python session pauses an uncapped turn after four consecutive rounds with no completed tool. This additional stop is covered by `test_uncapped_turn_pauses_on_repeated_refusals_without_learning_a_read_stall`. It has no Rattle or AnTT obligation discharged and does not create a read-stall observation.
 
 | Input to the Rattle library | Checked contract | Runtime controls | Trusted boundary |
 |---|---|---|---|

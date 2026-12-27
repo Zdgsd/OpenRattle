@@ -86,8 +86,12 @@ def sandbox(folder):
                 proc.wait()
 
 
+def test_tools_installed():
+    return BWRAP.is_file() and Path("/usr/bin/prlimit").is_file()
+
+
 def run_tests(workspace):
-    if not BWRAP.is_file() or not Path("/usr/bin/prlimit").is_file():
+    if not test_tools_installed():
         raise Refused("Tests unavailable: install Bubblewrap and util-linux. No host execution fallback.")
     files = sources(workspace)
     digest = hashlib.sha256()

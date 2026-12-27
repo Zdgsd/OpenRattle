@@ -19,11 +19,13 @@ class ProviderTests(unittest.TestCase):
         self.folder = Path(temp.name)
         self.work = self.folder / "work"
         self.work.mkdir()
-        self.replies, self.sent = [], []
+        self.replies, self.sent, self.headers = [], [], []
+        headers = self.headers
         sent, replies = self.sent, self.replies
 
         class Local(BaseHTTPRequestHandler):
             def do_POST(self):
+                headers.append(self.headers)
                 sent.append((self.path, self.headers.get("Authorization"),
                              json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
                 reply = replies.pop(0)
@@ -47,6 +49,51 @@ class ProviderTests(unittest.TestCase):
         self.registration.parent.mkdir()
         self.registration.write_text(json.dumps({"url": self.url, "password": "local-fixture", "version": "2.6.7"}))
         self.registration.chmod(0o600)
+
+    def test_messages_groups_tool_results_and_preserves_cache_usage(self):
+        api = provider.Provider(self.url + "/v1/messages", "fixture", "example")
+        blocks = [{"type": "tool_use", "name": "read", "id": k, "input": {"path": k}} for k in ("a", "b")]
+        first = {"type": "message", "role": "assistant", "stop_reason": "tool_use", "content": blocks,
+                 "usage": {"input_tokens": 20, "output_tokens": 10, "cache_read_input_tokens": 5,
+                           "cache_creation_input_tokens": 2}}
+        final = first | {"stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}
+        self.replies.extend([first, final, first | {"stop_reason": "max_tokens"}, first | {"content": []},
+                             first | {"stop_reason": "end_turn"}, final | {"content": [{"type": "unknown"}]}])
+        messages: list[dict] = [{"role": "system", "content": "instructions"}, {"role": "user", "content": "look"}]
+        reply = api(messages)
+        _, calls = provider.parse_reply(reply)
+        self.assertEqual(reply["usage"]["total_tokens"], 37)
+        self.assertEqual([provider.arguments(c["function"]) for c in calls], [{"path": "a"}, {"path": "b"}])
+        messages.append({"role": "assistant", "content": "", "tool_calls": calls})
+        messages.extend({"role": "tool", "tool_call_id": k, "content": "data"} for k in ("a", "b"))
+        self.assertEqual(provider.parse_reply(api(messages)), ("done", []))
+        path, auth, body = self.sent[1]
+        self.assertEqual((path, auth, body["system"]), ("/v1/messages", None, "instructions"))
+        self.assertEqual(self.headers[1]["x-api-key"], "example")
+        self.assertEqual(self.headers[1]["anthropic-version"], "2023-06-01")
+        self.assertEqual(body["messages"][1]["content"], blocks)
+        self.assertEqual(body["messages"][2], {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": k, "content": "data"} for k in ("a", "b")]})
+        self.assertIn("input_schema", body["tools"][0])
+        self.assertGreater(body["max_tokens"], 0)
+        for _ in range(4):
+            with self.assertRaises(ValueError):
+                api(messages)
+
+    def test_nim_style_chat_preserves_model_name_and_bearer_auth(self):
+        api = provider.Provider(self.url + "/v1", "vendor/model", "example")
+        self.replies.append(provider.envelope("done", []))
+        self.assertEqual(provider.parse_reply(api([{"role": "user", "content": "hello"}])), ("done", []))
+        path, auth, body = self.sent[0]
+        self.assertEqual((path, auth, body["model"]), ("/v1/chat/completions", "Bearer example", "vendor/model"))
+        self.assertNotIn("x-api-key", self.headers[0])
+
+    def test_incomplete_messages_usage_does_not_count_as_zero(self):
+        final = {"type": "message", "role": "assistant", "stop_reason": "end_turn",
+                 "content": [{"type": "text", "text": "done"}]}
+        for usage in [None, {"input_tokens": 5}, {"input_tokens": 5, "output_tokens": True},
+                      {"input_tokens": 5, "output_tokens": 1, "cache_read_input_tokens": -1}]:
+            self.assertIsNone(provider.messages_reply(final | {"usage": usage})["usage"])
 
     def test_responses_translates_function_calls_and_results(self):
         api = provider.Provider(self.url + "/v1/responses", "fixture", "example")

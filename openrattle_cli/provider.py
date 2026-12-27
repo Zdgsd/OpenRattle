@@ -70,14 +70,12 @@ def arguments(fn):
     return obj
 
 
-def post(endpoint, path, authorization, payload):
+def post(endpoint, path, auth_headers, payload):
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     require(len(body) <= 2 * 1024 * 1024, "conversation limit reached; use /clear to start fresh")
     cls = http.client.HTTPSConnection if endpoint.scheme == "https" else http.client.HTTPConnection
     conn = cls(endpoint.hostname, endpoint.port, timeout=60)
-    headers = {"Content-Type": "application/json", "User-Agent": "OpenRattle/0.1"}
-    if authorization:
-        headers["Authorization"] = authorization
+    headers = {"Content-Type": "application/json", "User-Agent": "OpenRattle/0.1", **auth_headers}
     try:
         conn.request("POST", path, body, headers)
         response = conn.getresponse()
@@ -134,6 +132,51 @@ def responses_reply(obj):
     return envelope("\n".join(text), calls, obj.get("usage"))
 
 
+def messages_input(history):
+    """Anthropic expects all tool results in one user message after the assistant batch."""
+    turns = []
+    for msg in history:
+        if msg["role"] == "tool":
+            if turns[-1]["role"] == "assistant":
+                turns.append({"role": "user", "content": []})
+            turns[-1]["content"].append({"type": "tool_result", "tool_use_id": msg["tool_call_id"],
+                                         "content": msg["content"]})
+        elif msg.get("tool_calls"):
+            blocks = [{"type": "text", "text": msg["content"]}] if msg["content"] else []
+            for call in msg["tool_calls"]:
+                fn = call["function"]
+                blocks.append({"type": "tool_use", "id": call["id"], "name": fn["name"],
+                               "input": json.loads(fn["arguments"], object_pairs_hook=unique_fields)})
+            turns.append({"role": "assistant", "content": blocks})
+        else:
+            turns.append(msg)
+    return turns
+
+
+def messages_reply(obj):
+    require(isinstance(obj, dict) and obj.get("type") == "message" and obj.get("role") == "assistant"
+            and isinstance(obj.get("content"), list) and not obj.get("error"), "invalid Messages reply")
+    text, calls = [], []
+    for block in obj["content"]:
+        require(isinstance(block, dict), "invalid Messages block")
+        if block.get("type") == "text" and isinstance(block.get("text"), str):
+            text.append(block["text"])
+        elif block.get("type") == "tool_use" and isinstance(block.get("input"), dict):
+            calls.append(function_call(block.get("id"), block.get("name"), json.dumps(block["input"])))
+        else:
+            raise ValueError("unsupported Messages block")
+    require(obj.get("stop_reason") == ("tool_use" if calls else "end_turn"), "incomplete Messages reply")
+    usage = obj.get("usage")
+    if isinstance(usage, dict):
+        counts = [usage.get("input_tokens"), usage.get("output_tokens"),
+                  usage.get("cache_creation_input_tokens", 0), usage.get("cache_read_input_tokens", 0)]
+        if all(type(n) is int and n >= 0 for n in counts):
+            usage = usage | {"total_tokens": sum(counts)}
+        else:
+            usage = None
+    return envelope("\n".join(text), calls, usage)
+
+
 class Provider:
     def __init__(self, url, model, key):
         parsed = urlsplit(url)
@@ -145,19 +188,30 @@ class Provider:
         require(model and model.isprintable() and (not key or (key.isascii() and key.isprintable())),
                 "invalid model or key")
         self.endpoint, self.model = parsed, model
-        self.authorization = f"Bearer {key}" if key else None
         self.host = parsed.hostname
         self.path = parsed.path.rstrip("/") or "/v1"
-        if not self.path.endswith(("/chat/completions", "/responses")):
-            self.path += "/chat/completions"
+        if self.path.endswith("/v1/messages"):
+            self.headers = {"anthropic-version": "2023-06-01"}
+            if key:
+                self.headers["x-api-key"] = key
+        else:
+            self.headers = {"Authorization": f"Bearer {key}"} if key else {}
+            if not self.path.endswith(("/chat/completions", "/responses")):
+                self.path += "/chat/completions"
 
     def __call__(self, messages):
+        if self.path.endswith("/v1/messages"):
+            tools = [{"name": f["name"], "description": f["description"], "input_schema": f["parameters"]}
+                     for f in (tool["function"] for tool in TOOLS)]
+            payload = {"model": self.model, "system": messages[0]["content"], "max_tokens": 4096,
+                       "messages": messages_input(messages[1:]), "tools": tools, "stream": False}
+            return messages_reply(post(self.endpoint, self.path, self.headers, payload))
         if self.path.endswith("/responses"):
             payload = {"model": self.model, "instructions": messages[0]["content"], "stream": False,
                        "store": False, "input": list(responses_input(messages[1:])),
                        "tools": [{"type": "function", **t["function"]} for t in TOOLS]}
-            return responses_reply(post(self.endpoint, self.path, self.authorization, payload))
-        return post(self.endpoint, self.path, self.authorization,
+            return responses_reply(post(self.endpoint, self.path, self.headers, payload))
+        return post(self.endpoint, self.path, self.headers,
                     {"model": self.model, "messages": messages, "tools": TOOLS, "stream": False})
 
 
@@ -218,7 +272,7 @@ class Astra:
         request = {"tools": SCHEMAS, "transcript": messages[1:]}
         prompt = messages[0]["content"] + "\n" + FORMAT + "\n" + json.dumps(request, ensure_ascii=False)
         model = {"providerID": "xingchiapi", "id": self.model, "variant": "low"}
-        result = post(self.endpoint, "/api/experimental/generate/text", self.authorization,
+        result = post(self.endpoint, "/api/experimental/generate/text", {"Authorization": self.authorization},
                       {"model": model, "prompt": prompt})
         require(isinstance(result, dict) and isinstance(result.get("data"), dict), "invalid generation result")
         return astra_reply(result["data"].get("text"))

@@ -25,7 +25,8 @@ def notices(source, out):
 
 
 def stage(folder):
-    for name in ("LICENSE", "openrattle", "docs/WORKSPACE.md", "benchmark/__init__.py", "benchmark/replay.py",
+    for name in ("LICENSE", "notices/skills.txt", "openrattle", "docs/WORKSPACE.md",
+                 "benchmark/__init__.py", "benchmark/replay.py",
                  "benchmark/replay_checks.py", "benchmark/proof/Lib.antt", "benchmark/proof/antt-project.json"):
         copy(ROOT / name, folder / name)
     (folder / "openrattle").chmod(0o755)

@@ -6,6 +6,8 @@ import time
 from .policy import LABEL
 from .provider import SYSTEM, arguments, parse_reply
 from .runner import run_tests
+from .skills import PONYTAIL
+from .state import MAX_BATCH
 from .workspace import Declined, Refused
 
 
@@ -30,12 +32,13 @@ def transcript(calls, round_number):
 
 
 class Session:
-    def __init__(self, workspace, provider, budget):
+    def __init__(self, workspace, provider, budget, *, ponytail=False):
         self.workspace = workspace
         self.policy = workspace.policy
         self.state = self.policy.state
         self.tell = workspace.tell
         self.provider, self.budget = provider, budget
+        self.ponytail = ponytail
         self.history = []
         self.last = "No requests yet."
         self.edits = self.checks = 0
@@ -92,6 +95,9 @@ class Session:
     def turn(self, prompt):
         self.edits = self.checks = self.attempts = self.requests = 0
         self.tokens = 0
+        self.output_tokens = 0
+        self.provider_seconds = 0.0
+        self.complete_output = True
         self.complete_usage = True
         start = time.monotonic()
         outcome = "interrupted"
@@ -99,24 +105,33 @@ class Session:
             outcome = self._turn(prompt)
             return outcome
         finally:
+            if outcome == "interrupted":
+                self.complete_usage = False
             usage = f"{self.tokens:,} tokens" if self.complete_usage and self.requests else "tokens unknown"
-            self.last = (f"{outcome} · {count(self.requests, 'model request')} · {self.attempts}/{self.budget} tools · "
+            if self.complete_usage and self.complete_output and self.provider_seconds > 0:
+                rate = self.output_tokens / self.provider_seconds
+                usage += f" · {self.output_tokens:,} output · {rate:.1f} tok/s (provider time)"
+            tools = count(self.attempts, "tool") if self.budget is None else f"{self.attempts}/{self.budget} tools"
+            self.last = (f"{outcome} · {count(self.requests, 'model request')} · {tools} · "
                          f"{count(self.edits, 'edit')} · {count(self.checks, 'test run')} · {usage} · "
                          f"{time.monotonic()-start:.1f}s")
 
     def _turn(self, prompt):
         self.workspace.stale.clear()
-        system = SYSTEM
+        system = SYSTEM + ("\n" + PONYTAIL if self.ponytail else "")
         if self.state.notes:
             system += "\nUser's project notes:\n" + "\n".join(self.state.notes)
         messages = [{"role": "system", "content": system}, *self.history,
                     {"role": "user", "content": prompt}]
         remaining = self.budget
         previous, streak, longest = None, 0, 0
-        while remaining:
+        refused_rounds = 0
+        while remaining is None or remaining > 0:
             self.requests += 1
+            started = time.perf_counter()
             try:
                 raw = self.provider(messages)
+                self.provider_seconds += time.perf_counter() - started
                 text, calls = parse_reply(raw)
             except (ValueError, RecursionError) as exc:
                 self.complete_usage = False
@@ -124,9 +139,16 @@ class Session:
                 self.tell(f"Model request stopped: {exc}. Check /changes before retrying. Session undo is available.")
                 return "model_error"
             usage = raw.get("usage")
-            total = usage.get("total_tokens") if isinstance(usage, dict) else None
-            if type(total) is int and total > 0:
+            if not isinstance(usage, dict):
+                usage = {}
+            total = usage.get("total_tokens")
+            output = usage.get("output_tokens", usage.get("completion_tokens"))
+            if type(total) is int and 0 < total < 2**63:
                 self.tokens += total
+                if type(output) is int and 0 <= output <= total:
+                    self.output_tokens += output
+                else:
+                    self.complete_output = False
             else:
                 self.complete_usage = False
             reply = {"role": "assistant", "content": text}
@@ -139,14 +161,18 @@ class Session:
 
             # Entire batch checked and any incident persisted before the first
             # filesystem operation. Denied attempts consume budget too.
-            verdicts = self.policy.batch(calls, remaining)
+            # Each replay witness records the effective native cap for this batch.
+            cap = MAX_BATCH if remaining is None else min(remaining, MAX_BATCH)
+            verdicts = self.policy.batch(calls, cap)
             wire = list(transcript(calls, len(messages)))
             messages.append(reply | {"tool_calls": wire})
             observations = []
+            effects = self.edits + self.checks
             for call, verdict in zip(wire, verdicts, strict=True):
                 if verdict == "cut":
                     break
-                remaining -= 1
+                if remaining is not None:
+                    remaining -= 1
                 self.attempts += 1
                 if verdict == "run":
                     try:
@@ -162,9 +188,16 @@ class Session:
                 observations.append(observation)
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
 
-            if not remaining:
+            if remaining == 0:
                 self.tell(f"Stopped at {self.budget} tool attempts. Review the changes before continuing.")
                 return "budget"
+            if remaining is None:
+                # A failed round is different from a successful read with unchanged output.
+                progressed = any(observations) or self.edits + self.checks > effects
+                refused_rounds = 0 if progressed else refused_rounds + 1
+                if refused_rounds == 4:
+                    self.tell("Paused · four consecutive rounds without a completed tool. Review the refusals.")
+                    return "paused"
             if observations and all(observations):
                 streak = streak + 1 if observations == previous else 1
                 previous = observations

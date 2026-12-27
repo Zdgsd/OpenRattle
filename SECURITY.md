@@ -8,6 +8,8 @@ The [workspace agent](docs/WORKSPACE.md#execution-limits) lets a model read visi
 
 Use a trusted terminal for review. Read the full diff and type each approval yourself. The optional `--astra` route trusts the local OpenCode service and its Xingchi configuration. Keep its registration file private. Direct connections send `OPENRATTLE_KEY` to the selected model endpoint when set. Never include secrets in `--ask` arguments, chat or notes.
 
+Interactive sessions have no total tool count cap by default. Repeated model requests can incur charges. Use `--budget N` to limit attempts, Ctrl-C to interrupt, and provider-side spending controls for a monetary limit. `--ask` and pipes default to 24 attempts. A bundled skill cannot approve an operation.
+
 The separate benchmark REPL (`//:repl`) invokes `sh -c` under the user's permissions. It lacks workspace confinement and human approval. Keep secrets out of that process environment and run it only in a disposable, isolated fixture.
 
 A Rattle or AnTT check does not remove these operational risks. Proof claims are limited by their contracts, trusted base and excluded modules.

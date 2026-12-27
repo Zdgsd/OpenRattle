@@ -9,8 +9,8 @@ from .terminal import visible
 from .workspace import Refused
 
 MAX_DRAFT = 16384
-COMMANDS = ("/help", "/changes", "/undo", "/check", "/status", "/guard", "/remember", "/memory",
-            "/forget", "/skill", "/skills", "/use", "/drop", "/clear", "/quit")
+COMMANDS = ("/help", "/changes", "/undo", "/check", "/status", "/tools", "/guard", "/remember", "/memory",
+            "/forget", "/ponytail", "/skill", "/skills", "/use", "/drop", "/clear", "/quit")
 WORDMARK = (
     ("█▀▀█ █▀▀█ █▀▀ █▀▀▄", "█▀▀█ █▀▀█ ▀█▀ ▀█▀ █   █▀▀"),
     ("█  █ █▄▄█ █▀▀ █  █", "█▄▄▀ █▄▄█  █   █  █   █▀▀"),
@@ -161,7 +161,8 @@ class Screen:
             win.refresh()
             return 0
         heading = "Review" if review else "OpenRattle"
-        badge = f"{self.model}  ·  {self.budget} tools/turn"
+        limit = "no tool count cap" if self.budget is None else f"{self.budget} tools/turn"
+        badge = f"{self.model}  ·  {limit}"
         self.put(0, 2, heading, self.accent | curses.A_BOLD)
         x = max(16, self.cols - width(badge) - 2)
         self.put(0, 15, self.project[:max(0, x - 18)] if x > 18 else "", curses.A_BOLD)
