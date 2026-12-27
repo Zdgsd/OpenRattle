@@ -29,6 +29,10 @@ class Declined(Refused):
     """A human veto ends the request, including the rest of the batch."""
 
 
+class ReadRequired(Refused):
+    """An exact replacement needs a snapshot from a full read."""
+
+
 def valid_page_arg(key, value):
     return type(value) is int and 1 <= value <= PAGE_LIMITS[key]
 
@@ -280,7 +284,7 @@ class Workspace:
         if old or (path in self.seen and not self.seen[path].text):
             before = self.seen.get(path)
             if before is None:
-                raise Refused("Read this file before editing it.")
+                raise ReadRequired("Read this file before editing it.")
             if before.mode & 0o7000:
                 raise Refused("Special file permissions are unsupported.")
             position = before.text.find(old)

@@ -11,7 +11,7 @@ from .repair import Repair, StopRepair
 from .runner import run_tests, test_tools_installed
 from .skills import PONYTAIL
 from .state import MAX_BATCH
-from .workspace import Declined, Refused
+from .workspace import Declined, ReadRequired, Refused
 
 
 class UnknownEdit(Exception):
@@ -127,8 +127,14 @@ class Session:
         except Refused as exc:
             if attempt["events"] == ["run"]:
                 attempt["events"] = ["refused"]
-            self.tell(f"{name}: {exc}")
-            return str(exc), None
+            message = str(exc)
+            if self.read_pages and isinstance(exc, ReadRequired):
+                message += " Use read with path only. Omit offset and limit."
+                if self.python_change and self.budget is not None:
+                    left = count(self.budget - self.attempts, "tool attempt")
+                    message += f" {left} left after this call. Leave one unused after testing for the final answer."
+            self.tell(f"{name}: {message}")
+            return message, None
         except OSError as exc:
             if attempt["events"] == ["run"]:
                 attempt["events"] = ["refused"]
