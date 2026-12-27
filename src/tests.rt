@@ -31,6 +31,14 @@ fn reviewed_snapshot_required() {
 }
 
 #[test]
+fn change_evidence_needs_current_success_and_tests() {
+    assert!(tool_loop::supports_change(true, true, true));
+    assert!(!tool_loop::supports_change(false, true, true));
+    assert!(!tool_loop::supports_change(true, false, true));
+    assert!(!tool_loop::supports_change(true, true, false));
+}
+
+#[test]
 fn early_pause_preserves_double_checks() {
     assert!(!tool_loop::pause_reads(2, true));
     assert!(tool_loop::pause_reads(3, true));

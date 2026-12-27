@@ -32,6 +32,7 @@ def response(*calls, text=""):
 
 ANSWER = response(text="Finished.")
 READ = response(call(path="source.txt"))
+ONE_TEST = ".\n" + "-" * 70 + "\nRan 1 test in 0.001s\n\nOK\n"
 
 
 class Fixture(unittest.TestCase):
@@ -440,11 +441,22 @@ class AgentTests(Fixture):
     def test_new_workflow_requires_an_edit_and_observed_positive_test_count(self):
         test = response(call("test"))
         for i, (code, line) in enumerate([(0, "Ran 0 tests in 0.01s"), (1, "Ran 1 test in 0.01s"),
-                                          (0, "Ran 1 test in 0.01s")]):
+                                          (0, "Ran 1 test in 0.01s"), (0, ONE_TEST)]):
             edit = response(call("edit", path=f"file{i}.py", old="", new="pass"))
-            with patch("openrattle_cli.session.run_tests", return_value=(code, line)):
+            with patch.object(runner, "BWRAP", Path("/usr/bin/true")), \
+                    patch.object(runner, "sandbox", return_value=(code, line)):
                 self.session([edit, test, ANSWER]).turn("work")
-            self.assertEqual("edit-test" in self.state.skills, i == 2)
+            self.assertEqual("edit-test" in self.state.skills, i == 3)
+
+    def test_later_edit_invalidates_learning_even_in_an_ordinary_turn(self):
+        edit = response(call("edit", path="app.py", old="", new="pass"))
+        later = response(call("edit", path="other.py", old="", new="pass"))
+        with patch.object(runner, "BWRAP", Path("/usr/bin/true")), patch.object(runner, "sandbox", return_value=(0, ONE_TEST)):
+            session = self.session([edit, response(call("test")), later, ANSWER])
+            self.assertEqual(session.turn("fix"), "answered")
+        self.assertNotIn("edit-test", self.state.skills)
+        self.assertIn("VerificationIncomplete", session.status())
+        self.assertIn("edited after", session.status())
 
     def test_empty_file_and_overlapping_replacements(self):
         self.path.write_text("")
@@ -590,6 +602,150 @@ class AgentTests(Fixture):
         result = subprocess.run([ROOT / "openrattle", "--check"], cwd=self.root, env=env,
                                 capture_output=True, text=True, check=True, timeout=10)
         self.assertIn("1 dispatch case", result.stdout)
+
+
+@unittest.skipUnless(GATE.is_file(), "build //:gate for Python change checks")
+class ChangeTests(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.policy = Policy(self.state, self.log.append)
+        self.workspace = Workspace(self.root, self.policy, self.log.append, lambda _: True)
+        self.edit = response(call("edit", path="app.py", old="", new="value = 1\n"))
+        self.test = response(call("test"))
+        self.tests = self.root / "test_app.py"
+        self.tests.write_text("import unittest, app\nclass T(unittest.TestCase):\n"
+                              "    def test_value(self): self.assertEqual(app.value, 1)\n")
+        installed = patch.object(runner, "BWRAP", Path("/usr/bin/true"))
+        installed.start()
+        self.addCleanup(installed.stop)
+
+    def test_native_evidence_rejects_each_missing_fact(self):
+        for current in (False, True):
+            for success in (False, True):
+                for ran in (False, True):
+                    expected = "CandidateReady" if current and success and ran else (
+                        "VerificationFailed" if current and not success else "VerificationIncomplete")
+                    self.assertEqual(self.policy.evidence(current, success, ran), expected)
+        for bad in ["evidence 1 1", "evidence 1 1 1 extra", "evidence 1 1 2", "apply 1 1 extra"]:
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                self.policy.run([(bad, "CandidateReady")])
+
+    def test_claim_without_edit_or_test_cannot_finish_a_change(self):
+        session = self.session([response(text="All tests passed. Accepted."), ANSWER, self.edit, ANSWER])
+        command(session, "/python-change fix the bug")
+        self.assertIn("VerificationIncomplete", session.status())
+        self.assertIn("no reviewed", session.status())
+        self.assertNotIn("Accepted", session.status())
+        self.assertIn("fix the bug", self.requests[0][-1]["content"])
+        self.assertEqual(session.turn("question"), "answered")
+        self.assertNotIn("Verification", session.status())
+        self.assertEqual(session.turn("fix", python_change=True), "VerificationIncomplete")
+        self.assertIn("no completed", session.status())
+        with self.assertRaises(Refused):
+            command(session, "/python-change")
+
+    def test_nonzero_exit_zero_tests_skips_ambiguous_reports_and_retry(self):
+        for i, (code, output, grade) in enumerate([
+            (1, ONE_TEST, "VerificationFailed"),
+            (0, ONE_TEST.replace(".\n-", "\n-").replace("1 test", "0 tests"), "VerificationIncomplete"),
+            (0, ONE_TEST.replace(".\n-", "s\n-").replace("OK", "OK (skipped=1)"), "VerificationIncomplete"),
+            (0, ONE_TEST + ONE_TEST, "VerificationIncomplete"),
+            (0, ONE_TEST.replace("1 test", "2 tests"), "VerificationIncomplete"),
+            (0, ONE_TEST, "CandidateReady"),
+        ]):
+            edit = response(call("edit", path=f"app{i}.py", old="", new="pass"))
+            session = self.session([edit, self.test, self.test, ANSWER])
+            with self.subTest(i=i), patch.object(runner, "sandbox", side_effect=[(0, ONE_TEST), (code, output)]):
+                self.assertEqual(session.turn("fix", python_change=True), grade)
+                self.assertIn(grade, session.status())
+                self.assertEqual("edit-test" in self.state.skills, grade == "CandidateReady")
+
+    def test_stale_during_execution_or_after_answer_cannot_keep_a_pass(self):
+        def change(_):
+            self.tests.write_text("# changed\n")
+            return 0, ONE_TEST
+
+        session = self.session([self.edit, self.test, ANSWER])
+        with patch.object(runner, "sandbox", side_effect=change):
+            self.assertEqual(session.turn("fix", python_change=True), "VerificationIncomplete")
+        self.assertIn("snapshot", session.status())
+        self.assertNotIn("edit-test", self.state.skills)
+        edit = response(call("edit", path="other.py", old="", new="pass"))
+        session = self.session([edit, self.test, ANSWER])
+        with patch.object(runner, "sandbox", return_value=(0, ONE_TEST)):
+            self.assertEqual(session.turn("fix", python_change=True), "CandidateReady")
+        self.assertIn("1 test", session.status())
+        self.assertIn("snapshot", session.status())
+        self.tests.unlink()
+        command(session, "/status")
+        self.assertIn("VerificationIncomplete", self.log[-1])
+        self.assertNotIn("CandidateReady", self.log[-1])
+        self.tests.write_text("# changed\n")
+        self.assertNotIn("CandidateReady", session.status())
+
+    def test_reviewed_bytes_must_match_and_net_change_is_required(self):
+        def replies():
+            yield self.edit
+            (self.root / "app.py").write_text("other = 2\n")
+            yield self.test
+            yield ANSWER
+        with patch.object(runner, "sandbox", return_value=(0, ONE_TEST)):
+            changed = self.session(replies())
+            self.assertEqual(changed.turn("fix", python_change=True), "VerificationIncomplete")
+            read = response(call(path="app.py"))
+            one = response(call("edit", path="app.py", old="2", new="3"))
+            two = response(call("edit", path="app.py", old="3", new="2"))
+            reverted = self.session([read, one, read, two, self.test, ANSWER])
+            self.assertEqual(reverted.turn("fix", python_change=True), "VerificationIncomplete")
+            self.assertNotIn("edit-test", self.state.skills)
+
+    def test_interrupted_or_refused_retry_cannot_reuse_earlier_test(self):
+        for i, exc in enumerate([KeyboardInterrupt(), Refused("Test stopped: time limit."), OSError()]):
+            edit = response(call("edit", path=f"file{i}.py", old="", new="pass"))
+            session = self.session([edit, self.test, self.test, ANSWER])
+            with self.subTest(i=i), patch.object(runner, "sandbox", side_effect=[(0, ONE_TEST), exc]):
+                if isinstance(exc, KeyboardInterrupt):
+                    with self.assertRaises(KeyboardInterrupt):
+                        session.turn("fix", python_change=True)
+                    self.assertIn("Blocked", session.status())
+                else:
+                    self.assertEqual(session.turn("fix", python_change=True), "VerificationIncomplete")
+                self.assertNotIn("CandidateReady", session.status())
+                self.assertNotIn("edit-test", self.state.skills)
+
+    def test_missing_isolation_denial_and_out_of_scope_edits(self):
+        with patch.object(runner, "BWRAP", self.root / "absent"):
+            self.assertEqual(self.session([]).turn("fix", python_change=True), "Blocked")
+        self.assertFalse(self.requests)
+        self.workspace.confirm = Mock(return_value=False)
+        outside = response(call("edit", path="outside.txt", old="", new="no"))
+        self.assertEqual(self.session([outside, ANSWER]).turn("fix", python_change=True), "VerificationIncomplete")
+        self.workspace.confirm.assert_not_called()
+        self.assertEqual(self.session([self.edit]).turn("fix", python_change=True), "Blocked")
+        self.assertFalse((self.root / "app.py").exists())
+
+    def test_one_shot_change_requires_evidence_for_exit_zero(self):
+        argv = ["openrattle", "--workspace", str(self.root), "--python-change", "fix"]
+        with patch.dict(os.environ, {"XDG_STATE_HOME": str(self.folder / "state")}, clear=True), \
+                patch("sys.argv", argv), patch("openrattle_cli.terminal.Provider") as provider, \
+                patch("openrattle_cli.terminal.confirm", return_value=True), redirect_stdout(io.StringIO()) as output:
+            provider.return_value.side_effect = [ANSWER, self.edit, self.test, ANSWER]
+            self.assertEqual(main(), 1)
+            self.assertIn("VerificationIncomplete", output.getvalue())
+            with patch.object(runner, "sandbox", return_value=(0, ONE_TEST)):
+                self.assertEqual(main(), 0)
+            self.assertIn("CandidateReady", output.getvalue())
+            self.assertIn("2/24 tools", output.getvalue())
+
+    @unittest.skipUnless(os.environ.get("OPENRATTLE_TEST_BWRAP"), "set a trusted OPENRATTLE_TEST_BWRAP")
+    def test_real_discovery_then_undo_and_next_request(self):
+        session = self.session([self.edit, self.test, ANSWER, ANSWER])
+        with patch.object(runner, "BWRAP", Path(os.environ["OPENRATTLE_TEST_BWRAP"])):
+            self.assertEqual(session.turn("fix", python_change=True), "CandidateReady")
+            self.assertIn("edit-test", Project(self.folder).skills)
+            command(session, "/undo")
+            self.assertNotIn("CandidateReady", session.status())
+            self.assertEqual(session.turn("fix again", python_change=True), "VerificationIncomplete")
 
 
 class TestRunner(Fixture):
