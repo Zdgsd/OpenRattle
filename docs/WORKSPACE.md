@@ -14,7 +14,7 @@ Use a **separate, disposable project** with no sensitive data. The terminal need
 
 ### Full-screen terminal
 
-On an interactive terminal with `curses` and cursor positioning, OpenRattle opens the full-screen interface automatically. `--tui` requires this mode; `--plain` keeps the line prompt and normal scrollback. Pipes, `--check`, `--demo` and `--ask` use plain output. Use a UTF-8 terminal at least 48 columns wide and 12 rows high. `NO_COLOR` disables the color accents.
+On an interactive terminal with `curses` and cursor positioning, OpenRattle opens the full-screen interface automatically. `--tui` requires this mode; `--plain` keeps the line prompt and normal scrollback. Pipes, `--check`, `--demo`, `--ask` and `--python-change` use plain output. Use a UTF-8 terminal at least 48 columns wide and 12 rows high. `NO_COLOR` disables the color accents.
 
 | Key | Action |
 |---|---|
@@ -66,7 +66,24 @@ Start with a request such as `Read greeting.py, change the welcome text, and run
 | `edit` | After a read, propose a unique exact replacement. An empty original creates a file in an existing directory or fills a file read as empty. Review the diff. Only typing `yes` in a terminal approves that proposal. |
 | `test` | Request approval to run Python `unittest` discovery in Bubblewrap on a read-only snapshot of visible `.py` files. The reviewed snapshot must still match before execution. |
 
-Declining an edit or test stops the request. Piped input cannot approve either. Ctrl-C interrupts the foreground request; completed edits stay on disk. `--budget N` or `OPENRATTLE_BUDGET` sets the attempted calls **per request**. Use any positive integer or `unlimited`. With interactive input and output the default is `unlimited`; `--ask` and pipes default to 24. Each reply can contain up to 64 calls. Multiple batches can continue beyond 64. Every refusal counts. At a finite limit the remaining calls are skipped and the turn stops without another model request. Incomplete turns are omitted from chat history. An uncapped turn can keep incurring provider charges until completion, refusal, pause, failure or interruption. It has no spend limit.
+Declining an edit or test stops the request. Piped input cannot approve either. Ctrl-C interrupts the foreground request; completed edits stay on disk. An edit I/O error stops the batch and clears chat. Check the actual files before retrying, since a write may already have taken effect. `--budget N` or `OPENRATTLE_BUDGET` sets the attempted calls **per request**. Use any positive integer or `unlimited`. With interactive input and output the default is `unlimited`; `--ask`, `--python-change` and pipes default to 24. Each reply can contain up to 64 calls. Multiple batches can continue beyond 64. Every refusal counts. At a finite limit the remaining calls are skipped and the turn stops without another model request. Incomplete turns are omitted from chat history. An uncapped turn can keep incurring provider charges until completion, refusal, pause, failure or interruption. It has no spend limit.
+
+### Python change checks
+
+Use `/python-change TASK` in the terminal or `./openrattle --workspace /path/to/sample --python-change "Fix the off-by-one error in bounds.py"` from a fresh build. This requests **one reviewed Python change with a local test check**. It requires Bubblewrap and util-linux, restricts edits to `.py` files and keeps the usual approval for every diff and test run. Review the final diff and test coverage yourself. Approved edits go directly to the project and remain there on failure.
+
+Read the `Python change` line after the model's reply. `answered` only describes the conversation. The separate decision is:
+
+| Result | Meaning |
+|---|---|
+| `CandidateReady` | A reviewed net change remains, the last completed check covers the current Python snapshot, and the process exited zero with one clean, positive `unittest` summary. Ready for human review. |
+| `VerificationFailed` | The current snapshot's test process exited nonzero. Inspect the output, including possible setup failures. |
+| `VerificationIncomplete` | Evidence is missing or stale. Examples include no edit, restored original bytes, no tests, a skipped or ambiguous report, a refused retry or an edit after testing. |
+| `Blocked` | For example, a missing isolation tool, denied approval, exhausted budget, provider error, interruption or uncertain write stopped the request. |
+
+`--python-change` exits 0 only for `CandidateReady`. Ctrl-C exits 130 in one-shot mode. Ordinary `--ask` keeps its original answer-based exit code; a turn that edited Python also shows the evidence line. `/status` rechecks current results against the visible Python files without running code or contacting a model. A detected mismatch invalidates that result for the rest of the request. A new request starts without test evidence.
+
+The local receipt contains the snapshot SHA-256, exit code and count when recognized. The snapshot covers sorted relative paths, file modes and contents for the visible `.py` files. The sandbox gets copies of their contents with ordinary temporary-file permissions. Extra output, warnings, skips or an unfamiliar report layout can leave the count unconfirmed. Project tests and their output can be modified or misleading. The receipt is held in memory and cannot establish independent acceptance, test adequacy, or correctness. No `Accepted` decision is issued. A separate grader and durable recovery are still needed.
 
 ### Files the agent can read but cannot change
 
@@ -79,6 +96,7 @@ The Python workspace checks names relative to the project root. It cannot recogn
 | Command | Effect |
 |---|---|
 | `/changes` · `/undo` | Show the last 32 applied session edits or review reversing the latest. Undo refuses to overwrite new edits. This is an in-memory stack, separate from Git. |
+| `/python-change TASK` | Request reviewed `.py` edits followed by a test run. See [Python change checks](#python-change-checks). |
 | `/check` | Recheck the project library offline. Also available as `./openrattle --check --workspace /path/to/sample`. |
 | `/tools` | List the five workspace tools. Report missing Bubblewrap or util-linux before a test request. Presence alone cannot establish that user namespaces work. |
 | `/status` | Show the last outcome, requests, attempts, edits, tests, usage and elapsed time including review. Output tok/s divides total output tokens by time inside provider calls, including network and prompt processing. It excludes tools and human review. Missing totals show unknown usage; missing output counts suppress the rate. |
@@ -89,7 +107,7 @@ The Python workspace checks names relative to the project root. It cannot recogn
 | `/skill review Check the change for missing tests` | Save a reusable prompt. `/use review [TASK]` sends it, `/drop review` removes it. Up to 12 notes and 12 project skills of 512 characters each. Bundled skills use a separate namespace. |
 | `/clear` · `/quit` | Clear chat and read snapshots, or exit. |
 
-Only human input is parsed for these commands. A prompt sent via `/use` remains part of the chat until cleared. After an edit conflict followed by a reviewed replacement in the same request, the agent can save `refresh-edit`. An edit followed by a zero exit and a positive `unittest` count can save `edit-test`. These are fixed prompt templates selected by observed events. They never overwrite an existing skill, carry no project text, run only on `/use`, and grant no permissions. Test output can be misleading; inspect it.
+Only human input is parsed for these commands. A prompt sent via `/use` remains part of the chat until cleared. After an edit conflict followed by a reviewed replacement in the same request, the agent can save `refresh-edit`. At the end of an answered turn, a current `CandidateReady` result can save `edit-test`. These are fixed prompt templates selected by observed events. They never overwrite an existing skill, carry no project text, run only on `/use`, and grant no permissions. Test output can be misleading; inspect it.
 
 ## What the agent learns and checks
 

@@ -113,6 +113,7 @@ Build coding-agent features on top of the policy and execution boundary:
 - [x] File listing, bounded file reads and literal text search.
 - [x] Structured single-file replacement with exact matching and reviewed application.
 - [x] Diff preview before approval.
+- [x] [Report Python change readiness separately from a model answer](docs/WORKSPACE.md#python-change-checks). Require current local evidence and invalidate it on a later edit or unsuccessful retry. Independent acceptance and durable receipts remain open.
 - [ ] Atomic writes, backup or rollback behavior, and conflict detection.
 - [ ] Explicit test/build command execution.
 - [ ] Git diff and status summaries.

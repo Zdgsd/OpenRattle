@@ -172,3 +172,35 @@ At [`41405c2`](https://github.com/Zdgsd/OpenRattle/tree/41405c2d80a47e9b9f4d28b9
 In six local pairs per engine, adding Blood increased job time by a median [326.68% on the VM](../benchmark/conformance/vm.json) and [266.90% with native compilation](../benchmark/conformance/native.json). These are per-pair increases over collecting the same observations and checking them in Python. Blood added no detections on this set. Its independent model and graph checks stay in the offline lab. The measurements exclude provisioning and hosted CI. They provide no estimate of agent latency, token use or coding quality. Implementation refinement remains open.
 
 With `BLOOD_BIN`, `BLOOD_SOURCE` and `RATTLE_KIT` set as in the protocol, the [M0 verification commands](#qwen4-35b-workspace-calibration) passed again. Bazel used `--batch` and `--repo_env=CC=/usr/bin/gcc --jobs=3`. All three targets built, 14 Rattle tests and 234 replay examples passed, AnTT admitted 17 core and 244 replay declarations with no holes or rejections, and both invalid controls exited 1. The demo preserved Jo's name. The 68 benchmark tests covered 86% (93% for the coordinator); 52 workspace tests covered 91%. Ruff and Pyright passed. The [M0 regrade](../benchmark/m0-qwen4-35b/#reproduction-and-checks) reproduced all 18 saved grades without inference.
+
+### Python change evidence
+
+The [first M2 implementation](https://github.com/Zdgsd/OpenRattle/tree/0495017f0f8fe9aec60265c880f5167b27f0802c) adds an explicit [Python change request](WORKSPACE.md#python-change-checks). The earlier session saved `edit-test` on a line matching a positive count, even if a subsequent edit invalidated the check. A [regression test](../tests/test_agent.py) reproduced this. Other controls exposed an uncertain write followed by a false ready decision, interruption during assessment and a stale result after a permission-only change. All now withhold readiness. Each new request starts without a receipt.
+
+The [workspace fixtures](../benchmark/test_evidence.py) used the native gate, isolated `unittest` discovery in Bubblewrap and a fresh directory for each history. The scripted provider repeated an ID across batches and claimed success even on failures. Each [Blood model](../benchmark/conformance/evidence.blood) run checked the final workspace decisions against its own rules for those fixed events. Both VM and native passed 11/11, with `blood check` and `blood lint` passing as well.
+
+| Observed decision | Histories |
+|---|---|
+| `CandidateReady` (2) | Edit then pass; edit, pass, edit again and rerun successfully. |
+| `VerificationIncomplete` (6) | Claim only; edit without a check; pass without an edit; zero tests; post-test edit; external Python file added after testing. |
+| `VerificationFailed` (1) | The current candidate failed the assertion. |
+| `Blocked` (2) | Interrupt a second test review after a pass; decline test review. |
+
+Only the two eligible fixtures advanced to review. The model receives event labels from the harness and checks the final decision. It does not verify filesystem operations, project test integrity, the accuracy of an event label or arbitrary histories. The [in-memory receipt](../openrattle_cli/evidence.py) checks reviewed bytes and modes against the test snapshot. A project can change its tests or imitate even a clean report. `CandidateReady` carries no independent acceptance, rollback or promotion authority. Staged candidates, durable recovery, operation identity and a separate grader are outstanding.
+
+Reproduce with the [M1 toolchain](../benchmark/conformance/#reproduce), [local test environment](#december-27-workspace-and-benchmark-controls) and a trusted `OPENRATTLE_TEST_BWRAP`:
+
+```sh
+export USE_BAZEL_VERSION=9.3.1
+bazel --batch build --repo_env=CC=/usr/bin/gcc --lockfile_mode=off --jobs=3 --noshow_progress //:agent //:gate //:repl
+bazel --batch test --repo_env=CC=/usr/bin/gcc --lockfile_mode=off --jobs=3 --noshow_progress //:tool_loop_test --test_output=all --nocache_test_results
+python3 -B -m unittest discover -s tests -p 'test_agent.py' -k ChangeTests -v
+BLOOD_ENGINE=vm python3 -B -m unittest benchmark.test_evidence -v
+BLOOD_ENGINE=native python3 -B -m unittest benchmark.test_evidence -v
+```
+
+The proof-enabled library target built with the new [`supports_change`](TOOL-LOOP-TRANSITIONS.md#workspace-entry-point) contract. A clean-clone negative-control build timed out after 220 s before testing the mutation. I then ran the compiler's `contracts` and `theorem` actions directly against temporary copies of `src`, `specs` and `proofs`. I used `bazel --batch aquery --repo_env=CC=/usr/bin/gcc --lockfile_mode=off --jobs=3 --noshow_progress 'mnemonic("Rattle.*", //:agent)' --output=commands` and the existing build's `external` and `bazel-out` inputs. Only the two outputs and the theorem's reference to `agent.contracts` were redirected into the temporary directory. The control exited 0 on both actions. Dropping each input in turn from the implementation while retaining the contract gave `contracts` exit 0 and `theorem` exit 1 at `tool_loop-supports_change-returns` in all three cases. This verdict covers the three-bit predicate. The gate driver, Python inputs, workspace and package remain unproved.
+
+The [broader checks](#qwen4-35b-workspace-calibration) passed: 15 native runtime tests, 67 workspace tests (92% coverage), 69 benchmark tests (86%), Ruff and Pyright. AnTT admitted 17 core and 244 replay declarations with no rejections or holes; both invalid controls exited 1. The native replay matched 234 examples. The M1 native comparison retained the same observation digest. The new gate SHA-256 is `07fca919574937001cb3540c0f8c3924a22f84fdf8376ea8a962101e207e501d`. Regrading M0 requires its original checkout and gate: the local `08f7b5f` checkout reproduced the 18 saved grades again. No new model benchmark ran.
+
+`python3 -B tools/package-agent.py` with a fresh archive path passed the staged demo. All 449 packaged file digests matched on extraction. With the local distro Bubblewrap binary added to the temporary installation, a pseudo-terminal and scripted loopback provider exercised `--python-change`: current pass exited 0; claim only, failure, declined edit and zero tests each exited 1. The portable archive still requires host Bubblewrap. These checks exercise the CLI and local policy; they do not measure coding performance.

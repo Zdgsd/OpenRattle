@@ -97,6 +97,8 @@ Build on the existing [workspace agent](WORKSPACE.md), [`Loop::attempt`](../src/
 
 ### M2 — Require current evidence before accepting a change
 
+**In progress:** [`/python-change` and `--python-change`](WORKSPACE.md#python-change-checks) require a net reviewed Python edit and a fresh, successful local check to report `CandidateReady`. The [first 11 histories](RESEARCH.md#python-change-evidence) exercise this rule in disposable projects. Project-controlled tests cannot grant `Accepted`. Durable execution records, isolated edit staging, independent grading and promotion remain open.
+
 - Record the user request, constraints and checkable obligations. Ask for clarification when an assumption changes scope or authority. An ordinary question can end as `Answered`. A coding request can produce `CandidateReady`, `VerificationFailed`, `VerificationIncomplete`, `Blocked` or `Accepted`.
 - Separate registration from authorization. Bind each permit to the exact operation, arguments, workspace, candidate, scope and expiry. Give each execution attempt its own identity. A reused provider ID cannot establish that two operations are equivalent.
 - Journal proposal, review, reservation, start, result and completion separately. Reconcile `Unknown` outcomes before retrying effects. Reject late results from an earlier use of an ID. Extend the isolated test runner with reviewed project-specific recipes, resource limits and cancellation cleanup.

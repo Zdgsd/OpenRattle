@@ -45,7 +45,9 @@ Type a request or press `/` to see commands. Use **Tab** to complete a command, 
 
 OpenRattle runs the agent loop and tools. Direct connections support non-streaming Chat Completions (including compatible NVIDIA NIM deployments), Responses and a subset of Anthropic Messages. The optional Astra connection uses OpenCode for stateless text generation. **Your model can read visible files, test output and project notes.**
 
-Interactive turns have **no total tool count cap by default**. Use `--budget 24` to set a limit, or Ctrl-C to interrupt. `--ask` and pipes default to 24. Approval, per-batch checks and stall detection still apply. Inference can incur charges.
+Interactive turns have **no total tool count cap by default**. Use `--budget 24` to set a limit, or Ctrl-C to interrupt. One-shot requests and pipes default to 24. Approval, per-batch checks and stall detection still apply. Inference can incur charges.
+
+**From a fresh build of this branch:** `/python-change TASK` or `--python-change "TASK"` requires a reviewed Python edit and current local test results for `CandidateReady`. [How to read the decision](docs/WORKSPACE.md#python-change-checks). Project tests are untrusted and approval stays with the developer. Rebuild `//:gate` alongside the CLI. The older pinned installer below predates this command.
 
 - `/tools` lists the workspace tools. `/status` reports output tokens per second of provider time when usage is available.
 - `/memory` lists project notes. `/forget 2` removes one after confirmation and clears the chat.
