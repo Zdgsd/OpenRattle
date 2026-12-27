@@ -1,6 +1,7 @@
 """Offline workspace controls for reviewed execution and restart recovery."""
 import itertools
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -8,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from openrattle_cli import runner
+from openrattle_cli import journal, runner
 from openrattle_cli.policy import GATE, ROOT, Policy
 from openrattle_cli.provider import envelope, function_call
 from openrattle_cli.session import Session
@@ -118,8 +119,6 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(self.latest()["calls"][0]["events"], ["proposal", "declined"])
 
     def test_review_timeout_and_changed_recipe_need_new_approval(self):
-        from openrattle_cli import journal
-
         with patch.object(journal, "WINDOW_NS", 0):
             self.assertEqual(self.session(EDIT, ANSWER).turn("expired", python_change=True), "VerificationIncomplete")
         self.assertFalse(self.file.exists())
@@ -253,3 +252,148 @@ work.edit("app.py", "", "original")
         session = self.session(EDIT, ANSWER, confirm=approve)
         self.assertEqual(session.turn("retry", python_change=True), "VerificationIncomplete")
         approve.assert_called_once()
+
+    def test_uncertain_undo_clears_prior_readiness_even_if_file_unchanged(self):
+        session = self.session(EDIT, TEST, ANSWER)
+        with patch.object(runner, "sandbox", return_value=(0, ONE_TEST)):
+            self.assertEqual(session.turn("fix", python_change=True), "CandidateReady")
+        with patch.object(session.workspace, "_commit", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            command(session, "/undo")
+        self.assertIn("Blocked", session.status())
+        command(session, "/recover")
+        self.assertNotIn("CandidateReady", session.status())
+
+    def test_lost_result_or_end_write_cannot_publish_readiness_or_replay(self):
+        for stage in ("result", "end"):
+            session = self.session(EDIT, TEST, ANSWER)
+            save = journal.save_private
+
+            def fail(path, record):
+                request = record["requests"][-1]
+                ops = request["calls"]
+                if (stage == "end" and request["end"]) or (stage == "result" and ops and ops[0]["events"][-1] == "result"):
+                    raise OSError("no space")
+                save(path, record)
+
+            with self.subTest(stage=stage), patch.object(journal, "save_private", side_effect=fail), \
+                    patch.object(runner, "sandbox", return_value=(0, ONE_TEST)), self.assertRaises(RuntimeError):
+                session.turn("fix", python_change=True)
+            self.assertTrue(self.file.exists())
+            self.assertNotIn("CandidateReady", session.status())
+            self.assertNotIn("edit-test", session.state.skills)
+            restart = self.session(ANSWER)
+            self.assertEqual(bool(restart.workspace.journal.pending), stage == "result")
+            command(restart, "/recover")
+            self.assertEqual(restart.turn("fresh", python_change=True), "VerificationIncomplete")
+            self.file.unlink()
+
+    def test_read_and_refusal_history_does_not_claim_an_execution(self):
+        session = self.session(call("list", path="."), call("edit", path="missing"), call("run"), ANSWER)
+        self.assertEqual(session.turn("inspect"), "answered")
+        calls = self.latest()["calls"]
+        self.assertEqual([op["events"][-1] for op in calls], ["read-only", "invalid", "refused-unknown"])
+        self.assertFalse(self.session().workspace.journal.pending)
+
+    def test_bounded_history_does_not_impose_a_tool_cap_or_drop_pending(self):
+        replies = [call("read", path=f"missing{i}") for i in range(3)]
+        session = self.session(*([*replies, call("list", path=".")] * 34), EDIT)
+        with patch.object(session.workspace, "_commit", side_effect=OSError):
+            self.assertEqual(session.turn("long"), "paused")
+        self.assertEqual(session.attempts, 137)
+        self.assertEqual(self.latest()["omitted"], 9)
+        self.assertEqual(len(self.latest()["calls"]), 128)
+        session = self.session(*([ANSWER] * 17))
+        command(session, "/journal")
+        self.assertIn("9 earlier", self.log[-1])
+        self.assertIn("app.py", self.log[-1])
+        self.assertIn("/recover", self.log[-1])
+        command(session, "/recover")
+        for _ in range(17):
+            session.turn("fresh")
+        self.assertEqual(len(json.loads(self.path.read_text())["requests"]), 16)
+
+    def test_malformed_or_forged_phase_cannot_hide_an_unresolved_write(self):
+        session = self.session(EDIT)
+        with patch.object(session.workspace, "_commit", side_effect=OSError):
+            self.assertEqual(session.turn("edit"), "paused")
+        saved = self.path.read_text()
+        for events in (["approved", "completed"], ["started", "completed"], ["invalid", "unknown"], [1]):
+            data = json.loads(saved)
+            data["requests"][-1]["calls"][0]["events"] = events
+            data["checksum"] = journal.digest(data["requests"])
+            self.path.write_text(json.dumps(data))
+            with self.subTest(events=events), self.assertRaises(ValueError):
+                self.session()
+        self.path.write_text(saved)
+        self.path.chmod(0o644)
+        with self.assertRaises(ValueError):
+            self.session()
+        self.path.chmod(0o600)
+        self.root.rename(self.base / "old")
+        self.root.mkdir()
+        with self.assertRaisesRegex(Refused, "original"):
+            command(self.session(), "/recover")
+
+    def test_exit_at_each_durable_phase_never_reexecutes_an_effect(self):
+        code = '''
+import os, sys
+from pathlib import Path
+from openrattle_cli import journal, runner
+from openrattle_cli.policy import Policy
+from openrattle_cli.state import Project
+from openrattle_cli.workspace import Workspace
+phase, tool = sys.argv[3:]
+save = journal.save_private
+def stop(path, record):
+    save(path, record)
+    calls = record["requests"][-1]["calls"]
+    if calls and calls[-1]["events"][-1] == phase:
+        os._exit(73)
+journal.save_private = stop
+work = Workspace(Path(sys.argv[1]), Policy(Project(Path(sys.argv[2])), print), print, lambda _: True)
+if tool == "edit":
+    work.edit("app.py", "", "original")
+else:
+    runner.BWRAP = Path("/usr/bin/true")
+    runner.sandbox = lambda _: os._exit(74)
+    runner.run_tests(work)
+'''
+        for phase in ("proposal", "approved", "reserved", "started", "result", "completed", "test"):
+            with self.subTest(phase=phase):
+                tool = "test" if phase == "test" else "edit"
+                if tool == "test":
+                    self.file.write_text("pass")
+                proc = subprocess.run([sys.executable, "-B", "-c", code, self.root, self.private, phase, tool],
+                                      cwd=ROOT, capture_output=True, text=True, timeout=10)
+                self.assertEqual(proc.returncode, 74 if tool == "test" else 73, proc.stderr)
+                pending = phase in ("started", "test")
+                confirm = Mock(return_value=True)
+                restart = self.session(ANSWER, confirm=confirm)
+                self.assertEqual(bool(restart.workspace.journal.pending), pending)
+                with patch.object(restart.workspace, "_commit") as write, patch.object(runner, "sandbox") as run:
+                    if pending:
+                        self.assertEqual(restart.turn("retry", python_change=True), "Blocked")
+                        restart.provider.assert_not_called()
+                        command(restart, "/recover")
+                        self.assertIn(self.latest()["calls"][-1]["events"][-1], ("observed-before", "discarded"))
+                    self.assertEqual(restart.turn("fresh", python_change=True), "VerificationIncomplete")
+                    self.assertEqual(confirm.call_count, int(pending))
+                    write.assert_not_called()
+                    run.assert_not_called()
+                self.assertEqual(self.file.exists(), phase in ("result", "completed", "test"))
+                self.file.unlink(missing_ok=True)
+
+    def test_cli_offline_check_catches_journal_damage(self):
+        home = self.base / "state"
+        env = {"XDG_STATE_HOME": str(home), "PATH": "/usr/bin:/bin"}
+        with patch.dict(os.environ, env):
+            from openrattle_cli.state import project
+
+            with project(self.root) as state:
+                path = state.directory / "journal.json"
+                path.write_text("{}")
+                path.chmod(0o600)
+        proc = subprocess.run([ROOT / "openrattle", "--check"], env=env, cwd=self.root,
+                              text=True, capture_output=True, timeout=10)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("journal", proc.stderr)
