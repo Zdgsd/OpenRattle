@@ -143,6 +143,22 @@ class RepairTests(unittest.TestCase):
         self.assertIn("1/1 tool", session.status())
         self.assertIn("Blocked", session.status())
 
+    def test_read_and_recheck_after_a_pass_needs_a_new_approval_and_new_result(self):
+        for repeat, expected in ((PASS, "CandidateReady"), (failed("lower"), "Blocked"), (None, "Blocked")):
+            with self.subTest(expected=expected, declined=repeat is None):
+                approvals = Mock(side_effect=[True] * 5 + [repeat is not None])
+                session = self.session(READ, BREAK, TEST, READ, FIX, TEST, READ, TEST, ANSWER, confirm=approvals)
+                with patch.object(runner, "sandbox", side_effect=[failed("upper"), failed("lower"), PASS, repeat]) as run:
+                    self.repair(session)
+                command(self.session(), "/candidate")
+                summary = self.log[-1]
+                command(self.session(), "/discard-candidate")
+                self.assertEqual(approvals.call_count, 6)
+                self.assertEqual(run.call_count, 3 if repeat is None else 4)
+                self.assertEqual(session.attempts, 9)
+                self.assertIn(expected, session.status())
+                self.assertIn(expected, summary)
+
     def test_two_repairs_max_even_with_unlimited_tools_and_lost_fix_displayed(self):
         lose = edit("min(5, x)", "max(x, 0)")
         retry = edit("max(x, 0)", "max(x, 1)")
