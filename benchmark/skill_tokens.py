@@ -28,6 +28,32 @@ def upstream_skill(path):
     return checked(path, UPSTREAM).decode().split("---\n", 2)[2].strip()
 
 
+def template_messages(messages):
+    # The Qwythos template consumes structured arguments, not wire JSON strings.
+    turn = copy.deepcopy(messages)
+    for message in turn:
+        for call in message.get("tool_calls", []):
+            fn = call["function"]
+            fn["arguments"] = json.loads(fn["arguments"])
+    return turn
+
+
+def token_counter(tokenizer_path, template_path):
+    from jinja2.sandbox import ImmutableSandboxedEnvironment
+    from tokenizers import Tokenizer
+
+    tokenizer = Tokenizer.from_str(checked(tokenizer_path, TOKENIZER).decode())
+    env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True)
+    env.filters["tojson"] = lambda value: json.dumps(value, ensure_ascii=False)
+    template = env.from_string(checked(template_path, TEMPLATE).decode())
+
+    def count(turn, tools):
+        prompt = template.render(messages=turn, tools=tools, add_generation_prompt=True)
+        return len(tokenizer.encode(prompt, add_special_tokens=False).ids)
+
+    return count
+
+
 def requests(ponytail):
     """Capture the actual requests of an identical scripted edit in each fresh session."""
     before = "def clamp(x, lo, hi):\n    return max(lo, x)\n"
@@ -40,13 +66,7 @@ def requests(ponytail):
     turns = []
 
     def reply(messages):
-        turn = copy.deepcopy(messages)
-        # The Qwythos template consumes structured arguments, not wire JSON strings.
-        for message in turn:
-            for call in message.get("tool_calls", []):
-                fn = call["function"]
-                fn["arguments"] = json.loads(fn["arguments"])
-        turns.append(turn)
+        turns.append(template_messages(messages))
         return next(script)
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -66,18 +86,12 @@ def requests(ponytail):
 
 
 def main():
-    from jinja2.sandbox import ImmutableSandboxedEnvironment
-    from tokenizers import Tokenizer
-
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tokenizer", type=Path)
     parser.add_argument("template", type=Path)
     parser.add_argument("skill", type=Path)
     args = parser.parse_args()
-    tokenizer = Tokenizer.from_str(checked(args.tokenizer, TOKENIZER).decode())
-    env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True)
-    env.filters["tojson"] = lambda value: json.dumps(value, ensure_ascii=False)
-    template = env.from_string(checked(args.template, TEMPLATE).decode())
+    count = token_counter(args.tokenizer, args.template)
     full = upstream_skill(args.skill)
     plain, compact = requests(False), requests(True)
     if [m[1:] for m in plain] != [m[1:] for m in compact]:
@@ -86,10 +100,7 @@ def main():
     for turn in expanded:
         turn[0]["content"] += "\n" + full
     for label, turns in [("stock", plain), ("compact", compact), ("full", expanded)]:
-        counts = []
-        for turn in turns:
-            prompt = template.render(messages=turn, tools=TOOLS, add_generation_prompt=True)
-            counts.append(len(tokenizer.encode(prompt, add_special_tokens=False).ids))
+        counts = [count(turn, TOOLS) for turn in turns]
         print(f"{label}: {counts} = {sum(counts)} input tokens")
 
 
