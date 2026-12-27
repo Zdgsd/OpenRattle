@@ -54,6 +54,7 @@ def check_model(base):
     path = meta.get("model_path")
     if not isinstance(path, str) or not re.search(r"(?:^|[-_.])qwythos[-_]35b(?:$|[-_.])", os.path.basename(path), re.I):
         raise ValueError(f"server weights do not identify {MODEL}; verify the model before benchmarking")
+    return meta
 
 
 def load_tasks(family):

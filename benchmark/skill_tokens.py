@@ -24,6 +24,10 @@ def checked(path, digest):
     return data
 
 
+def upstream_skill(path):
+    return checked(path, UPSTREAM).decode().split("---\n", 2)[2].strip()
+
+
 def requests(ponytail):
     """Capture the actual requests of an identical scripted edit in each fresh session."""
     before = "def clamp(x, lo, hi):\n    return max(lo, x)\n"
@@ -74,7 +78,7 @@ def main():
     env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True)
     env.filters["tojson"] = lambda value: json.dumps(value, ensure_ascii=False)
     template = env.from_string(checked(args.template, TEMPLATE).decode())
-    full = checked(args.skill, UPSTREAM).decode().split("---\n", 2)[2].strip()
+    full = upstream_skill(args.skill)
     plain, compact = requests(False), requests(True)
     if [m[1:] for m in plain] != [m[1:] for m in compact]:
         raise RuntimeError("scripted transcripts diverged")
