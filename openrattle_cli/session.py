@@ -177,7 +177,7 @@ class Session:
                          f"{time.monotonic()-start:.1f}s")
             known = self.complete_usage and self.requests
             journal.end(outcome, self.decision, self.tokens if known else None,
-                        self.output_tokens if known and self.complete_output else None)
+                        self.output_tokens if known and self.complete_output else None, self.evidence.observed)
             if self.decision and self.decision[0] == "CandidateReady":
                 self.state.learn("edit-test", self.tell)
 

@@ -86,7 +86,9 @@ def command(session, line, screen=None):
         policy.check(state.early)
         if policy.verify:
             policy.verify(state.cases)
-        tell(report(policy))
+        if w.journal.pending:
+            raise Refused("Unresolved operation. Inspect /journal and use /recover.")
+        tell(f"{report(policy)} · {count(w.journal.check(), 'historical Python decision')} replayed")
     elif cmd == "/guard":
         if arg in ("enable", "reset"):
             tell(policy.select(arg == "enable", w.confirm))

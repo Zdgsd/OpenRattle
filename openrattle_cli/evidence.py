@@ -1,6 +1,37 @@
-"""Request-local evidence for review of Python edits. Never grants approval."""
+"""Current Python change evidence and historical replay. Neither grants approval."""
+from benchmark.replay import require
+
+from .policy import evidence_check
 from .runner import TestReceipt, file_id, snapshot_id, sources
+from .state import digest
 from .workspace import Refused
+
+
+def replay_check(request):
+    """Reconstruct the three gate inputs from a complete, answered Python change record."""
+    end = request["end"]
+    before, after = {}, {}
+    run = None
+    for op in request["calls"]:
+        events = op["events"]
+        require(events[-1] in ("read-only", "refused", "invalid", "cancelled", "completed")
+                or events[-1].startswith("refused-"), "unfinished operation in an answered change")
+        if op["tool"] == "test" and not events[0].startswith("refused-"):
+            run = op if events[-1] == "completed" and "code" in op["result"] else None
+        elif op["tool"] == "edit" and op.get("result") == {"outcome": "applied"}:
+            target = op["target"]
+            path = target["path"]
+            require(path.endswith(".py"), "non-Python change in journal")
+            before.setdefault(path, target["before"])
+            after[path] = target["after"]
+            run = None
+    observed = end.get("observed")
+    current = (run is not None and before != after and observed == {
+        "snapshot": run["target"]["snapshot"], "reviewed": digest(after)})
+    result = run["result"] if run else {}
+    check = evidence_check(current, result.get("code") == 0, bool(result.get("tests")))
+    require(check[1] == end["decision"], "journal decision disagrees with recorded evidence")
+    return check
 
 
 class ChangeEvidence:
@@ -8,6 +39,7 @@ class ChangeEvidence:
         self.reviewed: dict[str, tuple[bytes | None, bytes]] = {}
         self.in_scope = True
         self.receipt: TestReceipt | None = None
+        self.observed: dict | None = None
         self.missing = "no completed test run"
 
     def applied(self, change):
@@ -31,6 +63,7 @@ class ChangeEvidence:
         self.missing = "no completed result for the latest test request"
 
     def gap(self, workspace):
+        self.observed = None
         if not self.in_scope:
             return "edits outside the Python test snapshot"
         if not any(before != after for before, after in self.reviewed.values()):
@@ -41,7 +74,9 @@ class ChangeEvidence:
             files = sources(workspace)
         except (OSError, Refused):
             return "cannot recheck the Python snapshot"
-        if snapshot_id(files) != self.receipt.snapshot:
+        self.observed = {"snapshot": snapshot_id(files), "reviewed": digest({
+            path: file_id(files[path]).hex() for path in self.reviewed if path in files})}
+        if self.observed["snapshot"] != self.receipt.snapshot:
             return "Python snapshot changed since testing"
         for path, (_, after) in self.reviewed.items():
             if path not in files or file_id(files[path]) != after:

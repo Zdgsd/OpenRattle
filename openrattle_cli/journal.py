@@ -1,5 +1,4 @@
 """Private, sequential execution records. A saved proposal never confers authority."""
-import hashlib
 import json
 import re
 import secrets
@@ -9,9 +8,10 @@ from dataclasses import dataclass
 
 from benchmark.replay import natural, require
 
+from .evidence import replay_check
 from .policy import TOOLS
 from .runner import file_id, snapshot_id, sources
-from .state import MAX_BYTES, read_private, save_private
+from .state import MAX_BYTES, digest, read_private, save_private
 from .workspace import Refused
 
 SCHEMA = "openrattle/journal-v1"
@@ -23,10 +23,6 @@ PREFIXES = [ORDER[:i] for i in range(1, len(ORDER) + 1)]
 PREFIXES += [ORDER[:i] + ["cancelled"] for i in (1, 2, 3)]
 PREFIXES += [["proposal", "declined"], ORDER[:4] + ["unknown"]]
 ATTEMPTS = ("run", "invalid", "refused", "read-only", "refused-unknown", "refused-duplicate", "refused-empty_id")
-
-
-def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
 
 
 def fingerprint(file):
@@ -61,9 +57,19 @@ def check_entry(request, op):
             and op["tool"] in ("edit", "undo", "test") and isinstance(op["target"], dict)
             and op["permit"] == binding(request, op, op["target"], op["expires"]), "invalid execution permit")
     target = op["target"]
-    if op["tool"] != "test":
+    if op["tool"] == "test":
+        require(isinstance(target.get("snapshot"), str), "invalid journal snapshot")
+        if "result" in op:
+            result = op["result"]
+            require(result in ({"outcome": "no-report"}, {"outcome": "expired"})
+                    or (set(result) == {"code", "tests"} and type(result["code"]) is int
+                        and (result["tests"] is None or natural(result["tests"]))), "invalid journal test result")
+    else:
         require(isinstance(target.get("path"), str) and {"before", "after"} <= target.keys()
                 and target["before"] != target["after"], "invalid journal edit")
+        if "result" in op:
+            require(op["result"] in ({"outcome": "applied"}, {"outcome": "conflict"}, {"outcome": "expired"}),
+                    "invalid journal write result")
 
 
 @dataclass(frozen=True)
@@ -95,6 +101,7 @@ class Journal:
                         and request.keys() == {"id", "workspace", "scope", "objective", "budget", "requires",
                                                "calls", "omitted", "end"} and len(request["calls"]) <= 128
                         and natural(request["omitted"]) and request["scope"] in ("chat", "python-change", "edit", "undo", "test")
+                        and request["requires"] == (OBLIGATIONS if request["scope"] == "python-change" else [])
                         and (request["end"] is None or isinstance(request["end"], dict)), "invalid journal request")
                 for call in request["calls"]:
                     check_entry(request, call)
@@ -102,6 +109,26 @@ class Journal:
                     identities.add(call["id"])
                     if call["events"][-1] in ("started", "unknown"):
                         require(call is self.pending, "invalid pending operation")
+            self.check()
+
+    def check(self):
+        checks = []
+        for request in self.requests:
+            end = request["end"]
+            if end is None:
+                continue
+            require(end.keys() == {"outcome", "decision", "reason", "tokens", "output", "observed"}
+                    and end["decision"] in (None, "Blocked", "CandidateReady", "VerificationFailed", "VerificationIncomplete"),
+                    "invalid journal decision")
+            if request["scope"] != "python-change":
+                continue
+            if end["outcome"] != "answered":
+                require(end["decision"] == "Blocked", "unanswered change must be blocked")
+            elif not request["omitted"]:
+                checks.append(replay_check(request))
+        if checks:
+            self.work.policy.run(checks)
+        return len(checks)
 
     @property
     def pending(self):
@@ -144,11 +171,12 @@ class Journal:
         del self.requests[:-16]
         self.save()
 
-    def end(self, outcome, decision=None, tokens=None, output=None):
+    def end(self, outcome, decision=None, tokens=None, output=None, observed=None):
         if self.active is None or self.failed:
             return
         self.active["end"] = {"outcome": outcome, "decision": decision[0] if decision else None,
-                              "reason": decision[1] if decision else None, "tokens": tokens, "output": output}
+                              "reason": decision[1] if decision else None, "tokens": tokens, "output": output,
+                              "observed": observed}
         self.active = None
         self.save()
 
@@ -253,7 +281,10 @@ class Journal:
         if end.get("reason"):
             lines.append(str(end["reason"]))
         if request["omitted"]:
-            lines.append(f"{request['omitted']} earlier attempts omitted.")
+            lines.append(f"{request['omitted']} earlier attempts omitted · incomplete history.")
+        elif request["scope"] == "python-change" and end.get("outcome") == "answered":
+            self.work.policy.run([replay_check(request)])
+            lines.append("Historical decision replayed from recorded observations.")
         for op in request["calls"]:
             path = op.get("target", {}).get("path", "")
             result = op.get("result", {})
