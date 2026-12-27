@@ -204,3 +204,28 @@ The proof-enabled library target built with the new [`supports_change`](TOOL-LOO
 The [broader checks](#qwen4-35b-workspace-calibration) passed: 15 native runtime tests, 67 workspace tests (92% coverage), 69 benchmark tests (86%), Ruff and Pyright. AnTT admitted 17 core and 244 replay declarations with no rejections or holes; both invalid controls exited 1. The native replay matched 234 examples. The M1 native comparison retained the same observation digest. The new gate SHA-256 is `07fca919574937001cb3540c0f8c3924a22f84fdf8376ea8a962101e207e501d`. Regrading M0 requires its original checkout and gate: the local `08f7b5f` checkout reproduced the 18 saved grades again. No new model benchmark ran.
 
 `python3 -B tools/package-agent.py` with a fresh archive path passed the staged demo. All 449 packaged file digests matched on extraction. With the local distro Bubblewrap binary added to the temporary installation, a pseudo-terminal and scripted loopback provider exercised `--python-change`: current pass exited 0; claim only, failure, declined edit and zero tests each exited 1. The portable archive still requires host Bubblewrap. These checks exercise the CLI and local policy; they do not measure coding performance.
+
+### Execution journal
+
+At `487190b35904337d8acbc8298e464c196559288e` the workspace records reviewed operations and replays retained Python decisions. Before the change, an external addition between reviews or before testing could receive `CandidateReady`. In the [pinned comparison](../benchmark/conformance/JOURNAL.md) both now returned `VerificationIncomplete`. All 12 unchanged pairs were ready in both arms. The journal revision added a median **37.70 ms (+80.69%)** within pairs. This is the local cost of all changes between these revisions on a short scripted turn, including a real isolated test. No live inference ran.
+
+Reproduction uses the [build, native test and Blood commands above](#python-change-evidence), with the same [local environment](#december-27-workspace-and-benchmark-controls) and [M1 toolchain](../benchmark/conformance/#reproduce). Also run:
+
+```sh
+python3 -B -m unittest discover -s tests -p 'test_journal.py'
+python3 -B -m unittest benchmark.test_journal_cost -v
+python3 -B tools/package-agent.py "$ARCHIVE"
+```
+
+| Behavior | Failure reproduced | Result after the change |
+|---|---|---|
+| Execution identity and ordering | The gate lacked an execution transition; the prior policy could not check reuse, phase or expiry. | `//:tool_loop_test` passed 16 tests. Python and both Blood engines matched the native gate on 100 inputs: phases and actions 0–4, both identity and clock bits. |
+| Interruption | Restart could not distinguish an unresolved write. A lost result, failed save or interrupted undo could leave stale evidence. | [25 journal tests](../tests/test_journal.py) passed, including process exits at seven boundaries, no automatic replay, changed files during acknowledgement, failed gate I/O and piped approval refusal. |
+| Historical decisions | The previous session could not check a retained decision against its observations. | Corrupt histories and inconsistent evidence stopped processing. Complete answered Python requests replayed without reading the project or running tests. Omitted prefixes prevent replay. |
+| Workspace outcomes | The earlier Blood model missed an external change before a passing check. | The [expanded model](../benchmark/conformance/evidence.blood) on VM and native matched [19 scripted histories](../benchmark/test_evidence.py): 3 ready, 11 incomplete, 1 failed and 4 blocked. Only a current pass, a fresh pass after another edit and a fresh change and pass after recovery reached review. |
+
+The proof-enabled `//:agent` target and both unproved binaries built. Repeating the [temporary compiler action procedure](#python-change-evidence) for `may_advance` gave a successful control. Four independent changes to the body dropped identity matching, phase/action equality, the start window or the phase restriction. All four failed at `tool_loop-may_advance-returns` with the original contract. The resulting unmodified gate SHA-256 was `62fe4324db251f607ce2a36d86b4617f5b914355d96dd563b1e47d3e5760c4db`. The contract covers the [pure predicate](TOOL-LOOP-TRANSITIONS.md#workspace-entry-point). Clock readings, persistence, recovery, the binding to real operations and filesystem behavior remain outside this result.
+
+The [broader checks](#qwen4-35b-workspace-calibration) passed with 92 workspace tests (93% statement coverage; journal 96%) and, including the timing controls at `d156b1d`, 72 benchmark tests (82%). Ruff and Pyright passed. AnTT admitted 17 core declarations and 244 in the separate replay run, no rejections or holes; both negative controls exited 1. Native runtime replay passed 234 examples. The M0 `08f7b5f` checkout reproduced all 18 original grades using its own gate. No new AnTT model of execution was added.
+
+The local package passed its staged demo and 450/450 extracted file checksums. Injecting an interruption after creating a fixture file left `--check` at exit 1. The extracted CLI's `/journal` and `/recover` in a pseudo-terminal showed the observation and required confirmation. `--check` then exited 0 with the same inode and file contents. This check cannot establish exactly-once execution across crashes or independent acceptance of a change.

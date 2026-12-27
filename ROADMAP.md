@@ -99,13 +99,13 @@ A formally specified dispatcher is not a sandbox. Rattle does not automatically 
 - [ ] Make shell use an explicit capability with a visible risk boundary.
 - [ ] Filter environment variables and prevent accidental secret disclosure.
 - [ ] Add process timeouts, output limits, cancellation and reliable child reaping.
-- [ ] Record tool request, authorization decision, execution identity and result separately.
+- [x] [Record request, authorization, execution identity and result separately](docs/WORKSPACE.md#execution-journal-and-recovery) for workspace edits, undo and tests. Other calls have attempt summaries only.
 
 **Acceptance gate:** tests demonstrate that unregistered, denied, path-escaping, expired-approval and over-budget actions do not execute. The documentation accurately states which operating-system protections are still outside the program's guarantees.
 
 ## Phase 4 — Coding workspace
 
-**Status: in progress.** One-file exact replacements and creation in existing directories are available. Undo is session-local and limited to the last 32 edits. Cross-file transactions and durable recovery are open.
+**Status: in progress.** One-file exact replacements and creation in existing directories are available. Undo is session-local and limited to the last 32 edits. The journal supports manual reconciliation after interruption. Cross-file transactions and durable rollback are open.
 
 Build coding-agent features on top of the policy and execution boundary:
 
@@ -113,7 +113,7 @@ Build coding-agent features on top of the policy and execution boundary:
 - [x] File listing, bounded file reads and literal text search.
 - [x] Structured single-file replacement with exact matching and reviewed application.
 - [x] Diff preview before approval.
-- [x] [Report Python change readiness separately from a model answer](docs/WORKSPACE.md#python-change-checks). Require current local evidence and invalidate it on a later edit or unsuccessful retry. Independent acceptance and durable receipts remain open.
+- [x] [Report Python change readiness separately from a model answer](docs/WORKSPACE.md#python-change-checks). Require current local evidence and invalidate it on a later edit or unsuccessful retry. Retained complete Python change decisions can be replayed offline. Independent acceptance remains open.
 - [ ] Atomic writes, backup or rollback behavior, and conflict detection.
 - [ ] Explicit test/build command execution.
 - [ ] Git diff and status summaries.

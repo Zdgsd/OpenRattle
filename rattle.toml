@@ -5,10 +5,11 @@ targets = ["x86_64-linux"]
 proved = false
 
 [proof]
-proved = ["tool-loop initialization, attempt spending and budget predicate", "message text_of", "approval predicate over two booleans", "change readiness predicate over three booleans", "read pause threshold and double-check preservation"]
+proved = ["tool-loop initialization, attempt spending and budget predicate", "message text_of", "approval predicate over two booleans", "change readiness predicate over three booleans", "execution transition predicate over phase, action, identity match and start window", "read pause threshold and double-check preservation"]
 open = [
     "workspace terminal and gate protocol — unproved; file equality, human input, snapshot isolation and read-streak detection are trusted inputs to the checked predicates",
     "change evidence — Python snapshot matching, exit and test-count classification, test adequacy and independent acceptance are outside the readiness contract",
+    "execution journal — permit construction, clock, persistence, recovery and external effects are outside may_advance",
     "provider streaming — the rung-1 HTTP wire format is unproved (BUILD.bazel unproved: provider)",
     "session cancellation — no signal path reaches user_turn, so TurnEnd has no Cancellation variant (open obligation in src/session.rt)",
     "spawn FFI — fork/execvp/waitpid is a hand proof at rung 3, not compiler-discharged (BUILD.bazel unproved: spawn)",
