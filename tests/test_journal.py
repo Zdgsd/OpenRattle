@@ -466,8 +466,7 @@ else:
                 yield ANSWER
 
             session = self.session()
-            replies = script()
-            session.provider = lambda _: next(replies)
+            session.provider.side_effect = script()
             with self.subTest(second_edit=second_edit), patch.object(runner, "sandbox", return_value=(0, ONE_TEST)):
                 self.assertEqual(session.turn("change", python_change=True), "VerificationIncomplete")
                 self.assertIn("snapshot", session.status())
