@@ -1,6 +1,6 @@
 # M1: offline Rattle and Blood comparison
 
-**Run at [`f2b6b30`](https://github.com/Zdgsd/OpenRattle/tree/f2b6b30581b88369729aafd0c483c0cfcbac3eec), Linux x86-64.** Blood's VM and native engines each accepted the four observed Rattle tables and caught the eight specified implementation mutations. No discrepancy was observed on the original code within this scope. Normal OpenRattle sessions have no Blood dependency.
+**M1 completed at [`41405c2`](https://github.com/Zdgsd/OpenRattle/tree/41405c2d80a47e9b9f4d28b94ed22e264046a8ee), Linux x86-64.** Python and both Blood engines accepted the four observed Rattle tables and caught the eight specified implementation mutations. No discrepancy was observed on the original code within this scope. Normal OpenRattle sessions have no Blood dependency.
 
 ## What was compared
 
@@ -53,31 +53,50 @@ The probe accepts zero initial budget, steps after a cut and explicit completion
 
 ## Mutation results
 
-Each mutation edits one uniquely matched site in a temporary copy of `tool_loop.rt` and rebuilds the probe. The coordinator runs every short history at the indicated cap on that build. `verify.breaks` must find the prescribed action and failure kind. An unrelated failure, missing observation, failed build, skipped test or inconclusive verdict earns no credit.
+Each mutation edits one uniquely matched site in a temporary copy of `tool_loop.rt` and rebuilds the probe. The coordinator runs every short history at the indicated cap on that build. `verify.breaks` must find the prescribed action and failure kind. The paired comparison also checks every action in `Witness.Edge`, including the prefix. An unrelated failure, missing observation, failed build, skipped test or inconclusive verdict earns no credit.
 
-| Mutation | Cap | Required action (zero-based) | Required Blood failure |
-|---|---:|---:|---|
-| Report an empty ID instead of a cut | 0 | 0 | `ConformOutput` |
-| Skip the charge on an empty ID | 1 | 0 | `ConformDrift` |
-| Report a duplicate for an empty ID | 1 | 0 | `ConformOutput` |
-| Report an empty ID for a duplicate | 2 | 1 | `ConformOutput` |
-| Admit an unknown tool | 1 | 7 | `ConformDrift` |
-| Omit the pending reservation | 1 | 1 | `ConformDrift` |
-| Keep the pending ID on completion | 1 | 10 | `ConformDrift` |
-| Succeed on unmatched completion | 0 | 9 | `ConformOutput` |
+| Mutation | Shortest input | Final action (zero-based) | Required Blood failure |
+|---|---|---:|---|
+| Report an empty ID instead of a cut | `0a` | 0 | `ConformOutput` |
+| Skip the charge on an empty ID | `1a` | 0 | `ConformDrift` |
+| Report a duplicate for an empty ID | `1a` | 0 | `ConformOutput` |
+| Report an empty ID for a duplicate | `2bb` | 1 | `ConformOutput` |
+| Admit an unknown tool | `1h` | 7 | `ConformDrift` |
+| Omit the pending reservation | `1b` | 1 | `ConformDrift` |
+| Keep the pending ID on completion | `1bk` | 10 | `ConformDrift` |
+| Succeed on unmatched completion | `0j` | 9 | `ConformOutput` |
 
-Both engines caught **8/8** of these mutations, with zero survivors and four passing control tables per engine. A `Proved` result here concerns the finite Blood graph and its offline table. The coordinator, probe, compilers and state projection are trusted. No claim covers arbitrary histories, live Rattle process conformance, payload contents, authorization, providers, concurrency or the whole agent. The implementation-to-specification proof and a matched comparison of diagnostics and CI cost with the Python reference remain open.
+Both engines caught **8/8** of these mutations, with zero survivors and four passing control tables per engine. A `Proved` result here concerns the finite Blood graph and its offline table. The coordinator, probe, compilers and state projection are trusted. No claim covers arbitrary histories, live Rattle process conformance, payload contents, authorization, providers, concurrency or the whole agent. The implementation-to-specification proof remains open.
+
+## Paired comparison with Python
+
+The [Python reference](../conformance.py) uses the existing [`decision`](../replay.py) for dispatch and adds ordered reservations, charging and completion. It explores the table breadth first in `a`–`l` order. It reports `Drift` for a wrong state, even when the verdict also changed, and `Output` for a wrong verdict alone. The checkers share the measured input and the expected mutations. Neither takes the other's computed answers as input.
+
+For a negative control I changed the expected duplicate witness from `2bb` to `2eb` in memory, leaving the mutation and final action unchanged. Python reported `got ('2bb', 'Output'), expected ('2eb', 'Output')`. Blood VM rejected `openrattle.loop.duplicate` with `assertion_failed: 1 != 4`. The first step identifies which registered tool made the reservation. The checks compare exact paths and failure classes; they do not measure how quickly a developer could repair the fault.
+
+`--compare` runs six pairs per engine with Python first on odd trials and Blood first on even trials. Each pair rebuilds all nine probes, collects observations once and checks the same tables twice. A change in the results or in the SHA-256 of the complete probe input and output streams aborts the comparison. Each stream ends with a NUL separator. Blood time includes validating its pins, staging a fresh workspace, generating tests, running the engine, `check`, `lint` and cleanup. Python time covers the in-process traversal and diagnostics. Shared time covers Rattle validation, builds, observation processing and coverage. Each job estimate sums those components **within each pair** before taking the median. Interpreter startup, downloads, runner scheduling and billing are excluded.
+
+### Results and local job cost
+
+All 12 pairs produced the same streams (`inputs` = `03016e6146e65ce440272fe7a4fe10cc20b78e0c407ea78dd07f29b182c21618`), four passing controls, all eight matching shortest paths and failure classes, and zero survivors. **Additional detections from Blood: 0/8.** The 14 additional dispatch conditions come from the shared probe inputs. They cannot be credited to one checker. Blood provides a separately written model and an explicit graph exhaustion check. Keep it as an offline cross-check.
+
+| Six pairs each, raw data | Shared + Python | Blood phase alone | Shared + both | Median paired increase |
+|---|---:|---:|---:|---:|
+| [VM](vm.json) | 1.564 s | 5.112 s | 6.667 s | +326.68% |
+| [Native](native.json) | 1.546 s | 4.133 s | 5.700 s | +266.90% |
+
+The last column is the median of `100 × blood / python_job` over six pairs. Python traversal alone took medians of 0.474 and 0.510 ms respectively. This is the local cost of the whole additional check, including setup. The host reported AMD EPYC 9254, eight logical CPUs, Linux 5.15 and Python 3.10.12. VM trials preceded native trials. No hosted CI timing or general engine speed ranking follows from this run.
 
 ## Reproduce
 
 Use trusted local copies of [Blood v0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) and [its source](https://github.com/anomalyco/blood/tree/f3fc22cb0beab5bef698feaf274a7d472deb61af), and the [Rattle preview.2 kit](https://github.com/rattle-foundation/rattle/releases/tag/v0.1.0-preview.2). The coordinator pins the Blood binary and sealed `std-store`, the 40 `pkg/verify/*.blood` files, and the Rattle compiler, build script and `std` files by SHA-256. Directory digests hash sorted relative filenames, each followed by NUL and the raw file digest. The tested Blood archive digest was `22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a`. Use the actual binary beside `std-store`. No downloads or in-place changes to those checkouts are required by these commands.
 
 ```sh
-python3 -B -m benchmark.conformance --blood "$BLOOD_BIN" --source "$BLOOD_SOURCE" --kit "$RATTLE_KIT" --engine vm
-python3 -B -m benchmark.conformance --blood "$BLOOD_BIN" --source "$BLOOD_SOURCE" --kit "$RATTLE_KIT" --engine native
+python3 -B -m benchmark.conformance --blood "$BLOOD_BIN" --source "$BLOOD_SOURCE" --kit "$RATTLE_KIT" --engine vm --compare
+python3 -B -m benchmark.conformance --blood "$BLOOD_BIN" --source "$BLOOD_SOURCE" --kit "$RATTLE_KIT" --engine native --compare
 python3 -B -m unittest benchmark.test_conformance -v
 ```
 
-Export those three variables to enable the Python integration test. The native engine needs Clang 16+; Clang 14 refused compilation during setup. The successful run used Clang 18.1.8 via `BLOOD_CC`, extracted locally from signed LLVM Jammy packages. The VM needs no Clang upgrade. Both commands used target `x86_64-unknown-linux-gnu`, Blood compiler `304e45c17970d7fe438f25f2668b03057447f45fb0fcbbce49c83eeae045dd54`, private temporary workspaces and disabled verdict caching. Each ran 12 Blood tests, then `blood check` and `blood lint` on the test package. One local invocation took 6.69 seconds on the VM and another 8.93 seconds with native compilation. These single timings include the Rattle rebuilds and are not a speed comparison.
+Export those three variables to enable the Python integration test. Omit `--compare` for a single pair. The native engine needs Clang 16+; Clang 14 refused compilation during setup. The successful run used Clang 18.1.8 via `BLOOD_CC`, extracted locally from signed LLVM Jammy packages. The VM needs no Clang upgrade. Both commands used target `x86_64-unknown-linux-gnu`, Blood compiler `304e45c17970d7fe438f25f2668b03057447f45fb0fcbbce49c83eeae045dd54`, private temporary workspaces and disabled verdict caching. Each pair ran 12 Blood tests, then `blood check` and `blood lint` on the test package.
 
-With the optional variables above and [the M0 test environment](../../docs/RESEARCH.md#qwen4-35b-workspace-calibration), 64 benchmark tests passed (85% coverage excluding the standalone legacy analyzer, 91% for the coordinator), 52 workspace tests passed (91% coverage) and 14 native Rattle tests passed. Ruff and Pyright passed. No AnTT declarations or production dispatch code changed in M1.
+The [four reference tests](../test_conformance.py) initially failed because the Python comparison was missing. All 14 conformance tests passed with the optional integration enabled. See the [verification record](../../docs/RESEARCH.md#paired-offline-conformance) for the broader checks. No AnTT declarations or production dispatch code changed in M1.

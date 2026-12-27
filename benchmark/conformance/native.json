@@ -1,0 +1,162 @@
+{
+  "inputs": "03016e6146e65ce440272fe7a4fe10cc20b78e0c407ea78dd07f29b182c21618",
+  "states": [
+    1,
+    4,
+    9,
+    14
+  ],
+  "edges": 336,
+  "histories": 90484,
+  "seed": 20261227,
+  "long_histories": 64,
+  "conditions": 24,
+  "existing_conditions": {
+    "pilot_prefixes": 9,
+    "startup": 5,
+    "union": 10
+  },
+  "witnesses": [
+    "0a",
+    "0g",
+    "0b",
+    "0h",
+    "1bb",
+    "1bh",
+    "1hb",
+    "1hh",
+    "1a",
+    "1g",
+    "1b",
+    "1h",
+    "2bb",
+    "2bh",
+    "2hb",
+    "2hh",
+    "2a",
+    "2g",
+    "2b",
+    "2h",
+    "3bb",
+    "3bh",
+    "3hb",
+    "3hh"
+  ],
+  "diagnostics": {
+    "cut": {
+      "path": "0a",
+      "kind": "Output"
+    },
+    "free refusal": {
+      "path": "1a",
+      "kind": "Drift"
+    },
+    "empty": {
+      "path": "1a",
+      "kind": "Output"
+    },
+    "duplicate": {
+      "path": "2bb",
+      "kind": "Output"
+    },
+    "unknown": {
+      "path": "1h",
+      "kind": "Drift"
+    },
+    "reservation": {
+      "path": "1b",
+      "kind": "Drift"
+    },
+    "remove": {
+      "path": "1bk",
+      "kind": "Drift"
+    },
+    "unmatched": {
+      "path": "0j",
+      "kind": "Output"
+    }
+  },
+  "engine": "native",
+  "target": "x86_64-unknown-linux-gnu",
+  "compiler": "304e45c17970d7fe438f25f2668b03057447f45fb0fcbbce49c83eeae045dd54",
+  "depth": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "caught": [
+    "cut",
+    "free refusal",
+    "empty",
+    "duplicate",
+    "unknown",
+    "reservation",
+    "remove",
+    "unmatched"
+  ],
+  "trials_ms": [
+    {
+      "first": "python",
+      "shared": 1630.834,
+      "python": 0.516,
+      "blood": 4117.163,
+      "python_job": 1631.35,
+      "blood_job": 5747.997,
+      "combined_job": 5748.513
+    },
+    {
+      "first": "blood",
+      "shared": 1542.624,
+      "blood": 4154.268,
+      "python": 0.503,
+      "python_job": 1543.127,
+      "blood_job": 5696.892,
+      "combined_job": 5697.395
+    },
+    {
+      "first": "python",
+      "shared": 1578.17,
+      "python": 0.717,
+      "blood": 4143.24,
+      "python_job": 1578.887,
+      "blood_job": 5721.41,
+      "combined_job": 5722.127
+    },
+    {
+      "first": "blood",
+      "shared": 1539.793,
+      "blood": 4122.609,
+      "python": 0.581,
+      "python_job": 1540.374,
+      "blood_job": 5662.402,
+      "combined_job": 5662.983
+    },
+    {
+      "first": "python",
+      "shared": 1547.968,
+      "python": 0.451,
+      "blood": 4153.316,
+      "python_job": 1548.419,
+      "blood_job": 5701.284,
+      "combined_job": 5701.735
+    },
+    {
+      "first": "blood",
+      "shared": 1541.543,
+      "blood": 4104.21,
+      "python": 0.488,
+      "python_job": 1542.031,
+      "blood_job": 5645.753,
+      "combined_job": 5646.241
+    }
+  ],
+  "median_ms": {
+    "shared": 1545.296,
+    "python": 0.5095,
+    "blood": 4132.9245,
+    "python_job": 1545.773,
+    "blood_job": 5699.088,
+    "combined_job": 5699.565
+  }
+}

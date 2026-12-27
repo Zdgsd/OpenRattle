@@ -84,7 +84,7 @@ Build on the existing [workspace agent](WORKSPACE.md), [`Loop::attempt`](../src/
 
 ### M1 — Check the Rattle protocol independently with Blood
 
-**In progress:** [the first offline comparison](../benchmark/conformance/) covers 24/24 dispatch conditions. Blood's VM and native engines matched 336 measured transitions across 28 states and detected 8/8 specified Rattle mutations. The finite model and observations leave the implementation correspondence proof open. Compare diagnostic quality and CI cost with the Python reference before closing M1.
+**Completed for the finite protocol:** [Python and both Blood engines](../benchmark/conformance/#paired-comparison-with-python) matched 336 measured transitions across 28 states. They found the same shortest inputs and failure classes for 8/8 specified mutations. Blood added a median 5.112 s (VM) or 4.133 s (native) to a local check with the tools installed. Keep it offline. Hosted CI cost and the implementation correspondence proof remain open.
 
 - Use a separate, disposable Blood workspace. The [coordinator](../benchmark/conformance.py) copies pinned sources from an external [Blood v0.0.23](https://github.com/anomalyco/blood/tree/f3fc22cb0beab5bef698feaf274a7d472deb61af/pkg/verify) checkout. Keep the toolchain and that checkout out of the agent package. Pin compiler, source, dependencies and target.
 - Write the model from the intended rules independently of the Rattle and Python implementations. Use a test-only, effect-free Rattle probe exposing reset, attempt, completion, verdict, spent budget and pending IDs. The current gate exposes verdicts and closes reservations at batch end. Use an external coordinator for process I/O and label offline trace comparisons separately from live conformance.
@@ -93,7 +93,7 @@ Build on the existing [workspace agent](WORKSPACE.md), [`Loop::attempt`](../src/
 - Check observable state **and** exact verdicts. In [Blood's conformance API](https://github.com/anomalyco/blood/blob/v0.0.23/pkg/verify/conform.blood), use `conform` for reset-based comparisons and `refine_out` for snapshot-backed output checks where supported. A refusal that spends an attempt is a legal transition with a refusal verdict. A budget cut spends nothing.
 - Seed one implementation mutation per critical rule and use `verify.breaks` to require the expected failure. Build failures and unrelated errors earn no detection credit. Add seeded property tests for longer histories. Work toward proving that an actual Rattle step implements the specified transition, then extend that argument across a batch.
 
-- [ ] **M1 acceptance:** Reproduce all 24 conditions, account for every discrepancy, detect every applicable critical mutation for the intended reason, and preserve the valid controls. Record finite bounds, state and edge counts, depth, seeds, survivors and exclusions. Document any unresolved correspondence proof.
+- [x] **M1 acceptance:** [All 24 dispatch conditions](../benchmark/conformance/#dispatch-coverage) reproduced. No discrepancies on the four controls; [eight mutations detected for the intended reason](../benchmark/conformance/#mutation-results), zero survivors. [Bounds, depth, seed and exclusions](../benchmark/conformance/#what-was-compared) · [VM](../benchmark/conformance/vm.json) · [native](../benchmark/conformance/native.json). The results cover offline observations.
 
 ### M2 — Require current evidence before accepting a change
 

@@ -71,6 +71,7 @@ Work:
 - [x] Specify the exact budget predicate and prove that a permitted `turn` keeps the cap fixed and stays within it.
 - [x] Check first differences on recorded proposals and generate contrasts for the ID and budget rules.
 - [x] [Replay observed Rattle states and verdicts against a finite Blood model](benchmark/conformance/). All 24 dispatch conditions were represented and all eight seeded implementation mutations were detected for the expected reason.
+- [x] [Compare the same observations against Python](benchmark/conformance/#paired-comparison-with-python). Both checkers identified the same eight shortest counterexamples. The additional Blood check took a median 4.13–5.11 seconds locally, depending on the engine.
 - [x] Share a checked attempt-spending contract across both controlled entry points. Check the edit authorization predicate and read-streak thresholds over explicit inputs.
 - [ ] Model the full state, including authorization, failure and missing-result transitions.
 - [ ] Connect the implementation's dispatch, pending list and completion contracts to the model, including uniqueness preservation.
