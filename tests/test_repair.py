@@ -122,6 +122,26 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(session.edits, 1)
         self.assertIn("Blocked", session.status())
         self.assertIn("repeated", "\n".join(self.log).lower())
+        self.assertNotIn("test_lower", (self.base / "journal.json").read_text())
+
+    def test_no_effect_after_a_check_in_the_same_batch_or_a_pass_in_a_later_batch(self):
+        batch = envelope("", [function_call("check", "test", "{}"),
+                              function_call("write", "edit", json.dumps({"path": "bad.py", "old": "", "new": "pass"}))])
+        for replies, result in (([batch], failed("lower")), ([TEST, READ, FIX], PASS)):
+            session = self.session(READ, BREAK, *replies)
+            with patch.object(runner, "sandbox", side_effect=[failed("upper"), result]):
+                self.repair(session)
+            self.assertIn("Blocked", session.status())
+            self.assertEqual(session.edits, 1)
+            command(self.session(), "/discard-candidate")
+
+    def test_original_check_spends_last_attempt_without_requesting_inference(self):
+        session = self.session(budget=1)
+        with patch.object(runner, "sandbox", return_value=failed("upper")):
+            self.repair(session)
+        session.provider.assert_not_called()
+        self.assertIn("1/1 tool", session.status())
+        self.assertIn("Blocked", session.status())
 
     def test_two_repairs_max_even_with_unlimited_tools_and_lost_fix_displayed(self):
         lose = edit("min(5, x)", "max(x, 0)")
