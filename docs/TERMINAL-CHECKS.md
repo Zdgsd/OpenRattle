@@ -1,6 +1,6 @@
 # Terminal and installer checks
 
-December 26–27, 2026 · Linux x86-64 · Python 3.10.12. The starting point was `bf82485`. Runtime and installer changes through `6eae44b` leave the Rattle sources, contracts, AnTT specifications and frozen benchmark data unchanged. These are local engineering checks. No conclusion about model accuracy or formal correctness of the terminal follows from them.
+December 26–27, 2026 · Linux x86-64 · Python 3.10.12. The starting point was `bf82485`. Runtime and installer changes through `3603eab` leave the Rattle sources, contracts, AnTT specifications and frozen benchmark data unchanged. These are local engineering checks. No conclusion about model accuracy or formal correctness of the terminal follows from them.
 
 ## Regression coverage
 
@@ -12,6 +12,7 @@ December 26–27, 2026 · Linux x86-64 · Python 3.10.12. The starting point was
 | Settings, tabs, dashboard, diff viewer, task picker, transcript search, license in installed files | `65d1804`: four terminal failures, four errors and a missing installed notice | `6e99104`: 68 tests passed |
 | Alternate terminal key sequences, draft preservation, tool outcomes and token split | `6645a59`: three failures; the mock read guard also needed to allow the second round | `79abd43`: 74 tests passed, including atomic write failure, mouse interaction and theme variants |
 | Offline settings before a workspace opens | `8aa4a6c`: unrecognized `--settings`; `d6633b4`: `/settings` still treated as a project path | `6eae44b`: 76 tests passed, no skips, including the project chooser and rejection of piped settings input |
+| Welcome screen at different terminal sizes | `6e47b68`: missing wing and divider; `e239314`: missing 80-column wordmark and a moving prompt during completion | `3603eab`: four welcome tests passed, 80 workspace tests passed with no skips |
 
 The tests use disposable projects. `tests/test_install.py` exercises local staging without downloads. `tests/test_providers.py` uses loopback fixtures. `tests/test_tui.py` uses a window fixture and an actual pseudo-terminal for interruption and terminal restoration. The host supplied a trusted Ubuntu Bubblewrap binary for `tests/test_agent.py`. Set `OPENRATTLE_TEST_BWRAP` to that binary's absolute path before running the suite.
 
@@ -23,6 +24,12 @@ uvx --offline ruff check openrattle_cli tests install.py tools/package-agent.py
 ```
 
 Coverage.py reported 88% (2,709 statements, 313 missed) on the settings build. Pyright reported zero errors and warnings. Ruff passed. The coverage percentage covers the Python application; installer subprocesses and native programs are separate.
+
+## Welcome screen · December 27
+
+`python3 -B -m unittest discover -s tests -p test_tui.py -k test_wing` checked the divider and description, prompt position during completion, compact screens, project chooser and separation from approval. The full suite above reported 89% application coverage (2,746 statements, 313 missed). Pyright and Ruff passed.
+
+The README shows a 110×28 xterm capture of the offline tour. Separate pseudo-terminal checks covered the chooser, workspace and tour at sizes from 48×12 to 110×28, including monochrome. The first scripts assumed a complete redraw of the chooser error and an unbroken line of warning text. After accounting for incremental updates and wrapping, both checks passed. The tour also passed the reviewed edit and undo exercise, including rejection of queued and pasted approvals. These checks used no live model.
 
 ## Settings build · December 27
 

@@ -20,7 +20,7 @@
   <a href="docs/TERMINAL-CHECKS.md">Checks and limitations</a>
 </p>
 
-![OpenRattle’s offline tour in a terminal, with the request prompt, tool budget and local replay status](assets/terminal/tour.png)
+![OpenRattle’s wing beside a vertical divider and agent description, with the offline tour prompt below](assets/terminal/tour.png)
 
 ## Install the Linux preview
 

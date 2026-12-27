@@ -28,6 +28,8 @@ Use a **separate, disposable project** with no sensitive data. Start `openrattle
 
 On an interactive terminal with `curses` and cursor positioning, OpenRattle opens the full-screen interface automatically. `--tui` requires this mode; `--plain` keeps the line prompt and normal scrollback. Pipes, `--check`, `--demo` and `--ask` use plain output. Use a UTF-8 terminal at least 48 columns wide and 12 rows high. `NO_COLOR` disables the color accents.
 
+The project chooser, workspace and offline tour open with a wing beside a short introduction. The full 32×16 wing fits at 76×24 and above. Smaller windows use a compact wing. As you type, the prompt and completion list take priority. If the wing appears as boxes, use a terminal font with Unicode Braille support.
+
 | Key | Action |
 |---|---|
 | Enter · Ctrl-O | Send the draft or insert a newline. Terminals with bracketed paste keep a pasted block in one draft. |
