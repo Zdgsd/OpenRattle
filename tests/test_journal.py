@@ -454,3 +454,44 @@ else:
         command(self.session(), "/journal")
         self.assertIn("incomplete history", self.log[-1])
         self.assertNotIn("replayed", self.log[-1])
+
+    def test_external_changes_between_approved_edits_or_before_tests_break_the_candidate(self):
+        for second_edit in (False, True):
+            def script():
+                yield EDIT
+                (self.root / "lib.py").write_text("changed = True\n")
+                if second_edit:
+                    yield call("edit", path="another.py", old="", new="pass\n")
+                yield TEST
+                yield ANSWER
+
+            session = self.session()
+            replies = script()
+            session.provider = lambda _: next(replies)
+            with self.subTest(second_edit=second_edit), patch.object(runner, "sandbox", return_value=(0, ONE_TEST)):
+                self.assertEqual(session.turn("change", python_change=True), "VerificationIncomplete")
+                self.assertIn("snapshot", session.status())
+                self.assertNotIn("edit-test", session.state.skills)
+                command(self.session(), "/journal")
+                self.assertIn("replayed", self.log[-1])
+            self.file.unlink()
+            (self.root / "lib.py").unlink()
+
+    def test_test_receipt_retains_recipe_identity_without_local_install_path(self):
+        binary = self.private / "fixture-bwrap"
+        binary.touch()
+        with patch.object(runner, "BWRAP", binary), patch.object(runner, "sandbox", return_value=(0, ONE_TEST)):
+            session = self.session(EDIT, TEST, ANSWER)
+            self.assertEqual(session.turn("fix", python_change=True), "CandidateReady")
+        self.assertNotIn(str(self.base), self.path.read_text())
+        self.assertEqual(len(self.latest()["calls"][-1]["target"]["recipe"]), 64)
+
+    def test_late_ticket_after_empty_turn_and_journal_reopen_is_refused(self):
+        session = self.session(EDIT, ANSWER, ANSWER)
+        with patch.object(session.workspace.journal, "result", wraps=session.workspace.journal.result) as record:
+            session.turn("edit")
+            ticket, result = record.call_args.args
+        session.turn("question")
+        for work in (session.workspace, self.session().workspace):
+            with self.assertRaises(RuntimeError):
+                work.journal.result(ticket, result)
