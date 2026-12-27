@@ -12,9 +12,9 @@ from openrattle_cli import runner
 from openrattle_cli.policy import GATE, Policy
 from openrattle_cli.provider import envelope, function_call
 from openrattle_cli.session import Session
-from openrattle_cli.state import Project
+from openrattle_cli.state import Project, digest
 from openrattle_cli.terminal import command
-from openrattle_cli.workspace import Workspace
+from openrattle_cli.workspace import Refused, Workspace
 
 
 def call(name, **args):
@@ -37,6 +37,8 @@ SOURCE = "def clamp(x): return max(0, x)\n"
 BREAK = edit("max(0, x)", "min(5, x)")
 FIX = edit("min(5, x)", "min(5, max(0, x))")
 TASK = "Clamp x between 0 and 5"
+RETRY = "/retry-repair " + TASK
+LOSE = edit("min(5, x)", "max(x, 0)")
 PUBLIC = """import unittest, bounds
 class Case(unittest.TestCase):
     def test_lower(self): self.assertEqual(bounds.clamp(-1), 0)
@@ -169,9 +171,8 @@ class RepairTests(unittest.TestCase):
         self.assertIn("Blocked", session.status())
 
     def test_two_repairs_max_even_with_unlimited_tools_and_lost_fix_displayed(self):
-        lose = edit("min(5, x)", "max(x, 0)")
         retry = edit("max(x, 0)", "max(x, 1)")
-        session = self.session(READ, BREAK, TEST, READ, lose, TEST, READ, retry, TEST, READ, budget=None)
+        session = self.session(READ, BREAK, TEST, READ, LOSE, TEST, READ, retry, TEST, READ, budget=None)
         with patch.object(runner, "sandbox", side_effect=[failed("upper"), failed("lower"), failed("upper"), failed("upper")]):
             self.repair(session)
         self.assertEqual((session.edits, session.checks, session.requests), (3, 4, 9))
@@ -180,6 +181,142 @@ class RepairTests(unittest.TestCase):
         self.assertIn("min(5, x)", session.status())
         self.assertIn("test_lower", session.status())
         self.assertFalse(self.session().workspace.journal.pending)
+
+    def lost_partial(self):
+        session = self.session(READ, BREAK, TEST, READ, LOSE, TEST, ANSWER)
+        with patch.object(runner, "sandbox", side_effect=[failed("upper"), failed("private_name"), failed("upper")]):
+            self.repair(session)
+        self.assertIn("VerificationFailed", session.status())
+        return self.base / "candidate.json"
+
+    def test_restart_rechecks_partial_before_inference_and_replays_fresh_review(self):
+        path = self.lost_partial()
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("private_name", path.read_text() + (self.base / "journal.json").read_text())
+        approvals = Mock(return_value=True)
+        fresh = self.session(READ, FIX, TEST, ANSWER, confirm=approvals)
+        command(fresh, "/candidate")
+        self.assertIn("max(x, 0)", self.log[-1])
+        self.assertIn("/retry-repair", self.log[-1])
+        tested = []
+
+        def check(folder):
+            tested.append((Path(folder) / "bounds.py").read_text())
+            return [failed("upper"), failed("lower"), PASS][len(tested) - 1]
+
+        with patch.object(runner, "sandbox", side_effect=check):
+            command(fresh, RETRY)
+        self.assertEqual(tested, [SOURCE, SOURCE.replace("max(0, x)", "min(5, x)"),
+                                  SOURCE.replace("max(0, x)", "min(5, max(0, x))")])
+        self.assertIn("CandidateReady", fresh.status())
+        self.assertEqual((approvals.call_count, fresh.attempts, fresh.checks), (5, 6, 3))
+        self.assertIn("Repair 1/2", str(fresh.provider.call_args_list[0]))
+        self.assertNotIn("private_name", str(fresh.provider.call_args_list))
+        self.assertFalse(fresh.history)
+        self.assertEqual(self.file.read_text(), SOURCE)
+        restored = self.session()
+        command(restored, "/candidate")
+        self.assertIn("CandidateReady", self.log[-1])
+        self.assertEqual(restored.workspace.journal.check(), 2)
+        with self.assertRaises(Refused):
+            command(restored, RETRY)
+        restored.provider.assert_not_called()
+
+    def test_retry_requires_retained_failure_and_same_objective_recipe_and_base(self):
+        path = self.lost_partial()
+        raw = path.read_bytes()
+        approve = Mock(return_value=True)
+        session = self.session(confirm=approve)
+        with self.assertRaises(Refused):
+            command(session, RETRY + " changed")
+        with patch.object(runner, "SECONDS", 1), self.assertRaises(Refused):
+            command(session, RETRY)
+        self.file.write_text(SOURCE + "\n")
+        with self.assertRaises(Refused):
+            command(session, RETRY)
+        self.file.write_text(SOURCE)
+        stage = session.workspace.journal.requests[-1]
+        stage["omitted"] = 1
+        with self.assertRaises(Refused):
+            command(session, RETRY)
+        stage["omitted"] = 0
+        stage["calls"][3]["result"]["code"] = 9
+        with self.assertRaises(Refused):
+            command(session, RETRY)
+        self.assertEqual(raw, path.read_bytes())
+        approve.assert_not_called()
+        session.provider.assert_not_called()
+
+    def test_retry_refusal_budget_or_baseline_failure_keeps_latest_checkpoint(self):
+        path = self.lost_partial()
+        raw = path.read_bytes()
+        for budget, answers, result in ((12, [False], PASS), (12, [True], PASS),
+                                        (12, [True, False], failed("upper")), (2, [True], failed("upper"))):
+            with self.subTest(budget=budget, answers=answers):
+                fresh = self.session(budget=budget, confirm=Mock(side_effect=answers))
+                with patch.object(runner, "sandbox", return_value=result):
+                    command(fresh, RETRY)
+                self.assertIn("Blocked", fresh.status())
+                self.assertEqual(raw, path.read_bytes())
+                self.assertEqual(self.file.read_text(), SOURCE)
+                fresh.provider.assert_not_called()
+
+    def test_retry_rechecks_checkpoint_and_project_at_restore_approval(self):
+        path = self.lost_partial()
+        for changed in (path, self.file):
+            raw = changed.read_bytes()
+
+            def approve(question):
+                if "Restore" in question:
+                    self.assertIn("max(x, 0)", self.log[-1])
+                    self.assertIn("min(5, x)", self.log[-1])
+                    changed.write_bytes(b"{}")
+                return True
+
+            fresh = self.session(confirm=approve)
+            with patch.object(runner, "sandbox", return_value=failed("upper")):
+                command(fresh, RETRY)
+            self.assertEqual(changed.read_bytes(), b"{}")
+            self.assertIn("Blocked", fresh.status())
+            fresh.provider.assert_not_called()
+            changed.write_bytes(raw)
+
+    def test_retry_interrupted_after_private_replacement_never_replays_effect(self):
+        self.lost_partial()
+        fresh = self.session()
+        journal = fresh.workspace.journal
+        result = journal.result
+
+        def stop(ticket, value):
+            if value == {"outcome": "applied"}:
+                raise KeyboardInterrupt
+            result(ticket, value)
+
+        with patch.object(runner, "sandbox", return_value=failed("upper")), \
+                patch.object(journal, "result", side_effect=stop), self.assertRaises(KeyboardInterrupt):
+            command(fresh, RETRY)
+        restored = self.session()
+        self.assertTrue(restored.workspace.journal.pending)
+        with self.assertRaises(Refused):
+            command(restored, RETRY)
+        command(restored, "/recover")
+        self.assertIn("observed-after", self.log[-2])
+        command(restored, "/candidate")
+        self.assertIn("min(5, x)", self.log[-1])
+        self.assertNotIn("CandidateReady", self.log[-1])
+        self.assertEqual(self.file.read_text(), SOURCE)
+        restored.provider.assert_not_called()
+
+    def test_partial_with_changed_bytes_even_with_new_checksum_cannot_be_retried(self):
+        path = self.lost_partial()
+        data = json.loads(path.read_text())
+        data["record"]["partial"]["bounds.py"] = "pass\n"
+        data["checksum"] = digest(data["record"])
+        path.write_text(json.dumps(data))
+        confirm = Mock(return_value=True)
+        with self.assertRaises(Refused):
+            command(self.session(confirm=confirm), RETRY)
+        confirm.assert_not_called()
 
     def test_smaller_green_suite_cannot_replace_the_original(self):
         smaller = (0, PASS[1].replace("..\n", ".\n").replace("2 tests", "1 test"))

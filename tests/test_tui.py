@@ -90,9 +90,10 @@ class TerminalTests(unittest.TestCase):
         self.assertIn('fixture', self.window.frames[0])
 
     def test_complete_staged_review_commands(self):
-        ui = self.screen('/rev\t\n/roll\t\n')
+        ui = self.screen('/rev\t\n/roll\t\n/retr\t\n')
         self.assertEqual(ui.read(), '/review-python')
         self.assertEqual(ui.read(), '/rollback-candidate')
+        self.assertEqual(ui.read(), '/retry-repair')
 
     def test_approval_is_fresh_exact_and_separate_from_history(self):
         ui = self.screen([*'yes\n', curses.KEY_UP, '\n', *'YES\n', 'y', '\x1b', None, *'yes\n', '\x04'])
