@@ -45,6 +45,8 @@ class Repair:
                 raise StopRepair("Test count changed or unconfirmed. Recheck the original suite.")
             self.passed = True
             return f"All {self.count} public checks passed. Summarize; independent review is still required."
+        if self.passed:
+            raise StopRepair("A repeat check contradicted the earlier pass. Inspect the test results.")
 
         count, names = failures(receipt, report)
         if count != self.count:

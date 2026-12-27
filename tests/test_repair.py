@@ -150,14 +150,23 @@ class RepairTests(unittest.TestCase):
                 session = self.session(READ, BREAK, TEST, READ, FIX, TEST, READ, TEST, ANSWER, confirm=approvals)
                 with patch.object(runner, "sandbox", side_effect=[failed("upper"), failed("lower"), PASS, repeat]) as run:
                     self.repair(session)
+                status = session.status()
                 command(self.session(), "/candidate")
                 summary = self.log[-1]
                 command(self.session(), "/discard-candidate")
                 self.assertEqual(approvals.call_count, 6)
                 self.assertEqual(run.call_count, 3 if repeat is None else 4)
                 self.assertEqual(session.attempts, 9)
-                self.assertIn(expected, session.status())
+                self.assertIn(expected, status)
                 self.assertIn(expected, summary)
+                self.assertNotIn("CandidateReady", session.status())
+
+    def test_rechecks_cannot_exceed_the_four_run_limit(self):
+        session = self.session(READ, BREAK, TEST, READ, FIX, TEST, TEST, TEST, ANSWER, budget=None)
+        with patch.object(runner, "sandbox", side_effect=[failed("upper"), failed("lower"), PASS, PASS]) as run:
+            self.repair(session)
+        self.assertEqual(run.call_count, 4)
+        self.assertIn("Blocked", session.status())
 
     def test_two_repairs_max_even_with_unlimited_tools_and_lost_fix_displayed(self):
         lose = edit("min(5, x)", "max(x, 0)")

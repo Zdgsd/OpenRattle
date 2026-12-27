@@ -302,9 +302,11 @@ class Session:
                 fn = call["function"]
                 attempt = self.workspace.journal.attempt(fn["name"], raw_call["id"], fn["arguments"], verdict)
                 if verdict == "run":
-                    if self.repair and self.repair.passed and fn["name"] in ("edit", "test"):
+                    # A confirmation run spends a remaining check (base, solve, two repairs).
+                    if self.repair and self.repair.passed and (fn["name"] == "edit" or (
+                            fn["name"] == "test" and self.checks >= 4)):
                         attempt["events"] = ["refused"]
-                        raise StopRepair("Public checks already passed. Stopped before a further change or test.")
+                        raise StopRepair("Public checks passed. Further edits or checks beyond the limit require a new request.")
                     try:
                         result, observation = self.tool(fn, attempt)
                     except Declined as exc:
