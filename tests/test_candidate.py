@@ -47,6 +47,12 @@ class CandidateTests(unittest.TestCase):
         self.new = self.root / "lib.py"
         self.path = self.state / "candidate.json"
         self.log = []
+        self.plan = self.base / "review.json"
+        self.cases = {"schema": "openrattle/python-checks-v1", "task": "change two files",
+                      "paths": ["app.py", "lib.py"],
+                      "cases": [{"module": "app", "function": "value", "args": [], "expected": 1}]}
+        self.plan.write_text(json.dumps(self.cases))
+        self.plan.chmod(0o600)
         installed = patch.object(runner, "BWRAP", Path("/usr/bin/true"))
         installed.start()
         self.addCleanup(installed.stop)
@@ -78,6 +84,229 @@ class CandidateTests(unittest.TestCase):
             result = subprocess.run([GATE], input=f"promote {fields}\n", capture_output=True, text=True, timeout=5)
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("allow", result.stdout)
+
+    def review(self, session):
+        return command(session, f"/review-python {self.plan}")
+
+    def test_independent_values_stay_out_of_the_sandbox_transcript_and_journal(self):
+        self.stage()
+        self.cases["cases"][0]["expected"] = "private sentinel"
+        self.plan.write_text(json.dumps(self.cases))
+        session = self.session()
+
+        def probe(folder, *, probe):
+            self.assertTrue(probe)
+            self.unchanged()
+            for path in Path(folder).iterdir():
+                self.assertNotIn("private sentinel", path.read_text())
+            return 0, "[1]\n"
+
+        with patch.object(runner, "sandbox", side_effect=probe) as run:
+            self.review(session)
+        run.assert_called_once()
+        self.assertIn("VerificationFailed", self.log[-1])
+        self.unchanged()
+        self.assertNotIn("private sentinel", "\n".join(self.log) + (self.state / "journal.json").read_text())
+        session.provider.assert_not_called()
+
+    def test_review_checks_scope_objective_current_evidence_and_private_plan_before_approval(self):
+        with self.assertRaises(Refused):
+            self.review(self.session())
+        self.stage()
+        confirm = Mock(return_value=True)
+        session = self.session(approve=confirm)
+        with patch.object(runner, "sandbox") as run:
+            for invalid in ({"task": "another task"}, {"cases": []}, {"paths": ["app.py"]},
+                            {"paths": ["../app.py", "lib.py"]}, {"extra": "unexpected"},
+                            {"cases": [dict(self.cases["cases"][0], function="x()")]}):
+                self.plan.write_text(json.dumps(self.cases | invalid))
+                with self.subTest(invalid=invalid), self.assertRaises(Refused):
+                    self.review(session)
+            self.plan.write_text(json.dumps(self.cases))
+            self.plan.chmod(0o644)
+            with self.assertRaises(Refused):
+                self.review(session)
+            self.plan.chmod(0o600)
+            inside = self.root / "checks.json"
+            inside.write_bytes(self.plan.read_bytes())
+            inside.chmod(0o600)
+            with self.assertRaises(Refused):
+                command(session, f"/review-python {inside}")
+            (self.root / "external.py").write_text("pass")
+            with self.assertRaises(Refused):
+                self.review(session)
+            confirm.assert_not_called()
+            run.assert_not_called()
+        self.unchanged()
+
+    def test_refusal_at_either_review_never_promotes_or_reuses_a_grade(self):
+        self.stage()
+        for approve, runs in (([False], 0), ([True, False], 1), ([True, False], 1)):
+            session = self.session(approve=Mock(side_effect=approve))
+            with patch.object(runner, "sandbox", return_value=(0, "[1]\n")) as run:
+                with self.assertRaisesRegex(Refused, "declined"):
+                    self.review(session)
+            self.assertEqual(run.call_count, runs)
+            self.unchanged()
+            self.assertFalse(session.workspace.journal.pending)
+            self.assertNotIn("Accepted", self.session().workspace.journal.summary())
+
+    def test_changed_plan_or_project_at_final_review_invalidates_grade(self):
+        self.stage()
+        for change in (self.plan, self.root / "dep.py"):
+            def approve(question):
+                if question.startswith("Apply "):
+                    change.write_text("{}")
+                return True
+
+            self.plan.write_text(json.dumps(self.cases))
+            with patch.object(runner, "sandbox", return_value=(0, "[1]\n")), self.assertRaises(Refused):
+                self.review(self.session(approve=approve))
+            self.unchanged()
+            self.assertNotIn("Accepted", self.session().workspace.journal.summary())
+
+    def test_changed_plan_during_probe_and_ambiguous_or_failed_output_cannot_grant_review(self):
+        self.stage()
+        for result in [(0, "[True]\n"), (0, "[1]\nnoise"), (1, "[1]\n"), (0, "")]:
+            confirm = Mock(return_value=True)
+            with patch.object(runner, "sandbox", return_value=result):
+                self.review(self.session(approve=confirm))
+            self.assertEqual(confirm.call_count, 1)
+            self.assertIn("VerificationFailed", self.log[-1])
+            self.unchanged()
+
+        def drift(*args, **kwargs):
+            self.plan.write_text("{}")
+            return 0, "[1]\n"
+
+        with patch.object(runner, "sandbox", side_effect=drift), self.assertRaises(Refused):
+            self.review(self.session())
+        self.unchanged()
+
+    def test_promote_after_restart_replay_receipt_and_review_full_rollback(self):
+        self.stage()
+        previews = []
+
+        def confirm(question):
+            previews.append((question, self.log[-1]))
+            self.unchanged()
+            return True
+
+        session = self.session(approve=confirm)
+        with patch.object(runner, "sandbox", return_value=(0, "[1]\n")):
+            self.review(session)
+        self.assertIn("Accepted", self.log[-1])
+        self.assertEqual(len(previews), 2)
+        self.assertIn("Edit app.py", previews[1][1])
+        self.assertIn("Create lib.py", previews[1][1])
+        self.assertEqual(self.file.read_text(), BASE.replace("0", "1"))
+        self.assertEqual(self.file.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(self.new.read_text(), "value = 1\n")
+        self.assertTrue(self.path.exists())
+        session.provider.assert_not_called()
+        with patch.object(Workspace, "load", side_effect=AssertionError("project read")), \
+                patch.object(runner, "sandbox", side_effect=AssertionError("sandbox")):
+            restored = self.session()
+            command(restored, "/journal")
+            self.assertIn("Accepted", self.log[-1])
+            self.assertIn("replayed", self.log[-1])
+        review = restored.workspace.journal.requests[-1]
+        self.assertEqual(review["scope"], "review-python")
+        grade, promote = review["calls"]
+        self.assertEqual((grade["tool"], promote["tool"]), ("grade", "promote"))
+        self.assertEqual(grade["target"]["checks"], digest(self.cases))
+        self.assertEqual(grade["target"], promote["target"])
+        self.assertEqual(promote["result"]["snapshot"], runner.snapshot_id(runner.sources(restored.workspace)))
+        with self.assertRaises(Refused):
+            self.review(restored)
+        command(restored, "/rollback-candidate")
+        self.unchanged()
+        self.assertTrue(self.path.exists())
+        with self.assertRaises(Refused):
+            command(self.session(), "/rollback-candidate")
+
+    def test_replay_rejects_forged_acceptance_even_with_recomputed_checksum(self):
+        self.stage()
+        with patch.object(runner, "sandbox", return_value=(0, "[1]\n")):
+            self.review(self.session())
+        path = self.state / "journal.json"
+        raw = path.read_text()
+        for fault in ("missing", "mismatch", "failed", "reversed", "stale"):
+            data = json.loads(raw)
+            request = data["requests"][-1]
+            self.assertEqual(request["end"]["decision"], "Accepted")
+            calls = request["calls"]
+            if fault == "missing":
+                del calls[0]
+            elif fault == "mismatch":
+                calls[0]["result"]["matched"] = False
+            elif fault == "failed":
+                calls[0]["result"]["code"] = 1
+            elif fault == "reversed":
+                calls.reverse()
+            else:
+                calls[1]["result"]["snapshot"] = "0" * 64
+            data["checksum"] = digest(data["requests"])
+            path.write_text(json.dumps(data))
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                self.session()
+
+    def test_interrupted_promotion_acknowledges_partial_without_repeating_then_rolls_back(self):
+        self.stage()
+        session = self.session()
+        commit = session.workspace._commit
+
+        def stop(*args):
+            commit(*args)
+            raise KeyboardInterrupt
+
+        with patch.object(runner, "sandbox", return_value=(0, "[1]\n")), \
+                patch.object(session.workspace, "_commit", side_effect=stop), self.assertRaises(KeyboardInterrupt):
+            self.review(session)
+        self.assertEqual(self.file.read_text(), BASE.replace("0", "1"))
+        self.assertFalse(self.new.exists())
+        restored = self.session()
+        self.assertTrue(restored.workspace.journal.pending)
+        self.assertEqual(restored.turn("retry"), "paused")
+        restored.provider.assert_not_called()
+        with patch.object(restored.workspace, "_commit", side_effect=AssertionError("replayed")):
+            command(restored, "/recover")
+        self.assertIn("partial", self.log[-2].lower())
+        self.assertFalse(restored.workspace.journal.pending)
+        self.assertNotIn("Accepted", restored.workspace.journal.summary())
+        command(self.session(), "/rollback-candidate")
+        self.unchanged()
+
+    def test_rollback_rejects_unrelated_changed_bytes_and_unpromoted_checkpoint(self):
+        self.stage()
+        self.file.write_text(BASE.replace("0", "1"))
+        with self.assertRaises(Refused):
+            command(self.session(), "/rollback-candidate")
+        self.file.write_text(BASE)
+        with patch.object(runner, "sandbox", return_value=(0, "[1]\n")):
+            self.review(self.session())
+        self.file.write_text("someone else's change")
+        with self.assertRaises(Refused):
+            command(self.session(), "/rollback-candidate")
+        self.assertEqual(self.file.read_text(), "someone else's change")
+        self.assertTrue(self.new.exists())
+
+    @unittest.skipUnless(os.environ.get("OPENRATTLE_TEST_BWRAP"), "set a trusted OPENRATTLE_TEST_BWRAP")
+    def test_external_function_checks_in_real_sandbox_can_override_local_success(self):
+        (self.root / "test_public.py").write_text("import unittest, app\nclass Case(unittest.TestCase):\n"
+                                                 "    def test_value(self): self.assertEqual(app.value(), 1)\n")
+        with patch.object(runner, "BWRAP", Path(os.environ["OPENRATTLE_TEST_BWRAP"])):
+            session = self.session(READ, EDIT, CREATE, TEST, ANSWER)
+            command(session, "/stage-python change two files")
+            self.assertIn("CandidateReady", session.status())
+            for expected, verdict in [(0, "VerificationFailed"), (1, "Accepted")]:
+                self.cases["cases"][0]["expected"] = expected
+                self.plan.write_text(json.dumps(self.cases))
+                self.review(self.session())
+                self.assertIn(verdict, self.log[-1])
+                if not expected:
+                    self.unchanged()
+        self.assertEqual(self.new.read_text(), "value = 1\n")
 
     def test_overlay_reads_search_listing_test_and_review_survive_restart(self):
         session = self.session(READ, EDIT, CREATE, READ, call("list", path="."),
