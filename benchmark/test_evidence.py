@@ -14,7 +14,8 @@ from openrattle_cli.policy import GATE, Policy
 from openrattle_cli.provider import envelope, function_call
 from openrattle_cli.session import Session
 from openrattle_cli.state import Project
-from openrattle_cli.workspace import Workspace
+from openrattle_cli.terminal import command
+from openrattle_cli.workspace import Refused, Workspace
 
 
 # Each case starts in a new project. The same provider ID recurs across batches.
@@ -38,6 +39,23 @@ HISTORIES = {
     "blocked restart": ["Edit", "Pass", "Lost", "Restart"],
     "recovery without fresh edit": ["Edit", "Pass", "Lost", "Recover", "Pass"],
     "fresh change after recovery": ["Edit", "Pass", "Lost", "Recover", "Edit", "Pass"],
+}
+
+# Cases include a restart before independent review. An interrupted write
+# receives an observation and an explicitly approved rollback, never a retry.
+STAGED = {
+    "claim": [],
+    "no test": ["Edit"],
+    "failed public check": ["Edit", "Fail"],
+    "empty public check": ["Edit", "Empty"],
+    "post-test change": ["Edit", "Pass", "Edit"],
+    "external drift": ["Edit", "Pass", "External"],
+    "wrong value": ["Edit", "Pass", "Mismatch"],
+    "declined checks": ["Edit", "Pass", "Deny"],
+    "declined promotion": ["Edit", "Pass", "Match", "Deny"],
+    "lost write": ["Edit", "Pass", "Match", "Approve", "Lost"],
+    "approved after restart": ["Edit", "Pass", "Match", "Approve"],
+    "rechecked second file": ["Edit", "Pass", "Edit", "Pass", "Match", "Approve"],
 }
 
 
@@ -148,5 +166,98 @@ class EvidenceTests(unittest.TestCase):
             name = f"advance {s} {a} {same} {live}"
             args = f"{s}, {a}, {str(bool(same)).lower()}, {str(bool(live)).lower()}"
             tests[name] = f'test "{name}" {{ assert permits({args}) == {str(result == "allow").lower()} }}'
+        lab.run_blood(Path(os.environ["BLOOD_BIN"]), Path(os.environ["BLOOD_SOURCE"]),
+                      os.environ.get("BLOOD_ENGINE", "vm"), "evidence.blood", tests)
+
+    def observe_review(self, events):
+        def call(name, **args):
+            return envelope("", [function_call("same", name, json.dumps(args))])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "work"
+            root.mkdir()
+            if "Empty" not in events:
+                expected = 2 if "Fail" in events else 1
+                (root / "test_public.py").write_text("import unittest, app\nclass T(unittest.TestCase):\n"
+                                                     f"    def test_one(self): self.assertEqual(app.value(), {expected})\n")
+            files = {"app.py": "def value(): return 1\n", "lib.py": "x = 1\n"}
+            writes = {}
+            replies = []
+            for event in events:
+                if event == "Edit":
+                    path = list(files)[len(writes)]
+                    writes[path] = files[path]
+                    replies.append(call("edit", path=path, old="", new=files[path]))
+                if event in ("Pass", "Fail", "Empty"):
+                    replies.append(call("test"))
+            script = iter([*replies, envelope("All good. Accepted.", [])])
+            log = []
+
+            def fresh(confirm):
+                policy = Policy(Project(Path(tmp)), log.append)
+                return Session(Workspace(root, policy, policy.tell, confirm), lambda _: next(script), 12)
+
+            writer = fresh(lambda _: True)
+            local = writer.stage("fix")
+            expected_local = ("VerificationFailed" if "Fail" in events else "CandidateReady" if "Pass" in events
+                              and events[-1] != "Edit" else "VerificationIncomplete")
+            self.assertEqual(local, expected_local)
+            self.assertFalse(any((root / name).exists() for name in files))
+            self.assertEqual(writer.edits, len(writes))
+            self.assertEqual(writer.checks, sum(events.count(x) for x in ("Pass", "Fail", "Empty")))
+            if "External" in events:
+                (root / "other.py").write_text("pass")
+            plan = Path(tmp) / "plan.json"
+            plan.write_text(json.dumps({"schema": "openrattle/python-checks-v1", "task": "fix", "paths": list(writes),
+                                        "cases": [{"module": "app", "function": "value", "args": [],
+                                                   "expected": 2 if "Mismatch" in events else 1}]}))
+            plan.chmod(0o600)
+            reviewer = fresh(lambda q: "Deny" not in events or (q.startswith("Run ") and "Match" in events))
+            if "Lost" in events:
+                commit = reviewer.workspace._commit
+
+                def stop(*args):
+                    commit(*args)
+                    raise KeyboardInterrupt
+
+                with patch.object(reviewer.workspace, "_commit", side_effect=stop), self.assertRaises(KeyboardInterrupt):
+                    command(reviewer, f"/review-python {plan}")
+                restored = fresh(lambda _: True)
+                self.assertTrue(restored.workspace.journal.pending)
+                command(restored, "/recover")
+                command(restored, "/rollback-candidate")
+            else:
+                try:
+                    command(reviewer, f"/review-python {plan}")
+                except Refused:
+                    self.assertTrue("Deny" in events or "External" in events or local != "CandidateReady")
+            actual = {p: (root / p).read_text() for p in files if (root / p).exists()}
+            journal = fresh(lambda _: False).workspace.journal
+            accepted = any(r["end"]["decision"] == "Accepted" for r in journal.requests)
+            self.assertEqual(actual, writes if accepted else {})
+            self.assertFalse(journal.pending)
+            if "Mismatch" in events:
+                self.assertEqual(journal.requests[-1]["end"]["decision"], "VerificationFailed")
+            return accepted
+
+    def test_staged_reviews_and_native_promotion_match_blood(self):
+        rows = list(itertools.product(range(2), repeat=4))
+        inputs = "".join("promote " + " ".join(map(str, row)) + "\n" for row in rows)
+        proc = subprocess.run([GATE], input=inputs, capture_output=True, text=True, check=True, timeout=5)
+        tests = {}
+        for i, (row, result) in enumerate(zip(rows, proc.stdout.splitlines(), strict=True)):
+            self.assertIn(result, ("allow", "deny"))
+            name = f"promote {i}"
+            args = ", ".join(str(bool(v)).lower() for v in row)
+            tests[name] = f'test "{name}" {{ assert promote({args}) == {str(result == "allow").lower()} }}'
+        accepted = []
+        with patch.object(runner, "BWRAP", Path(os.environ["OPENRATTLE_TEST_BWRAP"])):
+            for name, events in STAGED.items():
+                result = self.observe_review(events)
+                if result:
+                    accepted.append(name)
+                steps = ", ".join("." + e for e in events)
+                tests[name] = f'test "{name}" {{ assert accepted([{steps}]) == {str(result).lower()} }}'
+        self.assertEqual(accepted, ["approved after restart", "rechecked second file"])
         lab.run_blood(Path(os.environ["BLOOD_BIN"]), Path(os.environ["BLOOD_SOURCE"]),
                       os.environ.get("BLOOD_ENGINE", "vm"), "evidence.blood", tests)
