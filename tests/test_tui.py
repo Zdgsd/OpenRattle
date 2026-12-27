@@ -119,6 +119,17 @@ class TerminalTests(unittest.TestCase):
         self.assertEqual(ui.read(), '/status')
         self.assertEqual(self.window.wait, -1)
 
+    def test_restore_requires_displaying_the_current_partial_diff_through_its_last_page(self):
+        ui = self.screen([*'yes\n', *([curses.KEY_NPAGE] * 4), *'yes\n'])
+        ui.tell('Model · earlier proposal')
+        ui.tell('Replace this private candidate:\n' + '-old\n' * 18 + 'With this earlier partial fix (still failing):\n+restored')
+        question = 'Restore this partial fix privately for a new repair request?'
+        self.assertFalse(ui.confirm(question))
+        self.assertIn('Replace this private candidate:', self.window.frames[-1])
+        self.assertNotIn('earlier proposal', self.window.frames[-1])
+        self.assertTrue(ui.confirm(question))
+        self.assertIn('+restored', self.window.frames[-1])
+
     def test_small_screen_suspends_input_and_long_review_is_pageable(self):
         ui = self.screen([*'yes\n', curses.KEY_RESIZE, curses.KEY_NPAGE, curses.KEY_NPAGE,
                           curses.KEY_NPAGE, *'yes\n'], width=25, height=6)
