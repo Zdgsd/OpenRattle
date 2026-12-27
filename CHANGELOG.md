@@ -15,9 +15,13 @@ All notable changes to OpenRattle are documented here. The format follows [Keep 
 - The provider HTTP boundary, session runtime and terminal REPL.
 - A Linux process-spawn prototype used by the runtime, with the FFI boundary still unproved.
 - Initial AnTT files for message, spawn and tool-loop declarations.
+- Workspace `/map`, `/plan` and `/stage-plan` commands for bounded Python inspection and staged edit scope.
+- Opt-in `--compact-context` and `--parallel-reads`, with [Qwen4 35B measurements](benchmark/README.md#m42-and-m43-context) for context and [offline fixtures](benchmark/README.md#m5-bounded-histories) for concurrency. Rebuild the native gate with the CLI.
 
 ### Changed
 
+- Plain and one-shot workspace approvals now require exactly `yes`, matching the full-screen prompt. Surrounding spaces decline the request.
+- The full-screen partial restore review displays the proposed replacement and requires reaching the last page before approval.
 - Renamed rattle-agent to OpenRattle, including the repository, module, package and OPENRATTLE environment-variable prefix.
 - Clarified that OpenRattle is an independent coding-agent experiment, distinct from the Open Rattle community language fork and unrelated to OpenCode's maintainers.
 - Corrected the documented implementation status: the REPL and session loop run, while the package and REPL binary remain unproved.

@@ -100,6 +100,7 @@ A formally specified dispatcher is not a sandbox. Rattle does not automatically 
 - [ ] Filter environment variables and prevent accidental secret disclosure.
 - [ ] Add process timeouts, output limits, cancellation and reliable child reaping.
 - [x] [Record request, authorization, execution identity and result separately](docs/WORKSPACE.md#execution-journal-and-recovery) for workspace edits, undo and tests. Other calls have attempt summaries only.
+- [x] [Collect independent full-file reads on request](docs/WORKSPACE.md#parallel-reads), check identities and recheck snapshots. [Bounded controls](docs/RESEARCH.md#m5-concurrency-and-recovery) cover both completion orders, interrupted writes and workspace client approvals. Keep one writer.
 
 **Acceptance gate:** tests demonstrate that unregistered, denied, path-escaping, expired-approval and over-budget actions do not execute. The documentation accurately states which operating-system protections are still outside the program's guarantees.
 
@@ -112,7 +113,7 @@ Build coding-agent features on top of the policy and execution boundary:
 - [ ] Workspace discovery and repository status.
 - [x] File listing, bounded file reads and literal text search.
 - [x] [Optional line ranges](docs/WORKSPACE.md#reading-by-line) on the existing read tool. [Scripted token counts](benchmark/README.md#m4-scripted-range-read-control) include the schema overhead.
-- [x] [Recursive filename globs and lexical Python definition and reference search](docs/WORKSPACE.md#finding-files-and-python-names) within the visible workspace. Scope-aware references and repository maps remain open.
+- [x] [Recursive filename globs and lexical Python definition and reference search](docs/WORKSPACE.md#finding-files-and-python-names) within the visible workspace. The [local Python map](docs/WORKSPACE.md#map-and-plan-python-changes) also shows imports and referencing scopes. General symbol resolution remains open.
 - [x] [Optional reservation for a full read, edit, test and final answer](docs/WORKSPACE.md#reserving-time-to-verify) on finite Python requests. [Native and workspace controls](docs/RESEARCH.md#m4-verification-budget) include a cutoff inside a batch.
 - [x] Structured single-file replacement with exact matching and reviewed application.
 - [x] Diff preview before approval.
@@ -123,6 +124,7 @@ Build coding-agent features on top of the policy and execution boundary:
 - [ ] Atomic writes, backup or rollback behavior, and conflict detection.
 - [ ] Explicit test/build command execution.
 - [ ] Git diff and status summaries.
+- [x] [Select a staged Python edit scope](docs/WORKSPACE.md#map-and-plan-python-changes) and refresh a dependency checklist against the retained diff.
 - [ ] Multi-file task plans with per-step completion records.
 
 **Acceptance gate:** a change is reviewable before it is applied, approval is bound to the exact patch, failed application leaves the workspace recoverable, and the agent reports the actual resulting diff.
@@ -166,6 +168,10 @@ In the [M3 comparison](benchmark/REPAIR.md), ordinary feedback recovered 6/6 see
 In the [M4 repository search series](benchmark/m4-qwen4-35b/), each configuration accepted 4/6 changes. The Python option gained two `cells` passes and lost two `valid_text` passes relative to filename search with pages. The comparison failed the predeclared quality margin. Keep the original defaults.
 
 In [M4.1](benchmark/m4-1-qwen4-35b/), each configuration accepted 5/6 changes. Patches matched within all six pairs. One additional post-test batch stopped at the reserved final slot. The option failed the quality margin and stays off by default.
+
+In [M4.2](benchmark/m4-2-qwen4-35b/), the returning stock arm failed both attempts on one task. The savings interval was undefined. In [M4.3](benchmark/m4-3-qwen4-35b/), compact context met the registered margin within a developer-supplied two-file plan. Both arms passed all 12 attempts and paired patches matched. Keep compaction opt-in. Broader repository quality and the effect of planning alone remain open.
+
+[M5](benchmark/README.md#m5-bounded-histories) met its fixture criteria on the current workspace entry points. Two lost returns remain inconclusive. Concurrency beyond the bounded read collector, production client parity and exactly-once external effects remain outside this evidence.
 
 A lower error rate is a claim that needs an evaluation, not a slogan.
 

@@ -420,3 +420,99 @@ The original M4 records reproduced their grades at `0851a34`. Separately, projec
 **After the comparison:** with two attempts remaining after a test, one optional call fits. In the failed `visible` trial the model proposed two together. At `c0a3418` the one-call and two-call controls both lacked an explicit batch warning. The pre-test message also lacked a request to test alone. At `b52eedad748a03521b1f4a9e775f5958a2fd40b1`, `python3 -B -m unittest discover -s tests -p test_candidate.py -k reserve_explains -k reserve_guides -v` passed both controls, including both batch sizes. The hint changes only with the flag active. The native rule and charges are unchanged. No live run measured this later wording.
 
 At that revision 170 workspace tests passed at 94% coverage and 94 benchmark tests at 84%. Ruff and Pyright passed. Both scripted series (12 and 36 trials) passed and regraded offline. `python3 -B tools/package-agent.py "$d/after-agent.tar.gz"` produced local archive `1daf307992bd6a154cfade416d58f43123e1352a26c88b5a6850fed96a8dfc9a`. The demo passed and all 453 checksums matched. In an extraction, the packaged session with a scripted provider and real isolated unittest completed a five-attempt request after one extra listing (`CandidateReady`, four attempts, five model requests). A listing and search in the same post-test batch stopped before the search (`Blocked`, five attempts, four requests). Each required two approvals and left the project unchanged. The installed preview was untouched.
+
+### M4 context and planning
+
+**December 27, 2026.** The [M4.2 protocol](../benchmark/CONTEXT.md) at `8aef76e` and [M4.3 protocol](../benchmark/PLANNED.md) at `0259e12` specify separate questions and stopping rules. Each series ran and regraded 24 scripted controls before 24 live attempts. Each live stratum used an empty output directory and two repetitions per task and arm. The model record matched the M4.1 deployment: request `qwen4-35b`, server alias `qwythos-35b`, build `b13597-cbaade73f`, both [weight and draft digests](../benchmark/qwen4-35b.json), settings and template. Launch and mount checks covered one slot, `draft-mtp`, the read-only `/data/models` to `/models` bind and both host/container device, inode and size comparisons. The matching gate SHA-256 was `cc865a0034ff260292d82d216d73bbd76b2c5c095ba08d05a93d04cd58c69808`.
+
+| Study | Stock → compact acceptance | Tokens per accepted change | Decision |
+|---|---|---|---|
+| [M4.2](../benchmark/m4-2-qwen4-35b/), external module subsets, run `d618047`, retained `ef617ee` | Cold 6/6 → 6/6; returning 3/6 → 6/6 | Cold 34,841.50 → 21,188.50; returning 97,230.00 → 21,038.50 | **Failed.** Cold savings 39.19% (29.97–45.86%). Returning 78.36%, interval undefined because stock had zero passes on `duplicates_removed`. |
+| [M4.3](../benchmark/m4-3-qwen4-35b/), selected CPython functions and new callers, run `21f8ec3`, retained `331a87c` | Cold 6/6 → 6/6; returning 6/6 → 6/6 | Cold 17,723.83 → 8,773.67; returning 17,909.50 → 8,948.17 | **Passed on these fixtures.** Cold savings 50.50% (42.02–54.62%); returning 50.04% (42.47–53.87%). Every pair matched on both patches. |
+
+The [offline regrade commands](../benchmark/README.md#m42-and-m43-context) use the original checkouts, `runner.BWRAP` set to the trusted binary and `regrade(directory, context_study=stratum)`. Separate clean checkouts on this host reproduced all 48 grades and summaries, including the three budget stops. All 48 final candidates passed independent target and regression probes. No retrieval misses, pauses, regressions, false acceptances, inconclusive audits, timeouts, missing usage or cached tokens were recorded. Compaction and a post-test reminder varied together. Both planned arms received the two paths. The earlier search and reservation failures stand. No measure here estimates monetary savings or production performance.
+
+| Control | First failure | Result |
+|---|---|---|
+| [Read context](../tests/test_candidate.py) | `8aef76e` lacked `compact_context`. | `e6afdaa` kept calls and evidence, preserved stall detection and withheld credit for missing answers. |
+| [Mapping and edit scope](../openrattle_cli/planning.py) | `e84c13e` lacked the commands and staged request. | `d698b67` refreshes imports, referencing scopes and checkpoint status. Tests reject unsafe paths, cycles, stale inputs, insufficient budget and out-of-scope edits. |
+| [M4.2 evaluator](../benchmark/test_context_eval.py) and [M4.3 evaluator](../benchmark/test_planned_eval.py) | `4092a05` and `0259e12` lacked the respective studies. | `d618047` and `21f8ec3` check the qualification, recorded scope, read evidence and regrading. A core-only fix fails the two-file grade. |
+
+```sh
+python3 -B -m unittest discover -s tests -p test_candidate.py -k test_compact -k test_map -k test_plan -v
+python3 -B -m unittest benchmark.test_context_eval benchmark.test_planned_eval -v
+```
+
+These passed eight and six tests respectively with `OPENRATTLE_TEST_BWRAP` set. At `4b7147c`, the separate [Blood tools comparison](../benchmark/test_blood_tools.py) matched four workspace previews, refused a mismatched hunk and matched Git's tracked files at the root and in a subdirectory. A digest covering the disposable repository stayed unchanged across the Blood queries. The native test checks the `diff`, `git` and `walk` source pins and runs `blood check` and `blood lint`. The fixture uses trusted native code and filesystem access. The workspace gained no runtime Git or Blood dependency.
+
+### M5 concurrency and recovery
+
+**Scope:** opt-in groups of 2–4 independent full-file reads, one workspace writer, scripted fixtures. See [usage and limitations](WORKSPACE.md#parallel-reads), [native obligations](TOOL-LOOP-TRANSITIONS.md#workspace-entry-point), [reproduction](../benchmark/README.md#m5-bounded-histories) and the [machine-readable comparison](../benchmark/conformance/m5.json) for `cbd0b0cf51d05b1fce4a16abd6f93665e8cc16c9`. The final full-screen review correction at `5b7e6e1` changed no history, gate or Blood code.
+
+| Reproducer | Failure observed | Passing control |
+|---|---|---|
+| [Independent verification](../benchmark/test_parallel.py) | `c29cf67` lacked the collector. | `b1a392e`: two separately approved Bubblewrap jobs with the same provider ID and different projects retained their own snapshots and exit codes 0 and 1 in both finish orders. Unknown or duplicate identities, cancellation and timeout release no partial result. |
+| [Grouped reads](../tests/test_agent.py) and [private overlay](../tests/test_candidate.py) | `33698de` lacked `may_group` and grouping. | `2776f94`: exact dispatch before grouping, fresh execution IDs, ordered results, snapshot recheck, serial fallback and unchanged repeated-read guard. Missing file four refuses the whole group. Five calls remain serial. |
+| [History lab](../benchmark/test_history.py) | `2cdecd8` failed on the missing history module. | `98464c8`: saved histories replay without the gate, regeneration matches with the gate, invalid rows are refused, both Blood engines pass. |
+| [Workspace clients](../tests/test_tui.py) | At `d9eb141` the plain and one-shot prompts treated ` yes ` as approval. Six unexpected edits or private checkpoints. | `b5d9043` requires exactly `yes`. The 48 cases cover chat, Python change and private staging, each with five review outcomes for full-screen, plain and one-shot terminal clients plus a piped `yes` refusal. |
+| [Interrupted delivery](../tests/test_agent.py) | At `32fa1db`, interruption while reporting grouped reads let a later edit reach review without a fresh read. | `cbd0b0c` clears interrupted parallel session state even outside the interactive loop. The retry never reaches approval. |
+| [Partial restore review](../tests/test_tui.py) | At `2398847` the full-screen `Restore` review hid the proposal and accepted input on the first page. | `5b7e6e1` shows the current proposal alone and requires reaching its last page. Eleven terminal and five retry tests passed. |
+
+**Recorded order and unknown effects.** [The recorder](../benchmark/history.py) wraps the actual workspace commit and two worker loads in disposable projects. Barriers and events order invocation and return. The retained data use local integer identities and binary versions. `python3 -B -m benchmark.history | cmp - benchmark/conformance/histories.json` exited 0. Python classified the [eleven histories](../benchmark/conformance/histories.json) as follows:
+
+| Result | Cases | Observation |
+|---|---|---|
+| Consistent (4) | `ordered`, `reverse`, `overlap`, `cancelled` | Both measured orders returned versions 1 and 0 in request order. The other two are constructed legal controls. |
+| Violated (5) | `stale`, `same client`, `duplicate effect`, `wrong resource`, `future` | Invalid controls for real-time order, client precedence, a repeated change, resource identity and a read preceding the only possible write. |
+| Inconclusive (2) | `lost before`, `lost after` | An injected interruption immediately before or after the replacement left no return. A new session blocked inference until acknowledgement, recorded `observed-before` or `observed-after`, and reopened without a pending operation. A second commit would fail the fixture. |
+
+The [partial promotion control](../tests/test_candidate.py) separately interrupts after writing the first of two files. Recovery observes the prefix without a new commit, withholds acceptance and requires separate review for rollback. These observations cannot identify every external writer or guarantee exactly-once effects. The client matrix uses scripted terminal input, a simulated sandbox result and real file and journal operations. Review outcomes include approval, decline, padded input, test veto and interruption at edit review. Pipes cannot approve. The matrix covers the current workspace clients. The unrestricted historical REPL, future editors and extensions have no such parity claim.
+
+**Blood.** Each engine executed 45 tests: 11 histories, 24 grouping inputs, eight publication inputs, one search limit contrast and one progress contrast. `try_linearizable` used `max_configs: 4096`, `shrink_replays: 0`. Blood reported `Proved` for six histories with a legal explanation, including the two indeterminate writes, and `Violated` with kind `Linearizability` for all five invalid controls. The two missing returns remain inconclusive in the outcome report. A separate two-call case gave `Unknown(BudgetExceeded)` with one configuration and `Proved` at the normal limit. No `Sampled` or `Bounded` result was accepted.
+
+The [two-worker progress model](../benchmark/conformance/history.blood) exhausted six states and 15 edges with no folding. Pending leads to published or discarded under weak fairness for each still-enabled read completion and publication (`Proved` on this graph). With no fairness, `Violated` included a one-step `Wait` cycle. This assumption cannot make a blocked filesystem return. The five-second deadline rejects late collections and the executor waits for the workers to drain. File comparisons are sequential; no atomic cross-file snapshot or speedup was established.
+
+**Native checks.** The clean-project startup matrix now compares 255 verdicts including 32 new gate inputs. The same [Bazel and compiler action procedure](#python-change-evidence) used the unchanged contracts in seven temporary body-only mutations. Both original actions exited 0. Each mutant gave `contracts` exit 0 and `theorem` exit 1: removing the lower count bound, upper bound, independence or admission failed at `tool_loop-may_group-returns`; removing completeness, identity match or freshness failed at `tool_loop-may_publish-returns`. These obligations apply only to the supplied values. Path independence, worker identity and the snapshot observations are computed in Python.
+
+### M5 verification record
+
+Final CLI and test sources: `5b7e6e1cec6a957bf404d6711ba66cc569417c8a`. Use the [workspace environment](#december-27-workspace-and-benchmark-controls), [Blood pins](../benchmark/conformance/#reproduce), `BLOOD_CC` and `LD_LIBRARY_PATH` from [the Clang 18 setup](#m4-repository-search-controls), and a fresh private directory `d`. `BLOOD_BIN` points to the v0.0.23 binary beside its sealed store; `BLOOD_SOURCE` points to the separate source tree. No provider credentials are required.
+
+```sh
+export USE_BAZEL_VERSION=9.3.1
+bazel --batch test --repo_env=CC=/usr/bin/gcc --lockfile_mode=off --jobs=3 --noshow_progress //:agent //:gate //:repl //:tool_loop_test --test_output=all --nocache_test_results
+bazel --batch aquery --repo_env=CC=/usr/bin/gcc --lockfile_mode=off --jobs=3 --noshow_progress 'mnemonic("Rattle.*", //:agent)' --output=commands > "$d/commands.txt"
+EVIDENCE_OUT="$d/antt.json" nice -n 15 bash tools/check-specs.sh
+nice -n 15 python3 -B benchmark/replay.py --check-antt --check-rattle "$RATTLE_KIT"
+python3 -B benchmark/pilot_report.py
+nice -n 15 python3 -B -m benchmark.conformance --blood "$BLOOD_BIN" --source "$BLOOD_SOURCE" --kit "$RATTLE_KIT" --engine native
+BLOOD_ENGINE=native nice -n 15 python3 -B -m unittest benchmark.test_evidence benchmark.test_parallel benchmark.test_blood_tools -v
+BLOOD_ENGINE=vm nice -n 15 python3 -B -m unittest benchmark.test_history -v
+BLOOD_ENGINE=native nice -n 15 python3 -B -m unittest benchmark.test_history -v
+python3 -B -m unittest discover -s tests -k test_parallel -v
+python3 -B -m unittest discover -s tests -p test_tui.py -v
+python3 -B -m unittest discover -s tests -p test_repair.py -k retry -v
+export COVERAGE_FILE="$d/final-workspace.coverage"
+nice -n 15 uv run --offline --no-project --isolated --python /usr/bin/python3 --with coverage==7.10.7 coverage run --source=openrattle_cli -m unittest discover -s tests
+uv run --offline --no-project --isolated --python /usr/bin/python3 --with coverage==7.10.7 coverage report --fail-under=80
+export COVERAGE_FILE="$d/final-benchmark.coverage"
+BLOOD_ENGINE=vm nice -n 15 uv run --offline --no-project --isolated --python /usr/bin/python3 --with coverage==7.10.7 coverage run --source=benchmark --omit='benchmark/test_*.py,benchmark/analyze.py' -m unittest discover -s benchmark -p 'test_*.py'
+uv run --offline --no-project --isolated --python /usr/bin/python3 --with coverage==7.10.7 coverage report --fail-under=80
+uv run --offline --no-project --isolated --with ruff==0.14.10 ruff check openrattle_cli tests benchmark
+uv run --offline --no-project --isolated --with tokenizers==0.22.1 --with jinja2==3.1.6 --with pyright==1.1.408 pyright --pythonversion 3.10 openrattle_cli tests benchmark
+./openrattle --demo
+nice -n 15 python3 -B tools/package-agent.py "$d/openrattle-m5.tar.gz"
+```
+
+| Check | Observed result |
+|---|---|
+| Rattle | Library and both unproved binaries built. `20 passed, 0 failed`. Gate SHA-256 `6e923954252bb898c82b7ee99db900145f921fd5662ca65cc77aa3cc66e3dff7`. |
+| AnTT | Core 1 + 3 + 13 admitted, zero rejections, holes or reported axioms. Both negative controls exited 1. Separate replay: 244 admitted, zero rejections or holes. Native runtime replay: 234 examples passed. |
+| Blood and Python | The M1 probe retained input digest `03016e6146e65ce440272fe7a4fe10cc20b78e0c407ea78dd07f29b182c21618`, 336 transitions and 8/8 expected failures. The native evidence, job and tool command passed eight tests. History commands passed five each, including the [45 Blood checks per engine](../benchmark/conformance/m5.json), `check` and `lint`. |
+| Full suites | 186 workspace tests passed, 94% statement coverage (parallel 94%, planning 95%). 108 benchmark tests passed, 85% (history 97%). No skips. Eight focused parallel controls passed. Ruff passed; Pyright reported zero errors and warnings. |
+| Frozen results | The pilot report reproduced 64/90 conventional and 70/90 controlled passes. All nine Qwen4 result directories (138 trials) matched the initially retained manifest, record and summary bytes. Manifest source digests matched their run revisions, all three historical gate digests matched local copies, and the recorded interpreter, `prlimit` and Bubblewrap digests matched. No new inference. |
+| Local Linux package | Archive SHA-256 `578c36b5957539f5a42cc86af01ca1562a31a71a31f91a989561dc67af02b47a`. Both demos ended `Final banner: Welcome, Jo!`. In a fresh extraction `sha256sum -c --quiet SHA256SUMS` exited 0 for 455 files. Launcher, workspace sources, guide and gate matched the checkout. |
+
+In a disposable copy of that extraction with the trusted Bubblewrap binary added, a scripted loopback provider and pseudo-terminal exercised `--plain --parallel-reads --compact-context --budget 6`, `/map`, `/plan label.py core.py` and `/stage-plan fix both`. Four replies and three approvals produced two ordered reads, two private edits, a shortened pre-edit result, a real isolated test and `CandidateReady` with the project unchanged. After restart `--check` exited 0. `/review-python` used a separate probe and combined diff approval to reach `Accepted`. On a further restart `/rollback-candidate` restored both files after fresh approval. No further model requests occurred. The installed preview was untouched.
+
+The AnTT declarations are unchanged and do not express these concurrency properties. The proof-enabled library still excludes provider, session and spawn. Python, terminal, gate driver, scheduler, filesystem, sandbox and external effects remain trusted boundaries. `proved = false` remains in force.

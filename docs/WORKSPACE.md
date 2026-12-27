@@ -66,7 +66,9 @@ Start with a request such as `Read greeting.py, change the welcome text, and run
 | `edit` | After a read, propose a unique exact replacement. An empty original creates a file in an existing directory or fills a file read as empty. Review the diff. Only typing `yes` in a terminal approves that proposal. |
 | `test` | Request approval to run Python `unittest` discovery in Bubblewrap on a read-only snapshot of visible `.py` files. The reviewed snapshot must still match before execution. |
 
-Declining an edit or test stops the request. Piped input cannot approve either. Ctrl-C interrupts the foreground request; completed edits stay on disk. An edit I/O error stops the batch and clears chat. Check the actual files before retrying, since a write may already have taken effect. `--budget N` or `OPENRATTLE_BUDGET` sets the attempted calls **per request**. Use any positive integer or `unlimited`. With interactive input and output the default is `unlimited`; `--ask`, `--python-change` and pipes default to 24. Each reply can contain up to 64 calls. Multiple batches can continue beyond 64. Every refusal counts. At a finite limit the remaining calls are skipped and the turn stops without another model request. Incomplete turns are omitted from chat history. An uncapped turn can keep incurring provider charges until completion, refusal, pause, failure or interruption. It has no spend limit.
+Approvals require exactly `yes`, including in `--plain` and one-shot requests. Extra spaces, different case and piped input cannot approve an operation. Declining an edit or test stops the request. Ctrl-C interrupts the foreground request; completed edits stay on disk. An edit I/O error stops the batch and clears chat. Check the actual files before retrying, since a write may already have taken effect.
+
+`--budget N` or `OPENRATTLE_BUDGET` sets the attempted calls **per request**. Use any positive integer or `unlimited`. With interactive input and output the default is `unlimited`; `--ask`, `--python-change`, `--stage-python` and pipes default to 24. Each reply can contain up to 64 calls. Multiple batches can continue beyond 64. Every refusal counts. At a finite limit the remaining calls are skipped and the turn stops without another model request. Incomplete turns are omitted from chat history. An uncapped turn can keep incurring provider charges until completion, refusal, pause, failure or interruption. It has no spend limit.
 
 ### Finding files and Python names
 
@@ -92,6 +94,20 @@ For a lookup in a longer file, start `./openrattle --read-pages --workspace /pat
 The agent still loads the entire bounded file locally. It sends only the requested page for that call. The same visibility, UTF-8 and 64 KiB limits apply. Every page costs a tool attempt. A page cannot establish an edit snapshot, even when it spans the file. The model must omit both options to read the whole file before editing. It can still request complete files. This option adds [schema overhead](../benchmark/README.md#m4-scripted-range-read-control) to every direct model request.
 
 With pages enabled, a refused replacement that needs a full read tells the model to omit `offset` and `limit`. For a Python change with a finite budget, it also gives the remaining attempts at that call. Later calls in the same batch spend from that count. Leave at least one attempt unused after testing: a final answer requires room for another model request. A passing test on the last attempt still ends a Python change as `Blocked`.
+
+### Compact context
+
+`--compact-context` shortens earlier successful `read`, `list` and `search` results of at least 256 characters within a request. A later identical tool, arguments and output can replace the older result with a short notice. After a completed edit, an earlier read of that path can be replaced with a request for fresh content. Each result reaches the provider verbatim at least once if another model round runs. The option keeps tool IDs, calls, refusals, test output and user instructions. It does not summarize prior sessions or refresh a file for an edit.
+
+For a Python change with a net edit and a passing test receipt, the option also reminds the model to report the result if finished. The finite reservation hint takes precedence when active. Review, budget, repeated-read detection and the need to answer still apply. See the [one-file](../benchmark/m4-2-qwen4-35b/) and [planned two-file](../benchmark/m4-3-qwen4-35b/) measurements.
+
+### Parallel reads
+
+`--parallel-reads` allows a batch of **two to four full-file reads** to run together. Rebuild `//:gate` with this CLI. The whole batch must pass dispatch and fit the remaining budget. Calls must have distinct paths and valid path-only arguments. Mixed batches, pages, repeated paths, batches with a refusal or cutoff, and requests with an active verification reservation keep their serial behavior. A staged read sees the private version. Edits, tests and promotion remain serial.
+
+Each read costs one attempt. The collector matches execution IDs, checks the paths and loads the files again to compare content and mode. It returns the group in request order. If a file is missing, unreadable or changed, or the five-second collection deadline expires, the group gives no file contents or edit snapshots. Request fresh reads. Identity errors stop the request. Workers finish before subsequent writes, so a blocked filesystem can delay return past the deadline. An interrupted parallel session clears chat and read snapshots. Check `/journal` for interrupted effects.
+
+Use one writer. Rechecking individual files cannot provide an atomic snapshot against external writes or detect every intervening change. The [recorded schedules](../benchmark/README.md#m5-bounded-histories) cover disposable fixtures. Normal sessions do not export concurrency traces or run Blood.
 
 ### Reserving time to verify
 
@@ -128,6 +144,25 @@ Read the `Python change` line after the model's reply. `answered` only describes
 `--python-change` exits 0 only for `CandidateReady`. Ctrl-C exits 130 in one-shot mode. Ordinary `--ask` keeps its original answer-based exit code; a turn that edited Python also shows the evidence line. `/status` rechecks current results against the visible Python files without running code or contacting a model. A detected mismatch invalidates that result for the rest of the request. A new request starts without test evidence.
 
 The local receipt contains the snapshot SHA-256, exit code and count when recognized. The snapshot covers sorted relative paths, file modes and contents for the visible `.py` files. The sandbox gets copies of their contents with ordinary temporary-file permissions. Extra output, warnings, skips or an unfamiliar report layout can leave the count unconfirmed. In Python change mode the snapshot must also match across the sequence of reviewed edits and the final test. If another writer changes a dependency, start a fresh request. Project tests can misrepresent success. No `Accepted` decision is issued.
+
+### Map and plan Python changes
+
+For a disposable Python project where `label.py` imports `core.py`, try these local commands:
+
+```text
+/map
+/map normalize
+/plan label.py core.py
+/stage-plan Preserve case in normalize and update the empty label. Run the tests.
+/plan
+/candidate
+```
+
+`/map` shows top-level functions and classes plus recognized local imports. `/map NAME` lists scopes referencing a Python identifier, with the scope's starting line and a binding label. It uses Python syntax and symbol tables without importing the modules. A label cannot resolve dynamic imports, attributes or every alias. The map reads the visible project under the Python test snapshot limits. Files over 8,192 tokens or with parse errors are marked unparsed. Map output is capped at 16,384 characters plus a truncation notice.
+
+Select 1–32 distinct existing, parsed, editable Python files with `/plan`. Quote paths containing spaces. The checklist orders dependencies within that selection. A cycle or ambiguous module mapping blocks automatic ordering. `/plan` without arguments refreshes the selection, using a retained candidate when available. A check mark means a net private change, with testing and acceptance shown separately. `/clear` drops the selection. Neither command calls the model, supplies an edit snapshot or approves anything.
+
+`/stage-plan TASK` refreshes the order and restricts **edits** to those files. The model receives the selected paths and suggested order. Other visible files remain readable. The order is advisory; check the diff for completeness. Staging requires the usual test tools, no pending operation or saved candidate and at least `2 × files + 2` slots for a finite request (one read and edit per file, a test and room to answer). Additional inspection costs more. Every change and test still needs approval. Use the [separate review](#stage-and-review-python-changes) to decide whether to promote the result.
 
 ### Stage and review Python changes
 
@@ -204,6 +239,7 @@ The Python workspace checks names relative to the project root. It cannot recogn
 | `/changes` · `/undo` | Show the last 32 applied session edits or review reversing the latest. Undo refuses to overwrite new edits. This is an in-memory stack, separate from Git. |
 | `/python-change TASK` | Request reviewed `.py` edits followed by a test run. See [Python change checks](#python-change-checks). |
 | `/stage-python TASK` · `/candidate` | Stage privately or show the saved diff and its eligibility. [Staging guide](#stage-and-review-python-changes). |
+| `/map [NAME]` · `/plan [FILE.py ...]` · `/stage-plan TASK` | [Inspect Python references and imports, refresh a checklist and restrict a staged change to selected files](#map-and-plan-python-changes). |
 | `/repair-python TASK` | [Reproduce one failure](#repair-a-failing-python-test) and allow up to two targeted repairs on a new private candidate. |
 | `/retry-repair TASK` | [Review a saved partial fix](#retry-a-saved-partial-fix) and recheck it in a fresh repair request. |
 | `/review-python /absolute/path` | Run developer-supplied checks and separately review the whole diff for promotion. |
@@ -217,7 +253,7 @@ The Python workspace checks names relative to the project root. It cannot recogn
 | `/ponytail` · `/ponytail on` · `/ponytail off` | Inspect or toggle compact coding guidance for this session. `--ponytail` starts with it enabled. It asks for the smallest complete fix, preserving validation and tests. Automatic use awaits the quality comparison. |
 | `/skills` · `/use ecc/verification-loop Check this change` | List bundled and project prompts, then use one with a task. The 11 bundled ECC adaptations ship as text and load on request. No scripts or hooks are installed. |
 | `/skill review Check the change for missing tests` | Save a reusable prompt. `/use review [TASK]` sends it, `/drop review` removes it. Up to 12 notes and 12 project skills of 512 characters each. Bundled skills use a separate namespace. |
-| `/clear` · `/quit` | Clear chat and read snapshots, or exit. |
+| `/clear` · `/quit` | Clear chat, read snapshots and the current plan selection, or exit. |
 
 Only human input is parsed for these commands. A prompt sent via `/use` remains part of the chat until cleared. After an edit conflict followed by a reviewed replacement in the same request, the agent can save `refresh-edit`. At the end of an answered turn, a current `CandidateReady` result can save `edit-test`. These are fixed prompt templates selected by observed events. They never overwrite an existing skill, carry no project text, run only on `/use`, and grant no permissions. Test output can be misleading; inspect it.
 

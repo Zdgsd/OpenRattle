@@ -57,12 +57,16 @@ On a fresh build, try `--repo-search files` for recursive filename globs or `--r
 
 For a finite Python request, `--budget 12 --reserve-verification` [keeps room for a test and a final answer](docs/WORKSPACE.md#reserving-time-to-verify). It can stop a request early. Rebuild `//:gate` with the CLI for this branch.
 
+For a [two-file change](docs/WORKSPACE.md#map-and-plan-python-changes), use `/map`, then `/plan label.py core.py` and `/stage-plan TASK`. The checklist suggests an import order and limits staged edits to the selected files. [`--compact-context`](docs/WORKSPACE.md#compact-context) can shorten repeated and pre-edit tool output. [`--parallel-reads`](docs/WORKSPACE.md#parallel-reads) can collect two to four independent full-file reads together. Both flags are off by default. Approvals require exactly `yes` in a terminal.
+
 - `/tools` lists the workspace tools. `/status` reports output tokens per second of provider time when usage is available.
 - On this branch, `/journal` shows the latest request and its recorded decisions. After an interrupted operation, [inspect the files and use `/recover`](docs/WORKSPACE.md#execution-journal-and-recovery) before continuing.
 - `/memory` lists project notes. `/forget 2` removes one after confirmation and clears the chat.
 - `/skills` includes 11 bundled ECC prompt adaptations. Try `/use ecc/verification-loop Check my change`. `/ponytail on` enables compact coding guidance for the session. [Input-cost control](benchmark/README.md#ponytail-input-cost) · [Upstream credits](notices/skills.txt).
 
 **[Qwen4 35B workspace baseline](benchmark/m0-qwen4-35b/):** stock, compact Ponytail and full Ponytail each passed 6/6 attempts on three small Python tasks. Compact used 20.88% more tokens per pass than stock. Ponytail stays opt-in. Broader coding quality remains unmeasured.
+
+**[Qwen4 35B planned changes](benchmark/m4-3-qwen4-35b/):** on three two-file fixtures, each arm accepted 6/6 cold and 6/6 returning. Compact context used 50.50% and 50.04% fewer tokens per accepted change respectively. Both arms used the same plan. The [earlier one-file comparison](benchmark/m4-2-qwen4-35b/) missed its margin. These trials predate parallel reads.
 
 [Workspace guide](docs/WORKSPACE.md) · [Build from source](#build-from-source) · [Security limits](#security-boundary)
 
@@ -129,6 +133,7 @@ The model can still propose bad code, misunderstand a task, or return malformed 
 |---|---|
 | Message model and tool loop | Implemented in Rattle. |
 | [Offline comparison](benchmark/conformance/) | Python and Blood matched 336 measured transitions and identified the same eight seeded failures. The workspace runs without Blood. |
+| [Bounded concurrency](benchmark/README.md#m5-bounded-histories) | Both read completion orders preserved results. Replay separated four consistent histories, five invalid controls and two interrupted writes with unknown outcomes. |
 | Selected Rattle contracts | Discharged for the message and tool-loop modules in the proof-enabled library target. |
 | AnTT specifications | 17 admitted declarations, 0 rejected, 0 holes across three spec files. The offline replay model is checked separately. |
 | Clean-checkout CI | Fetches pinned Rattle source, builds the checker, runs specs and a negative control, and uploads evidence. |

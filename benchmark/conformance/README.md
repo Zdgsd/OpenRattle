@@ -1,5 +1,7 @@
 # M1: offline Rattle and Blood comparison
 
+For the later M5 study, see [bounded history replay](../README.md#m5-bounded-histories), the [recorded outcomes](m5.json) and [progress assumptions](../../docs/RESEARCH.md#m5-concurrency-and-recovery). The M1 tables below cover dispatch and completion.
+
 **M1 completed at [`41405c2`](https://github.com/Zdgsd/OpenRattle/tree/41405c2d80a47e9b9f4d28b94ed22e264046a8ee), Linux x86-64.** Python and both Blood engines accepted the four observed Rattle tables and caught the eight specified implementation mutations. No discrepancy was observed on the original code within this scope. Normal OpenRattle sessions have no Blood dependency.
 
 ## What was compared
