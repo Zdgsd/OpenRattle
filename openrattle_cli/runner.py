@@ -21,6 +21,14 @@ if not BWRAP.exists():
 LIMIT = 16384
 SECONDS = 15
 RECIPE = ("/usr/bin/python3", "-I", "-B", "-S", "-m", "unittest", "discover", "-s", ".")
+# Only inputs enter the sandbox. The host compares the entire response with
+# independently supplied expected values, without importing candidate code.
+PROBE = ("/usr/bin/python3", "-I", "-B", "-S", "-c", """import importlib, json, sys
+with open('/work/.inputs', encoding='utf-8') as stream:
+    cases = json.load(stream)
+sys.path.insert(0, '/work')
+print(repr([getattr(importlib.import_module(m), f)(*args) for m, f, args in cases]))
+""")
 
 
 @dataclass(frozen=True)
@@ -76,7 +84,7 @@ def sources(workspace, *, allow_empty=False):
     return files
 
 
-def sandbox_argv(folder):
+def sandbox_argv(folder, *, probe=False):
     # No bind of the host work tree, home directory, /etc or the host network.
     return [str(BWRAP), "--unshare-all",
             "--die-with-parent", "--new-session", "--clearenv", "--setenv", "PATH", "/usr/bin",
@@ -85,11 +93,11 @@ def sandbox_argv(folder):
             "--symlink", "usr/lib64", "/lib64", "--ro-bind", "/dev/null", "/dev/null",
             "--ro-bind", folder, "/work", "--chdir", "/work", "--remount-ro", "/",
             "--cap-drop", "ALL", "--", "/usr/bin/prlimit", "--cpu=8", "--as=536870912",
-            "--fsize=1048576", "--nofile=64", "--nproc=16", "--core=0", "--", *RECIPE]
+            "--fsize=1048576", "--nofile=64", "--nproc=16", "--core=0", "--", *(PROBE if probe else RECIPE)]
 
 
-def sandbox(folder):
-    with subprocess.Popen(sandbox_argv(folder), env={}, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+def sandbox(folder, *, probe=False):
+    with subprocess.Popen(sandbox_argv(folder, probe=probe), env={}, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, start_new_session=True) as proc:
         try:
             assert proc.stdout is not None  # PIPE above
@@ -123,8 +131,15 @@ def test_tools_installed():
     return BWRAP.is_file() and Path("/usr/bin/prlimit").is_file()
 
 
-def recipe_id():
-    return digest([sandbox_argv("<snapshot>"), SECONDS, LIMIT])
+def recipe_id(*, probe=False):
+    return digest([sandbox_argv("<snapshot>", probe=probe), SECONDS, LIMIT])
+
+
+def copy_sources(files, folder):
+    for name, file in files.items():
+        path = Path(folder) / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(file.text.encode("utf-8"))
 
 
 def run_tests(workspace):
@@ -146,10 +161,7 @@ def run_tests(workspace):
         if sources(workspace) != files:
             raise Refused("Snapshot changed. Request fresh test approval.")
         with tempfile.TemporaryDirectory() as tmp:
-            for name, file in files.items():
-                path = Path(tmp) / name
-                path.parent.mkdir(exist_ok=True, parents=True)
-                path.write_bytes(file.text.encode("utf-8"))
+            copy_sources(files, tmp)
             journal.start(ticket, target())
             try:
                 code, output = sandbox(tmp)

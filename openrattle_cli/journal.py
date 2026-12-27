@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from benchmark.replay import natural, require
 
 from .evidence import replay_check
-from .policy import TOOLS
+from .policy import TOOLS, promotion_check
 from .runner import file_id, snapshot_id, sources
 from .state import MAX_BYTES, digest, read_private, save_private
 from .workspace import Refused
@@ -19,6 +19,8 @@ WINDOW_NS = 300 * 10**9
 PHASE = {"reserved": 1, "started": 2, "result": 3}
 OBLIGATIONS = ["reviewed-python-diff", "current-unittest", "exit-zero", "positive-test-count"]
 PYTHON_SCOPES = ("python-change", "stage-python")
+REVIEW_TOOLS = ("grade", "promote", "rollback")
+EFFECTS = ("edit", "undo", "test", *REVIEW_TOOLS)
 ORDER = ["proposal", "approved", "reserved", "started", "result", "completed"]
 PREFIXES = [ORDER[:i] for i in range(1, len(ORDER) + 1)]
 PREFIXES += [ORDER[:i] + ["cancelled"] for i in (1, 2, 3)]
@@ -45,24 +47,43 @@ def binding(request, op, target, expires):
 
 def check_entry(request, op):
     base = {"id", "tool", "provider", "arguments", "events"}
-    require(isinstance(op, dict) and base <= op.keys() and op["tool"] in (*TOOLS, "undo", "unknown")
+    require(isinstance(op, dict) and base <= op.keys() and op["tool"] in (*TOOLS, *REVIEW_TOOLS, "undo", "unknown")
             and isinstance(op["id"], str) and re.fullmatch("[0-9a-f]{32}", op["id"])
             and isinstance(op["events"], list) and op["events"], "invalid journal entry")
     events = op["events"]
     if events[0] in ATTEMPTS:
         require(len(events) == 1 and op.keys() == base, "invalid attempt history")
         return
-    recovered = ("discarded",) if op["tool"] == "test" else ("observed-before", "observed-after")
+    recovered = ("discarded",) if op["tool"] in ("test", "grade") else ("observed-before", "observed-after")
+    if op["tool"] in ("promote", "rollback"):
+        recovered += ("observed-partial",)
     require(events in PREFIXES or (events[-1] in recovered and events[:-1] in (ORDER[:4], ORDER[:4] + ["unknown"])),
             "invalid execution history")
     if "result" in events:
         base.add("result")
         require(isinstance(op.get("result"), dict), "invalid journal result")
     require(op.keys() == base | {"permit", "target", "expires"} and natural(op["expires"])
-            and op["tool"] in ("edit", "undo", "test") and isinstance(op["target"], dict)
+            and op["tool"] in EFFECTS and isinstance(op["target"], dict)
             and op["permit"] == binding(request, op, op["target"], op["expires"]), "invalid execution permit")
     target = op["target"]
-    if op["tool"] == "test":
+    if op["tool"] in REVIEW_TOOLS:
+        keys = {"base", "snapshot", "checkpoint"}
+        if op["tool"] != "rollback":
+            keys |= {"stage", "checks", "recipe", "cases"}
+            require(request["scope"] == "review-python" and natural(target.get("cases")) and 1 <= target["cases"] <= 64,
+                    "invalid review scope or check count")
+        else:
+            require(request["scope"] == "rollback", "invalid rollback scope")
+        require(target.keys() == keys and all(is_digest(target[k]) for k in keys - {"cases"})
+                and op["arguments"] == digest(target) and op["provider"] is None, "invalid review target")
+        result = op.get("result")
+        if result is not None and result != {"outcome": "expired"}:
+            if op["tool"] == "grade":
+                require(result == {"outcome": "no-report"} or (result.keys() == {"code", "matched"}
+                        and type(result["code"]) is int and type(result["matched"]) is bool), "invalid grade result")
+            else:
+                require(result == {"snapshot": target["snapshot"]}, "invalid reviewed write result")
+    elif op["tool"] == "test":
         require(is_digest(target.get("snapshot")) and is_digest(target.get("recipe")), "invalid journal snapshot")
         if "result" in op:
             result = op["result"]
@@ -88,6 +109,24 @@ class Ticket:
     expires: int
 
 
+def review_check(request, requests):
+    end = request["end"]
+    require(request["scope"] == "review-python" and end["outcome"] == "promoted"
+            and not request["omitted"] and len(request["calls"]) == 2, "missing approval or independent check")
+    grade, promote = request["calls"]
+    require(grade["tool"] == "grade" and promote["tool"] == "promote" and grade["events"] == promote["events"] == ORDER
+            and grade["target"] == promote["target"] and grade["result"] == {"code": 0, "matched": True}
+            and promote["result"] == {"snapshot": grade["target"]["snapshot"]}, "inconsistent promotion receipt")
+    stage = next((r for r in requests if digest(r) == grade["target"]["stage"]), None)
+    if stage is None:
+        return None  # The older staging request can expire before the review.
+    require(stage["scope"] == "stage-python" and not stage["omitted"] and stage["end"]
+            and stage["end"]["decision"] == "CandidateReady" and stage["workspace"] == request["workspace"]
+            and stage["objective"] == request["objective"]
+            and stage["end"]["observed"]["snapshot"] == grade["target"]["snapshot"], "unrelated staging receipt")
+    return promotion_check(True, True, True, True)
+
+
 class Journal:
     def __init__(self, workspace):
         self.work = workspace
@@ -109,7 +148,8 @@ class Journal:
                 require(isinstance(request, dict) and isinstance(request.get("calls"), list)
                         and request.keys() == {"id", "workspace", "scope", "objective", "budget", "requires",
                                                "calls", "omitted", "end"} and len(request["calls"]) <= 128
-                        and natural(request["omitted"]) and request["scope"] in ("chat", *PYTHON_SCOPES, "edit", "undo", "test")
+                        and natural(request["omitted"]) and request["scope"] in ("chat", *PYTHON_SCOPES, "edit", "undo", "test",
+                                                                              "review-python", "rollback")
                         and request["requires"] == (OBLIGATIONS if request["scope"] in PYTHON_SCOPES else [])
                         and (request["end"] is None or isinstance(request["end"], dict)), "invalid journal request")
                 for call in request["calls"]:
@@ -127,8 +167,14 @@ class Journal:
             if end is None:
                 continue
             require(end.keys() == {"outcome", "decision", "reason", "tokens", "output", "observed"}
-                    and end["decision"] in (None, "Blocked", "CandidateReady", "VerificationFailed", "VerificationIncomplete"),
+                    and end["decision"] in (None, "Blocked", "CandidateReady", "VerificationFailed", "VerificationIncomplete", "Accepted"),
                     "invalid journal decision")
+            if end["decision"] == "Accepted":
+                check = review_check(request, self.requests)
+                if check:
+                    checks.append(check)
+            elif end["outcome"] == "promoted":
+                raise ValueError("missing promotion decision")
             if request["scope"] not in PYTHON_SCOPES:
                 continue
             if end["outcome"] != "answered":
@@ -196,7 +242,8 @@ class Journal:
         if len(calls) == 128:
             calls.pop(0)
             self.active["omitted"] += 1
-        calls.append({"id": secrets.token_hex(16), "tool": tool if tool in (*TOOLS, "undo") else "unknown",
+        local = REVIEW_TOOLS if self.active["scope"] in ("review-python", "rollback") else ()
+        calls.append({"id": secrets.token_hex(16), "tool": tool if tool in (*TOOLS, *local, "undo") else "unknown",
                       "provider": digest(provider) if provider is not None else None,
                       "arguments": digest(arguments), "events": ["run" if verdict == "run" else "refused-" + verdict]})
         return calls[-1]
@@ -298,6 +345,13 @@ class Journal:
             lines.append(str(end["reason"]))
         if request["omitted"]:
             lines.append(f"{request['omitted']} earlier attempts omitted · incomplete history.")
+        elif end.get("decision") == "Accepted":
+            check = review_check(request, self.requests)
+            if check:
+                self.work.policy.run([check])
+                lines.append("Historical promotion replayed from recorded observations.")
+            else:
+                lines.append("Staging history missing. Cannot replay promotion.")
         elif request["scope"] in PYTHON_SCOPES and end.get("outcome") == "answered":
             self.work.policy.run([replay_check(request)])
             lines.append("Historical decision replayed from recorded observations.")
@@ -305,7 +359,9 @@ class Journal:
             path = op.get("target", {}).get("path", "")
             result = op.get("result", {})
             detail = result.get("outcome", "")
-            if "code" in result:
+            if "matched" in result:
+                detail = f"exit {result['code']} · {op['target']['cases']} checks · matched {result['matched']}"
+            elif "code" in result:
                 detail = f"exit {result['code']} · tests {result.get('tests') if result.get('tests') is not None else 'unknown'}"
             fields = [op["id"][:12], op["tool"], path, " → ".join(op["events"]), detail]
             lines.append(" · ".join(str(field) for field in fields if field))
@@ -322,16 +378,29 @@ class Journal:
         target = op["target"]
         observed = None
 
-        def observe():
+        def observe_file():
             if self.requests[-1]["scope"] == "stage-python":
                 from .candidate import Candidate
                 return fingerprint(Candidate(self.work).load(target["path"]))
             return fingerprint(self.work.load(target["path"]))
 
-        if op["tool"] == "test":
+        if op["tool"] in ("test", "grade"):
+            observe = None
             finding = "discarded"
             message = "Interrupted test · discard the unknown result. A new test needs fresh approval."
+        elif op["tool"] in ("promote", "rollback"):
+            from .review import position
+
+            def observe_group():
+                return position(self.work, target["checkpoint"])
+
+            group = observe_group()
+            observed, observe = group, observe_group
+            finding = group[0]
+            message = (f"Interrupted {op['tool']} · {finding} · {len(group[1])} staged versions present. "
+                       "No write will run. Use /rollback-candidate to review restoring them.")
         else:
+            observe = observe_file
             path = target["path"]
             observed = observe()
             if observed == target["before"]:
@@ -345,7 +414,7 @@ class Journal:
         self.work.tell(message)
         if not self.work.confirm("Acknowledge this observation and close the interrupted operation?"):
             return "Recovery declined. Operation still unresolved."
-        if op["tool"] != "test" and observe() != observed:
+        if observe is not None and observe() != observed:
             raise Refused("File changed during recovery. Inspect it again.")
         op["events"].append(finding)
         self.save()

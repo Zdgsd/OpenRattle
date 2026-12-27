@@ -125,7 +125,7 @@ class Candidate(Workspace):
             snapshot = runner.snapshot_id(runner.sources(self))
         except (Refused, OSError):
             return "VerificationIncomplete · stale project or checkpoint"
-        request = next((r for r in self.journal.requests if self.saved and r["id"] == self.saved["record"]["request"]), None)
+        request = self.request()
         if not request or request["omitted"] or request["scope"] != self.python_scope or request["workspace"] != self.journal.key:
             return "VerificationIncomplete · missing execution history"
         end = request["end"]
@@ -139,10 +139,16 @@ class Candidate(Workspace):
             return "VerificationIncomplete · stale candidate or test recipe"
         return end["decision"]
 
+    def request(self):
+        return next((r for r in self.journal.requests if self.saved and r["id"] == self.saved["record"]["request"]), None)
+
+    def net(self):
+        return [c for c in self.changes.values() if c.before != c.after]
+
     def summary(self):
         if not self.saved:
             return "No private candidate. Start with /stage-python TASK."
-        diffs = [c.preview() for c in self.changes.values() if c.before != c.after]
+        diffs = [c.preview() for c in self.net()]
         return "\n".join([f"Private candidate · {self.decision()}", *(diffs or ["No net changes."])])
 
     def discard(self):

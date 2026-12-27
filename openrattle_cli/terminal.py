@@ -19,6 +19,8 @@ HELP = """Enter a coding request, or use a local command:
   /python-change TASK         Require a reviewed Python edit and current unittest results
   /stage-python TASK          Review and test Python changes in a private candidate
   /candidate                  Show the combined diff    /discard-candidate   Remove checkpoint
+  /review-python /path/to/checks.json    Check and review a staged candidate offline
+  /rollback-candidate         Review restoring promoted files from the checkpoint
   /check      Replay cases    /status   Last request, usage and time
   /tools      List workspace tools and test prerequisites
   /guard [enable|reset]       Review the repeated-read policy
@@ -90,6 +92,14 @@ def command(session, line, screen=None):
             tell(candidate.summary())
         else:
             tell(candidate.discard())
+    elif cmd in ("/review-python", "/rollback-candidate"):
+        from .review import review, rollback
+
+        session.clear()
+        session.decision = None
+        session.last = "Blocked · review did not complete. Inspect /journal."
+        session.last = review(w, Path(arg)) if cmd == "/review-python" else rollback(w)
+        tell(session.last)
     elif cmd == "/tools":
         descriptions = {name: text for name, (text, _) in SCHEMAS.items()}
         if not test_tools_installed():
