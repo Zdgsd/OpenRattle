@@ -1,5 +1,4 @@
 """Bounded conformance checks for recorded groups, lost writes and precedence."""
-import json
 import os
 import unittest
 from pathlib import Path
@@ -30,23 +29,29 @@ class HistoryTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 check(bad)
 
+    def test_saved_suite_replays_without_a_gate(self):
+        from benchmark import history
+
+        saved = history.saved_suite()
+        self.assertEqual(history.replay(saved), {"consistent": 4, "violated": 5, "inconclusive": 2})
+        for bad in (None, {}, saved | {"schema": "other"}, saved | {"cases": []}, saved | {"cases": {}}):
+            with self.assertRaises(ValueError):
+                history.replay(bad)
+        saved["cases"]["reverse"][1][-1] = 0
+        with self.assertRaises(ValueError):
+            history.replay(saved)
+
     @unittest.skipUnless(GATE.is_file(), "build gate for observed histories")
     def test_recorded_histories_reproduce_with_reordering_and_restart(self):
         from benchmark import history
 
-        saved = json.loads((lab.HERE / "histories.json").read_bytes())
-        self.assertEqual(history.record(), saved)
-        self.assertEqual(history.replay(saved), {"consistent": 4, "violated": 5, "inconclusive": 2})
-        saved["cases"]["reverse"][1][-1] = 0
-        with self.assertRaises(ValueError):
-            history.replay(saved)
+        self.assertEqual(history.record(), history.saved_suite())
 
     @unittest.skipUnless(GATE.is_file() and os.getenv("BLOOD_SOURCE") and os.getenv("BLOOD_BIN"), "set pinned Blood tools")
     def test_blood_history_progress_and_native_gate(self):
         from benchmark import history
 
-        cases = json.loads((lab.HERE / "histories.json").read_bytes())
-        tests = history.blood_tests(cases)
+        tests = history.blood_tests(history.saved_suite())
         self.assertEqual(len(tests), 45)
         lab.run_blood(Path(os.environ["BLOOD_BIN"]), Path(os.environ["BLOOD_SOURCE"]),
                       os.environ.get("BLOOD_ENGINE", "vm"), "history.blood", tests)

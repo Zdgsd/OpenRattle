@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace openrattle.loop
+
+// The fixture has one two-version register per key. An edit must change it.
+@derive(Copy)
+priv enum Op { Write(u64), Read(u64), Cancel }
+
+@derive(Copy)
+priv struct File {}
+
+impl verify.Model<u64, Op> for File {
+    fn init(_m: Self, mut out: Vec<u64>) { out.push(0) }
+    fn actions(_m: Self, s: u64, mut out: Vec<Op>) {
+        out.push(.Read(s))
+        out.push(.Write(1 - s))
+        out.push(.Cancel)
+    }
+    fn step(_m: Self, s: u64, a: Op) -> Option<u64> {
+        match a {
+            .Read(v) => if v == s { .Some(s) } else { .None },
+            .Write(v) => if v == 1 - s { .Some(v) } else { .None },
+            .Cancel => .Some(s),
+        }
+    }
+}
+
+impl verify.Named<Op> for File {
+    fn action_name(_m: Self, a: Op) -> str {
+        match a { .Write(v) => "write $v", .Read(v) => "read $v", .Cancel => "cancel" }
+    }
+}
+
+priv fn history(move calls: Vec<verify.Call<Op>>, impossible: bool) needs { std.test.Asserts } {
+    let sp = verify.spec<File, u64, Op>(File {})
+    let result = sp.try_linearizable(move calls, name: "m5", max_configs: 4096, shrink_replays: 0)
+    if impossible {
+        assert result is verify.Proof.Violated { id, .. } && id.kind == verify.FailureKind.Linearizability
+    } else {
+        assert result is verify.Proof.Proved { stats: verify.ProofStats.Linear { .. } }
+    }
+}
+
+test "bound" {
+    let sp = verify.spec<File, u64, Op>(File {})
+    let calls: Vec<verify.Call<Op>> = [verify.Call.completed<Op>(0, 0, 3, 0, .Write(1)), verify.Call.completed<Op>(1, 1, 2, 0, .Read(1))]
+    let result = sp.try_linearizable(calls.clone(), name: "m5", max_configs: 1, shrink_replays: 0)
+    assert result is verify.Proof.Unknown { reason: verify.UnknownReason.BudgetExceeded, .. }
+    history(move calls, false)
+}
+
+priv fn group(n: u64, independent: u64, admitted: u64) -> bool {
+    (n == 2 || n == 3 || n == 4) && independent == 1 && admitted == 1
+}
+
+priv fn publish(complete: u64, matched: u64, current: u64) -> bool {
+    complete == 1 && matched == 1 && current == 1
+}
+
+// States 0..3 are the two received bits; 4 is published, 5 discarded.
+@derive(Copy)
+priv struct Group {}
+
+@derive(Copy, Eq)
+priv enum Event { Wait, Left, Right, Publish, Discard }
+
+impl verify.Model<u64, Event> for Group {
+    fn init(_m: Self, mut out: Vec<u64>) { out.push(0) }
+    fn actions(_m: Self, s: u64, mut out: Vec<Event>) {
+        out.push(.Wait)
+        if s < 4 {
+            out.push(.Discard)
+            if s & 1 == 0 { out.push(.Left) }
+            if s & 2 == 0 { out.push(.Right) }
+            if s == 3 { out.push(.Publish) }
+        }
+    }
+    fn step(_m: Self, s: u64, a: Event) -> Option<u64> {
+        match a {
+            .Wait => .Some(s), .Left => .Some(s | 1), .Right => .Some(s | 2),
+            .Publish => .Some(4), .Discard => .Some(5),
+        }
+    }
+}
+
+impl verify.Temporal<u64, Event, bool, Event> for Group {
+    fn holds(_m: Self, settled: bool, s: u64) -> bool { (s >= 4) == settled }
+    fn law(_m: Self, a: Event) -> Option<Event> {
+        if a == .Wait || a == .Discard { .None } else { .Some(a) }
+    }
+    fn law_bit(_m: Self, a: Event) -> u8 {
+        match a { .Left => 0, .Right => 1, _ => 2 }
+    }
+}
+
+test "progress" {
+    let sp = verify.spec<Group, u64, Event>(Group {})
+    let found = sp.try_explore(.{ name: "m5" })
+    assert found.verdict is verify.Proof.Proved { stats: verify.ProofStats.Graph { states, edges, folded, .. } }
+        && states == 6 && edges == 15 && folded == 0
+    let props: Vec<verify.Property<bool>> = [.LeadsTo { trigger: false, response: true }]
+    let none: Vec<verify.Fairness<Event>> = []
+    let stalled = sp.try_liveness_of(found.space.clone(), props, none, .{ name: "m5" })
+    assert stalled is verify.Proof.Violated { id, witness: verify.Witness.Lasso { cycle, .. }, .. }
+        && id.kind == verify.FailureKind.Liveness && cycle.len() == 1 && cycle[0] == .Wait
+    let fair: Vec<verify.Fairness<Event>> = [.Weak { law: .Left }, .Weak { law: .Right }, .Weak { law: .Publish }]
+    let settled = sp.try_liveness_of(found.space.clone(), props, fair, .{ name: "m5" })
+    settled.assert_proved()
+}
