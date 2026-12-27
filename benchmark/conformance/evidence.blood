@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// M2: fixed workspace histories. No Python, OS or model access.
+// M2 and M3: fixed workspace histories and gate inputs. No Python, OS or model access.
 namespace openrattle.loop
 
 @derive(Copy)
@@ -21,6 +21,11 @@ priv fn permits(phase: u64, action: u64, same: bool, live: bool) -> bool {
 priv fn promote(ready: bool, matched: bool, current: bool, approved: bool) -> bool {
     if !current || !approved { return false }
     ready && matched
+}
+
+priv fn repair(previous: u64, new_failure: bool, can_recheck: bool) -> bool {
+    if !new_failure || !can_recheck { return false }
+    previous == 0 || previous == 1
 }
 
 @derive(Copy)
