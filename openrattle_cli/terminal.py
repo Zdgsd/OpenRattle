@@ -18,6 +18,9 @@ HELP = """Enter a coding request, or use a local command:
   /journal    Last request    /recover  Inspect an interrupted operation
   /python-change TASK         Require a reviewed Python edit and current unittest results
   /stage-python TASK          Review and test Python changes in a private candidate
+  /map [NAME]                 Python import map or scopes referencing a name
+  /plan [FILE.py ...]         Select or refresh a local staged edit checklist
+  /stage-plan TASK            Stage Python edits limited to the selected files
   /repair-python TASK         Reproduce one failure, stage a fix and allow two repairs
   /retry-repair TASK          Review a saved partial fix and start a fresh repair
   /candidate                  Show the combined diff    /discard-candidate   Remove checkpoint
@@ -78,6 +81,18 @@ def command(session, line, screen=None):
         if w.journal.pending and session.decision:
             session.decision = ("Blocked", "interrupted operation; start a fresh request")
         tell(w.journal.recover())
+    elif cmd in ("/map", "/plan", "/stage-plan"):
+        from .planning import plan, show_map
+
+        if cmd == "/map":
+            tell(show_map(w, arg))
+        elif cmd == "/plan":
+            plan(session, arg)
+        elif arg:
+            session.stage(arg, paths=plan(session, start=True))
+            tell(session.status())
+        else:
+            raise Refused("Use /stage-plan TASK after selecting files with /plan.")
     elif cmd in ("/python-change", "/stage-python", "/repair-python", "/retry-repair"):
         if not arg:
             raise Refused(f"Use {cmd} TASK to request a Python edit and test run.")
@@ -126,6 +141,7 @@ def command(session, line, screen=None):
             tell(policy.propose())
     elif cmd == "/clear":
         session.clear()
+        session.planned = ()
         if screen:
             screen.clear()
         tell("Cleared chat and read cache. Session undo remains available.")

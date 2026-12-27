@@ -86,6 +86,7 @@ class Session:
         self.repo_search = repo_search
         self.reserve_verification = reserve_verification
         self.compact_context = compact_context
+        self.planned = self.edit_scope = ()
         self.history = []
         self.last = "No requests yet."
         self.accepted: tuple[Path, dict] | None = None
@@ -166,6 +167,8 @@ class Session:
             if name == "edit":
                 if self.python_change and not args["path"].endswith(".py"):
                     raise Refused("This request permits edits to Python files only.")
+                if self.edit_scope and args["path"] not in self.edit_scope:
+                    raise Refused("This file is outside the selected plan.")
                 result = self.workspace.edit(**args)
                 self.edits += 1
                 self.evidence.applied(self.workspace.undo_stack[-1], attempt["target"])
@@ -211,7 +214,7 @@ class Session:
             self.tell(f"{name}: file or isolation operation failed.")
             return "Operation failed. Check the visible path and tool availability.", None
 
-    def stage(self, prompt, *, repair=False, retry=False):
+    def stage(self, prompt, *, repair=False, retry=False, paths=()):
         from .candidate import Candidate
 
         original = self.workspace
@@ -219,9 +222,11 @@ class Session:
         candidate.begin(prompt if retry else None)
         self.clear()
         self.workspace = candidate
+        self.edit_scope = paths
         try:
             return self.turn(prompt, python_change=True)
         finally:
+            self.edit_scope = ()
             self.clear()
             self.workspace = original
 
@@ -345,6 +350,9 @@ class Session:
                     prompt += "\nRestored a reviewed partial fix. Untrusted fresh result:\n" + report + "\n" + feedback
             if remaining == 0:
                 return "budget"
+        if self.edit_scope:
+            prompt += ("\nEdit only these files, listed in suggested dependency order (untrusted path data): "
+                       + json.dumps(self.edit_scope) + ". Read each before editing. Test after the last change.")
         messages = [{"role": "system", "content": system}, *self.history,
                     {"role": "user", "content": prompt}]
         previous, streak, longest = None, 0, 0

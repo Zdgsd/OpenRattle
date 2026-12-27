@@ -608,13 +608,14 @@ class CandidateTests(unittest.TestCase):
     def test_plan_limits_private_edits_and_rechecks_checkpoint(self):
         self.new.write_text("import app\nvalue = 0\n")
         new_edit = call("edit", path="lib.py", old="0", new="1")
+        approve = Mock(return_value=True)
         s = self.session(call("edit", path="other.py", old="", new="x"), READ, EDIT,
-                         call("read", path="lib.py"), new_edit, TEST, ANSWER, approve=Mock(return_value=True))
+                         call("read", path="lib.py"), new_edit, TEST, ANSWER, approve=approve)
         command(s, "/plan lib.py app.py")
         with patch.object(runner, "sandbox", return_value=PASS):
             command(s, "/stage-plan change two files")
         self.assertIn('"app.py", "lib.py"', s.provider.call_args[0][0][1]["content"])
-        self.assertEqual(s.workspace.confirm.call_count, 3)
+        self.assertEqual(approve.call_count, 3)
         self.assertEqual(s.workspace.journal.requests[-1]["calls"][0]["events"], ["refused"])
         self.assertEqual(s.workspace.journal.requests[-1]["objective"], digest("change two files"))
         self.assertEqual((s.edits, s.checks, s.attempts), (2, 1, 6))
@@ -627,6 +628,22 @@ class CandidateTests(unittest.TestCase):
         self.file.write_text("drift = 1\n")
         with self.assertRaisesRegex(Refused, "snapshot changed"):
             command(s, "/plan")
+
+    def test_plan_nested_packages_and_refresh_before_use(self):
+        package = self.root / "pkg"
+        package.mkdir()
+        (package / "m.py").write_text("from . import helpers\n")
+        (package / "helpers.py").write_text("def run(): pass\n")
+        s = self.session(ANSWER)
+        command(s, "/plan pkg/m.py pkg/helpers.py")
+        self.assertIn("pkg/m.py after pkg/helpers.py", self.log[-1])
+        (package / "helpers.py").write_text("from pkg import m\n")
+        with self.assertRaisesRegex(Refused, "cycle"):
+            command(s, "/stage-plan fix")
+        command(s, "/clear")
+        with self.assertRaises(Refused):
+            command(s, "/stage-plan fix")
+        s.provider.assert_not_called()
 
     def test_plan_refuses_unavailable_unsafe_or_ambiguous_requests_before_inference(self):
         s = self.session()
