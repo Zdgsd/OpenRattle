@@ -397,3 +397,60 @@ else:
                               text=True, capture_output=True, timeout=10)
         self.assertEqual(proc.returncode, 1)
         self.assertIn("journal", proc.stderr)
+
+    def test_replay_rejects_inconsistent_saved_evidence_without_reading_or_running_project(self):
+        with patch.object(runner, "sandbox", return_value=(0, ONE_TEST)):
+            self.assertEqual(self.session(EDIT, TEST, ANSWER).turn("fix", python_change=True), "CandidateReady")
+        self.file.unlink()
+        raw = self.path.read_text()
+        with patch.object(Workspace, "load", side_effect=AssertionError("read")), \
+                patch.object(runner, "sandbox", side_effect=AssertionError("spawn")):
+            session = self.session()
+            command(session, "/journal")
+            self.assertIn("replayed", self.log[-1])
+            for mutation in ("failed", "empty", "stale", "unreviewed", "claim", "decision", "policy", "out-of-order"):
+                data = json.loads(raw)
+                request = data["requests"][-1]
+                edit, test = request["calls"]
+                if mutation == "failed":
+                    test["result"]["code"] = 1
+                elif mutation == "empty":
+                    test["result"]["tests"] = 0
+                elif mutation == "stale":
+                    request["end"]["observed"]["snapshot"] = "0" * 64
+                elif mutation == "unreviewed":
+                    request["end"]["observed"]["reviewed"] = "0" * 64
+                elif mutation == "claim":
+                    request["calls"] = []
+                elif mutation == "decision":
+                    request["end"]["decision"] = "Accepted"
+                elif mutation == "policy":
+                    request["requires"] = []
+                else:
+                    request["calls"] = [test, edit]
+                data["checksum"] = journal.digest(data["requests"])
+                self.path.write_text(json.dumps(data))
+                with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                    self.session()
+
+    def test_historical_replay_recognizes_stale_files_failed_retry_and_omissions(self):
+        def stale(_):
+            self.file.chmod(0o700)
+            return 0, ONE_TEST
+
+        for script, result in (([EDIT, TEST, ANSWER], "VerificationIncomplete"),
+                               ([EDIT, TEST, TEST, ANSWER], "VerificationFailed"),
+                               ([EDIT, TEST, call("test", extra="bad"), ANSWER], "VerificationIncomplete")):
+            with patch.object(runner, "sandbox", side_effect=stale if len(script) == 3 else [(0, ONE_TEST), (1, "failed")]):
+                self.assertEqual(self.session(*script).turn("fix", python_change=True), result)
+            restored = self.session()
+            command(restored, "/journal")
+            self.assertIn("replayed", self.log[-1])
+            self.assertIn(result, self.log[-1])
+            self.file.unlink()
+        with patch.object(journal, "MAX_BYTES", 2600), patch.object(runner, "sandbox", return_value=(0, ONE_TEST)):
+            session = self.session(EDIT, TEST, *([call("read", path="app.py"), call("list", path=".")] * 10), ANSWER)
+            self.assertEqual(session.turn("fix", python_change=True), "CandidateReady")
+        command(self.session(), "/journal")
+        self.assertIn("incomplete history", self.log[-1])
+        self.assertNotIn("replayed", self.log[-1])
