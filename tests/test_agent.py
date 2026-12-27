@@ -113,6 +113,76 @@ class BoundaryTests(Fixture):
         with self.assertRaisesRegex(Refused, "Read this file"):
             w.edit("pkg/example.py", "heading", "fix")
 
+    def test_recursive_glob_uses_visible_basenames_without_loading_files(self):
+        w = Workspace(self.root, None, self.log.append, lambda _: False)
+        for folder in ("src", "src/lib", ".local", "node_modules"):
+            (self.root / folder).mkdir()
+            (self.root / folder / "test_a.py").write_text("sample")
+        (self.root / "src/link.py").symlink_to(self.path)
+        (self.root / "src/outside").symlink_to(self.folder)
+        for name in (".hidden.py", "local.env", "test_A.py", "test_b.pyc"):
+            (self.root / "src" / name).touch()
+        with patch.object(w, "load", side_effect=AssertionError("unexpected file access")):
+            self.assertEqual(w.search(".", "test_[a-z].p?", mode="glob"), "src/test_a.py\nsrc/lib/test_a.py")
+            self.assertEqual(w.search("src/lib", "*", mode="glob"), "src/lib/test_a.py")
+            self.assertEqual(w.search("src", "*.py", mode="glob").splitlines(),
+                             ["src/test_A.py", "src/test_a.py", "src/lib/test_a.py"])
+            self.assertEqual(w.search("src", "*.env", mode="glob"), "No matching visible files.")
+        self.assertFalse(w.seen)
+
+    def test_python_search_finds_name_tokens_and_separates_declarations(self):
+        w = Workspace(self.root, None, self.log.append, lambda _: False)
+        text = ('\ufeff# def pick():\r\ns = "pick()"\nclass Box:\n    async def pick(self):\n'
+                '        return self.pick() + pick()\nclass pick: pass\npicker = "a\u2028b"\nfrom tree import pick')
+        (self.root / "app.py").write_bytes(text.encode())
+        (self.root / "notes.md").write_text("def pick(x): pass")
+        (self.root / "link.py").symlink_to(self.path)
+        (self.root / "large.py").write_text("def pick(x): pass\n" + " " * 65536)
+        (self.root / "binary.py").write_bytes(b"pick\x00")
+        self.assertEqual(w.search(".", "pick", mode="definition").splitlines(),
+                         ["app.py:4:     async def pick(self):", "app.py:6: class pick: pass"])
+        self.assertEqual(w.search(".", "pick", mode="reference").splitlines(),
+                         ["app.py:5:         return self.pick() + pick()", "app.py:8: from tree import pick"])
+        self.assertEqual(w.search(".", "pick", mode="literal"), w.search(".", "pick"))
+        self.assertIn("notes.md:1:", w.search(".", "pick"))
+        self.assertFalse(w.seen)
+        with self.assertRaisesRegex(Refused, "Read this file"):
+            w.edit("app.py", "Box", "Thing")
+
+    def test_python_search_discards_lexing_errors_without_hiding_valid_neighbors(self):
+        w = Workspace(self.root, None, self.log.append, lambda _: False)
+        for i, tail in enumerate(("(", "'unterminated", "\rnew", "if True:\n    pass\n  pass")):
+            (self.root / f"bad{i}.py").write_bytes(("def find(): pass\n" + tail).encode())
+        (self.root / "good.py").write_bytes(b"def find(): pass\r\n")
+        found = w.search(".", "find", mode="definition")
+        self.assertIn("good.py:1: def find(): pass", found)
+        self.assertNotIn("bad", found)
+        self.assertIn("Skipped 4", found)
+
+    def test_bad_search_modes_and_patterns_fail_before_listing(self):
+        w = Workspace(self.root, None, self.log.append, lambda _: False)
+        with patch.object(w, "listing", side_effect=AssertionError("unexpected traversal")):
+            for mode, text in [("glob", "../*.py"), ("glob", "src\\*"), ("glob", ".."), ("glob", "*\n"),
+                               ("definition", "a.b"), ("reference", "class"), ("unknown", "find")]:
+                with self.subTest(mode=mode, text=text), self.assertRaises(Refused):
+                    w.search(".", text, mode=mode)
+            with self.assertRaises(Refused):
+                w.search("../src", "*", mode="glob")
+
+    def test_search_caps_match_count_visited_entries_and_python_input(self):
+        w = Workspace(self.root, None, self.log.append, lambda _: False)
+        for i in range(33):
+            (self.root / f"file{i}.py").write_text("x = 1\n" * 35)
+        for mode, needle in (("glob", "*.py"), ("reference", "x")):
+            found = w.search(".", needle, mode=mode).splitlines()
+            self.assertEqual(len(found), 33)
+            self.assertIn("truncated", found[-1])
+        for i in range(5):
+            (self.root / f"big{i}.py").write_text("# pick" + " " * 65000)
+        self.assertIn("truncated", w.search(".", "pick", mode="definition"))
+        with patch.object(w, "listing", side_effect=[["a/", "b/", "c/"], *[["f.txt"] * 200] * 3]):
+            self.assertIn("truncated", w.search(".", "*.py", mode="glob"))
+
     def test_verification_files_are_readable_but_never_offered_for_approval(self):
         w = Workspace(self.root, None, self.log.append, lambda _: self.fail("asked for permission"))
         for path in ("specs/message.antt", "specs/tool-loop.antt", "proofs/Invariants.antt", "rattle.toml",

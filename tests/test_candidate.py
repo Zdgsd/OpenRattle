@@ -444,6 +444,16 @@ class CandidateTests(unittest.TestCase):
                     self.unchanged()
         self.assertEqual(self.new.read_text(), "value = 1\n")
 
+    def test_discovery_sees_the_private_candidate_and_new_files(self):
+        from openrattle_cli.candidate import Candidate
+
+        work = Candidate(self.stage().workspace)
+        self.assertIn("lib.py", work.search(".", "*.py", mode="glob"))
+        self.assertEqual(work.search(".", "value", mode="reference"), "lib.py:1: value = 1")
+        self.assertEqual(work.search(".", "value", mode="definition"), "app.py:1: def value():")
+        self.assertFalse(work.seen)
+        self.unchanged()
+
     def test_overlay_reads_search_listing_test_and_review_survive_restart(self):
         session = self.session(READ, EDIT, CREATE, READ, call("list", path="."),
                                call("search", path=".", text="value = 1"), TEST, ANSWER)
