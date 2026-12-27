@@ -2,6 +2,7 @@
 import json
 import re
 import time
+from pathlib import Path
 
 from .evidence import ChangeEvidence
 from .policy import LABEL
@@ -46,10 +47,17 @@ class Session:
         self.ponytail = ponytail
         self.history = []
         self.last = "No requests yet."
+        self.accepted: tuple[Path, dict] | None = None
         self.decision: tuple[str, str] | None = None
         self.edits = self.checks = 0
 
     def status(self):
+        if self.accepted:
+            from .review import still_accepted
+
+            if not still_accepted(self.workspace, *self.accepted):
+                self.accepted = None
+                self.last = "VerificationIncomplete · project or checks changed since review. See /journal."
         if not self.decision:
             return self.last
         journal = self.workspace.journal
@@ -59,6 +67,9 @@ class Session:
             self.decision = ("Blocked", "unknown outcome; use /recover")
         elif self.decision[0] in ("CandidateReady", "VerificationFailed"):
             self.decision = self.evidence.assess(self.checked_workspace)
+            if (self.checked_workspace.python_scope == "stage-python" and self.decision[0] == "CandidateReady"
+                    and self.checked_workspace.decision() != "CandidateReady"):
+                self.decision = ("VerificationIncomplete", "stale or incomplete private checkpoint")
         verdict, reason = self.decision
         kind = "Private candidate" if self.checked_workspace.python_scope == "stage-python" else "Python change"
         return f"{self.last}\n{kind} · {verdict} · {reason}"
@@ -136,6 +147,7 @@ class Session:
 
     def turn(self, prompt, *, python_change=False):
         self.checked_workspace = self.workspace
+        self.accepted = None
         self.python_change = python_change
         self.evidence = ChangeEvidence()
         self.decision = None

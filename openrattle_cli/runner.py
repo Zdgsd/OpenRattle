@@ -27,7 +27,13 @@ PROBE = ("/usr/bin/python3", "-I", "-B", "-S", "-c", """import importlib, json, 
 with open('/work/.inputs', encoding='utf-8') as stream:
     cases = json.load(stream)
 sys.path.insert(0, '/work')
-print(repr([getattr(importlib.import_module(m), f)(*args) for m, f, args in cases]))
+results = []
+for name, function, args in cases:
+    module = importlib.import_module(name)
+    if getattr(module, '__file__', None) != '/work/' + name + '.py':
+        raise SystemExit(1)
+    results.append(getattr(module, function)(*args))
+print(repr(results))
 """)
 
 
@@ -109,7 +115,7 @@ def sandbox(folder, *, probe=False):
                     chunk = os.read(proc.stdout.fileno(), 4096)
                     if not chunk:
                         code = proc.wait(timeout=max(0, deadline - time.monotonic()))
-                        return code, result.decode("utf-8", "replace")
+                        return code, result.decode("utf-8", "surrogateescape" if probe else "replace")
                     result.extend(chunk)
                     if len(result) > LIMIT:
                         raise Refused("Test stopped: exceeded 16 KiB of output.")

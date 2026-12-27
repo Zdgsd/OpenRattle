@@ -121,6 +121,8 @@ class Candidate(Workspace):
     def decision(self):
         if self.journal.pending or self.journal.failed:
             return "Blocked"
+        if self.last_write():
+            return "VerificationIncomplete · already used for a project write; stage a fresh candidate"
         try:
             snapshot = runner.snapshot_id(runner.sources(self))
         except (Refused, OSError):
@@ -141,6 +143,14 @@ class Candidate(Workspace):
 
     def request(self):
         return next((r for r in self.journal.requests if self.saved and r["id"] == self.saved["record"]["request"]), None)
+
+    def last_write(self):
+        if not self.saved:
+            return None
+        checkpoint = self.saved["checksum"]
+        return next((op for r in reversed(self.journal.requests) for op in reversed(r["calls"])
+                     if op["tool"] in ("promote", "rollback") and "started" in op["events"]
+                     and op["target"]["checkpoint"] == checkpoint and op.get("result") != {"outcome": "expired"}), None)
 
     def net(self):
         return [c for c in self.changes.values() if c.before != c.after]

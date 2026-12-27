@@ -97,9 +97,13 @@ def command(session, line, screen=None):
 
         session.clear()
         session.decision = None
+        session.accepted = None
         session.last = "Blocked · review did not complete. Inspect /journal."
-        session.last = review(w, Path(arg)) if cmd == "/review-python" else rollback(w)
-        tell(session.last)
+        if cmd == "/review-python":
+            session.last, session.accepted = review(w, Path(arg))
+        else:
+            session.last = rollback(w)
+        tell(session.status())
     elif cmd == "/tools":
         descriptions = {name: text for name, (text, _) in SCHEMAS.items()}
         if not test_tools_installed():

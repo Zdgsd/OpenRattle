@@ -69,12 +69,13 @@ def check_entry(request, op):
     if op["tool"] in REVIEW_TOOLS:
         keys = {"base", "snapshot", "checkpoint"}
         if op["tool"] != "rollback":
-            keys |= {"stage", "checks", "recipe", "cases"}
-            require(request["scope"] == "review-python" and natural(target.get("cases")) and 1 <= target["cases"] <= 64,
+            keys |= {"stage", "request", "checks", "local_recipe", "recipe", "cases"}
+            require(request["scope"] == "review-python" and natural(target.get("cases")) and 1 <= target["cases"] <= 64
+                    and isinstance(target.get("request"), str) and re.fullmatch("[0-9a-f]{32}", target["request"]),
                     "invalid review scope or check count")
         else:
             require(request["scope"] == "rollback", "invalid rollback scope")
-        require(target.keys() == keys and all(is_digest(target[k]) for k in keys - {"cases"})
+        require(target.keys() == keys and all(is_digest(target[k]) for k in keys - {"cases", "request"})
                 and op["arguments"] == digest(target) and op["provider"] is None, "invalid review target")
         result = op.get("result")
         if result is not None and result != {"outcome": "expired"}:
@@ -117,14 +118,21 @@ def review_check(request, requests):
     require(grade["tool"] == "grade" and promote["tool"] == "promote" and grade["events"] == promote["events"] == ORDER
             and grade["target"] == promote["target"] and grade["result"] == {"code": 0, "matched": True}
             and promote["result"] == {"snapshot": grade["target"]["snapshot"]}, "inconsistent promotion receipt")
-    stage = next((r for r in requests if digest(r) == grade["target"]["stage"]), None)
+    target = grade["target"]
+    stage = next((r for r in requests if r["id"] == target["request"]), None)
     if stage is None:
         return None  # The older staging request can expire before the review.
-    require(stage["scope"] == "stage-python" and not stage["omitted"] and stage["end"]
+    require(digest(stage) == target["stage"] and requests.index(stage) < requests.index(request)
+            and stage["scope"] == "stage-python" and not stage["omitted"] and stage["end"]
             and stage["end"]["decision"] == "CandidateReady" and stage["workspace"] == request["workspace"]
             and stage["objective"] == request["objective"]
-            and stage["end"]["observed"]["snapshot"] == grade["target"]["snapshot"], "unrelated staging receipt")
-    return promotion_check(True, True, True, True)
+            and stage["end"]["observed"]["snapshot"] == target["snapshot"], "unrelated staging receipt")
+    edits = [op["target"] for op in stage["calls"] if op.get("result") == {"outcome": "applied"}]
+    tests = [op["target"] for op in stage["calls"] if op["tool"] == "test" and "result" in op]
+    require(edits and edits[0]["snapshot"] == target["base"] and tests and tests[-1]["recipe"] == target["local_recipe"],
+            "wrong base or local test recipe")
+    return promotion_check(stage["end"]["decision"] == "CandidateReady", grade["result"]["matched"],
+                           promote["result"]["snapshot"] == target["snapshot"], "approved" in promote["events"])
 
 
 class Journal:

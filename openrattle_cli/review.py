@@ -62,14 +62,28 @@ def updated(files, change):
         files[change.path] = change.after
 
 
-def write_group(work, candidate, target, changes):
+def checks_current(work, path, target):
+    return (digest(read_plan(work, path)) == target["checks"] and runner.recipe_id(probe=True) == target["recipe"]
+            and runner.recipe_id() == target["local_recipe"])
+
+
+def still_accepted(work, path, target):
+    try:
+        return (not work.journal.pending and not work.journal.failed and checks_current(work, path, target)
+                and runner.snapshot_id(runner.sources(work)) == target["snapshot"])
+    except (Refused, OSError):
+        return False
+
+
+def write_group(work, candidate, target, changes, path=None):
     """One approved operation; each file is replaced separately. Never retry on error."""
     files = runner.sources(work, allow_empty=True)
     if runner.snapshot_id(files) != target["base"]:
         raise Refused("Project changed before writing. Inspect /journal and /recover.")
     for change in changes:
         folders, name = writable(change.path)
-        if read_private(candidate.path) != candidate.saved or runner.sources(work, allow_empty=True) != files:
+        if (read_private(candidate.path) != candidate.saved or runner.sources(work, allow_empty=True) != files
+                or (path is not None and not checks_current(work, path, target))):
             raise Refused("Inputs changed during the write. Inspect /journal and /recover.")
         with work.directory(folders) as parent:
             if snapshot(parent, name) != change.before:
@@ -78,7 +92,8 @@ def write_group(work, candidate, target, changes):
             os.fsync(parent)
         updated(files, change)
     observed = runner.snapshot_id(runner.sources(work, allow_empty=True))
-    if observed != target["snapshot"]:
+    if (observed != target["snapshot"] or read_private(candidate.path) != candidate.saved
+            or (path is not None and not checks_current(work, path, target))):
         raise Refused("Final snapshot differs. Inspect /journal and /recover.")
     return {"snapshot": observed}
 
@@ -103,11 +118,12 @@ def review(work, path):
     inputs = [[c["module"], c["function"], c["args"]] for c in cases]
     expected = repr([c["expected"] for c in cases]) + "\n"
     target = {"base": candidate.initial, "snapshot": runner.snapshot_id(files), "checkpoint": candidate.saved["checksum"],
-              "stage": digest(stage), "checks": digest(plan), "recipe": runner.recipe_id(probe=True), "cases": len(cases)}
+              "stage": digest(stage), "request": stage["id"], "checks": digest(plan), "local_recipe": runner.recipe_id(),
+              "recipe": runner.recipe_id(probe=True), "cases": len(cases)}
 
     def current():
         return (candidate.decision() == "CandidateReady" and candidate.request() is stage
-                and digest(read_plan(work, path)) == target["checks"] and runner.recipe_id(probe=True) == target["recipe"]
+                and checks_current(work, path, target)
                 and stage["end"]["observed"]["snapshot"] == target["snapshot"])
 
     journal = work.journal
@@ -147,12 +163,12 @@ def review(work, path):
                 if not work.policy.may_promote(candidate.decision() == "CandidateReady", passed, current(), approved):
                     raise Refused("Promotion declined." if not approved else "Candidate or checks changed during review.")
                 journal.start(ticket, target)
-                result = write_group(work, candidate, target, changes)
+                result = write_group(work, candidate, target, changes, path)
                 journal.result(ticket, result)
             outcome, decision = "promoted", ("Accepted", f"reviewed {len(changes)} files · snapshot {target['snapshot']}")
     finally:
         journal.end(outcome, decision)
-    return " · ".join(decision)
+    return " · ".join(decision), (path, target) if outcome == "promoted" else None
 
 
 def rollback(work):
@@ -161,9 +177,7 @@ def rollback(work):
     if not candidate.saved or journal.pending or journal.failed:
         raise Refused("Rollback requires a checkpoint with no unresolved operations.")
     checkpoint = candidate.saved["checksum"]
-    latest = next((op for r in reversed(journal.requests) for op in reversed(r["calls"])
-                   if op["tool"] in ("promote", "rollback") and "started" in op["events"]
-                   and op["target"]["checkpoint"] == checkpoint and op.get("result") != {"outcome": "expired"}), None)
+    latest = candidate.last_write()
     if not latest or latest["events"][-1] == "observed-before" or (latest["tool"] == "rollback" and "result" in latest):
         raise Refused("No retained promotion to roll back.")
     _, present = position(work, checkpoint)
