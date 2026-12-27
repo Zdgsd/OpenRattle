@@ -1,6 +1,6 @@
 # OpenRattle benchmarks: workspace calibration and the frozen REPL pilot
 
-[M0: Qwen4 35B workspace results](m0-qwen4-35b/) · [M1: offline Rattle and Blood comparison](conformance/) · [M2: staged review](../docs/RESEARCH.md#staged-python-review) · [M3: repair comparison](REPAIR.md) · [M4: repository search](#m4-repository-search)
+[M0: Qwen4 35B workspace results](m0-qwen4-35b/) · [M1: offline Rattle and Blood comparison](conformance/) · [M2: staged review](../docs/RESEARCH.md#staged-python-review) · [M3: repair comparison](REPAIR.md) · [M4: repository search](#m4-repository-search) · [M4.2–3: context](#m42-and-m43-context) · [M5: histories](#m5-bounded-histories)
 
 The [run manifest](results/manifest.json) records `qwythos-35b` on `7b60807` at
 2026-12-23 16:12:59 UTC. This compared two modes of the research REPL. The
@@ -239,6 +239,49 @@ python3 -B -m benchmark.retrieval_eval --reserve-study --bwrap "$BWRAP" --out "$
 ```
 
 The regrader checks the recorded series, task order, usage, read evidence and grades. It checks the shape of the reported hint counts and stops. It trusts observations such as which requests the model saw and how long the turn took.
+
+## M4.2 and M4.3 context
+
+These two Qwen4 35B series are closed. Each had three tasks × two repetitions × two arms in each session type. Cold used empty state. Returning reopened a single note: “Keep existing public interfaces and report the test result.” Neither reused an earlier solution or approval. `stock` used the ordinary tools and full history. `compact` added only [`--compact-context`](../docs/WORKSPACE.md#compact-context). All trials predate parallel reads.
+
+| Series | Task and run revision | Cold savings per accepted change | Returning savings | Decision |
+|---|---|---:|---:|---|
+| [M4.2](m4-2-qwen4-35b/) · [protocol](CONTEXT.md) | [One function in each of three module subsets](context_tasks.py), `d61804783258dcd1a37c63f0c1a59c30e9d0af9f` | 39.19% | 78.36% | Failed: undefined returning interval. |
+| [M4.3](m4-3-qwen4-35b/) · [protocol](PLANNED.md) | [Two named functions across two files](planned_tasks.py), `21f8ec3ce6ec326f8768e85d7ec32a08e9811db1` | 50.50% | 50.04% | Passed within this workflow. |
+
+**Regrade offline.** Use a separate clean checkout at each listed revision with the matching native gate (SHA-256 `cc865a0034ff260292d82d216d73bbd76b2c5c095ba08d05a93d04cd58c69808`). Follow the [M0 sandbox setup](#run-or-regrade) and set `BWRAP` to the trusted absolute binary path. Set `DATA` to the absolute `benchmark` directory in the checkout containing the retained results. M4.2 needs the pinned Ubuntu 22.04 modules under `/usr/lib/python3/dist-packages`; M4.3 needs the pinned `/usr/lib/python3.10` sources. The manifests include interpreter, sandbox and source digests. Use the two commands for that checkout:
+
+```sh
+# d618047
+python3 -B -m benchmark.retrieval_eval --bwrap "$BWRAP" --context-study cold --regrade "$DATA/m4-2-qwen4-35b/cold"
+python3 -B -m benchmark.retrieval_eval --bwrap "$BWRAP" --context-study returning --regrade "$DATA/m4-2-qwen4-35b/returning"
+# 21f8ec3
+python3 -B -m benchmark.retrieval_eval --bwrap "$BWRAP" --context-study plan-cold --regrade "$DATA/m4-3-qwen4-35b/plan-cold"
+python3 -B -m benchmark.retrieval_eval --bwrap "$BWRAP" --context-study plan-returning --regrade "$DATA/m4-3-qwen4-35b/plan-returning"
+```
+
+The regrader reconstructs each candidate from pinned sources and saved patches, reruns target and regression probes in Bubblewrap and recomputes grades and intervals. It trusts the recorded tool and review history, context counts, timings and provider usage. See [verification and deployment checks](../docs/RESEARCH.md#m4-context-and-planning). No model request is needed.
+
+## M5 bounded histories
+
+The [saved fixture](conformance/histories.json) includes four measured histories and seven constructed controls. From the project root, replay it with Python 3.10+ alone:
+
+```sh
+python3 -B -c 'from benchmark.history import replay, saved_suite; print(replay(saved_suite()))'
+```
+
+Expected: **4 consistent, 5 violated, 2 inconclusive**. Rows are `[execution, client, resource, invocation, return, operation, version]`. Times are event indices. IDs are local to a case. `null` marks a write with no observed return. No paths, model replies or production journal contents enter the fixture. The [Python checker](history.py) accepts 1–8 calls and up to eight independent files initialized at version 0. A write must change the binary version; a read must see the current one; a cancelled call has no effect. Respect client invocation order (input order breaks ties) and require earlier completion before later invocation when `return < invocation`. A missing write result permits either omission or one effect. If no explanation fits, the history is violated. Otherwise any missing return leaves the outcome inconclusive.
+
+For the observed histories and [independent Blood model](conformance/history.blood), build the current `//:gate`, export `OPENRATTLE_TEST_BWRAP` and the [pinned Blood variables](conformance/#reproduce), including `BLOOD_CC` for native tests. Use the Clang runtime path if needed. Check the test summaries for skips.
+
+```sh
+python3 -B -m unittest benchmark.test_parallel -v
+BLOOD_ENGINE=vm python3 -B -m unittest benchmark.test_history -v
+BLOOD_ENGINE=native python3 -B -m unittest benchmark.test_history -v
+python3 -B -m unittest discover -s tests -k test_parallel -v
+```
+
+`python3 -B -m benchmark.history` emits a fresh fixture to stdout. The suite compares it with the retained data. [History, fairness, permission and recovery results](../docs/RESEARCH.md#m5-concurrency-and-recovery) distinguish a feasible order from a known write outcome. Blood runs only in the offline checks.
 
 ## What the pilot measured
 
