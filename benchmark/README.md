@@ -1,6 +1,6 @@
 # OpenRattle benchmarks: workspace calibration and the frozen REPL pilot
 
-[M0: Qwen4 35B workspace results](m0-qwen4-35b/) · [M1: offline Rattle and Blood comparison](conformance/) · [M2: staged review](../docs/RESEARCH.md#staged-python-review) · [M3: repair comparison](REPAIR.md)
+[M0: Qwen4 35B workspace results](m0-qwen4-35b/) · [M1: offline Rattle and Blood comparison](conformance/) · [M2: staged review](../docs/RESEARCH.md#staged-python-review) · [M3: repair comparison](REPAIR.md) · [M4: repository search](#m4-repository-search)
 
 The [run manifest](results/manifest.json) records `qwythos-35b` on `7b60807` at
 2026-12-23 16:12:59 UTC. This compared two modes of the research REPL. The
@@ -190,6 +190,32 @@ python3 -B -m unittest benchmark.test_skill_tokens -v
 uv run --offline --no-project --isolated --with tokenizers==0.22.1 --with jinja2==3.1.6 \
   python -B -m benchmark.read_tokens "$d/tokenizer.json" "$d/template.jinja"
 ```
+
+## M4 repository search
+
+**[Qwen4 35B results](m4-qwen4-35b/):** all three configurations accepted 4/6 changes. Python name search was available in the arm with the lowest tokens per accepted change. Two previously successful trials failed at the budget boundary and the savings interval is undefined. Both features stay opt-in.
+
+The [protocol](RETRIEVAL.md) fixes three lookup tasks and three seeded Python changes, two repetitions and three configurations. The [grader](retrieval_eval.py) uses the actual workspace session. `stock` uses the original tools. `files` adds range reads and filename globs. `python` adds Python name search to `files`. Each fixture starts from the same [committed sources](retrieval_tasks.py).
+
+Use a full Git checkout of `0851a341cc280e6ff8df0fdf05335d696e800842` containing snapshot `1ce802fb62abc04bbcfb11537f35f78d9dd28b6c`, `//:gate` and the [M0 sandbox setup](#run-or-regrade). Set `BWRAP` to the absolute path of the trusted binary. Choose a fresh private output directory outside the checkout. The controls and regrade make no model requests.
+
+```sh
+d=$(mktemp -d)
+OPENRATTLE_TEST_BWRAP="$BWRAP" python3 -B -m unittest benchmark.test_retrieval_eval benchmark.test_workspace_eval
+python3 -B -m benchmark.retrieval_eval --bwrap "$BWRAP" --out "$d/controls"
+python3 -B -m benchmark.retrieval_eval --bwrap "$BWRAP" --regrade "$d/controls"
+```
+
+For a new live series, first check the [pinned weights, draft, launch command and read-only mount](#run-or-regrade). This comparison requires the specific `qwythos-35b` server alias. With the trusted host paths in `WEIGHTS` and `DRAFT`:
+
+```sh
+OPENRATTLE_MODEL=qwen4-35b OPENRATTLE_URL=http://127.0.0.1:8080 \
+  python3 -B -m benchmark.retrieval_eval --live --out "$d/live" --bwrap "$BWRAP" \
+  --weights "$WEIGHTS" --draft "$DRAFT" --server-dir /models
+python3 -B -m benchmark.retrieval_eval --bwrap "$BWRAP" --regrade "$d/live"
+```
+
+For an existing series, pass its directory to `--regrade` at the recorded revision. This checks the input and artifact digests, schedule, usage totals, actions and grades. It reconstructs credited reads against the original text and reapplies each saved replacement to a disposable copy for fresh Bubblewrap probes. Recorded actions, promotion decisions, usage and timings remain observations. Digests require a trusted summary. A scripted success checks the harness; its calls and answers were supplied in advance.
 
 ## What the pilot measured
 

@@ -53,7 +53,7 @@ To keep edits off the project until review, use **`/stage-python TASK`**. Inspec
 
 For a project with one failing `unittest` and at least one pass, try **`/repair-python TASK`**. It reproduces the failure before inference, then allows a staged fix and up to two repairs within the same tool budget. After a restart, inspect `/candidate` and use **`/retry-repair TASK`** to review a saved partial fix and start a fresh request. [Repair workflow](docs/WORKSPACE.md#repair-a-failing-python-test).
 
-On a fresh build, `--read-pages` lets the model request specific lines of visible text files. A full read is still required before editing an existing file. The [scripted input counts](benchmark/README.md#m4-scripted-range-read-control) show why this option is off by default.
+On a fresh build, try `--repo-search files` for recursive filename globs or `--repo-search python` to add Python definition and reference lookup. Combine either with `--read-pages` to inspect specific lines. A full read is still required before editing an existing file. [Search examples and limits](docs/WORKSPACE.md#finding-files-and-python-names) · [Scripted input counts](benchmark/README.md#m4-scripted-range-read-control).
 
 - `/tools` lists the workspace tools. `/status` reports output tokens per second of provider time when usage is available.
 - On this branch, `/journal` shows the latest request and its recorded decisions. After an interrupted operation, [inspect the files and use `/recover`](docs/WORKSPACE.md#execution-journal-and-recovery) before continuing.

@@ -62,17 +62,36 @@ Start with a request such as `Read greeting.py, change the welcome text, and run
 |---|---|
 | `list` | List a visible directory (`.` for the root), up to 256 entries. |
 | `read` | Read a single UTF-8 text file up to 64 KiB. With `--read-pages`, the model can [request a line range](#reading-by-line). |
-| `search` | Find literal text under a directory, up to 512 entries and 32 matching lines. Skips binary and oversized files. An edit still needs a full read of the existing file. |
+| `search` | Find literal text under a directory, up to 512 entries and 32 results. `--repo-search` adds [filename and Python name lookup](#finding-files-and-python-names). |
 | `edit` | After a read, propose a unique exact replacement. An empty original creates a file in an existing directory or fills a file read as empty. Review the diff. Only typing `yes` in a terminal approves that proposal. |
 | `test` | Request approval to run Python `unittest` discovery in Bubblewrap on a read-only snapshot of visible `.py` files. The reviewed snapshot must still match before execution. |
 
 Declining an edit or test stops the request. Piped input cannot approve either. Ctrl-C interrupts the foreground request; completed edits stay on disk. An edit I/O error stops the batch and clears chat. Check the actual files before retrying, since a write may already have taken effect. `--budget N` or `OPENRATTLE_BUDGET` sets the attempted calls **per request**. Use any positive integer or `unlimited`. With interactive input and output the default is `unlimited`; `--ask`, `--python-change` and pipes default to 24. Each reply can contain up to 64 calls. Multiple batches can continue beyond 64. Every refusal counts. At a finite limit the remaining calls are skipped and the turn stops without another model request. Incomplete turns are omitted from chat history. An uncapped turn can keep incurring provider charges until completion, refusal, pause, failure or interruption. It has no spend limit.
+
+### Finding files and Python names
+
+Try `./openrattle --workspace /path/to/sample --repo-search python --read-pages` with your usual model options. Ask `Find the definition of normalize and show me where the tests call it.` Check `/tools` to see which search modes are enabled. The model chooses the calls. Every search spends one tool attempt.
+
+| Option | Example `search` arguments | Result |
+|---|---|---|
+| Any session | `{"path":".","text":"normalize("}` | Literal substring matches in visible text files, including comments. |
+| `--repo-search files` or `python` | `{"path":"tests","mode":"glob","text":"test_*.py"}` | Matching project-relative file names anywhere under `tests`. |
+| `--repo-search python` | `{"path":".","mode":"definition","text":"normalize"}` | The name following `def` or `class` in `.py` files, including methods and nested definitions. |
+| `--repo-search python` | `{"path":"tests","mode":"reference","text":"normalize"}` | Other occurrences of that name as a Python token, including imports, assignments and attributes. |
+
+Globs match the **filename** with case-sensitive `*`, `?` and bracket patterns. Set `path` to the starting directory and omit slashes from the pattern. The glob uses the same listings as `list`; a matching name can still be unreadable or too large. Search sees the private versions during a staged request. A result never supplies the full read needed for an edit.
+
+For Python, use a single identifier. The standard library tokenizer skips ordinary strings and comments. It cannot distinguish unrelated bindings of the same name or follow aliases. Tokens inside f-strings depend on the Python version. Files with tokenization errors or lone carriage returns are skipped with a count. Tokenization does not establish that the file is valid Python. OpenRattle never imports project modules to search them.
+
+Content searches skip unavailable, binary, oversized and non-UTF-8 files. They show one snippet per matching line, up to 240 characters. Queries take 1–160 printable characters. The usual directory limits apply, and a search reports truncation at 32 results, beyond 512 visited entries or before tokenizing more than 256 KiB of Python source containing the query. Narrow `path` if that happens. The extra fields increase prompt size and are off by default.
 
 ### Reading by line
 
 For a lookup in a longer file, start `./openrattle --read-pages --workspace /path/to/sample` with your usual model options. Try `Search for def normalize, read its next ten lines and explain the return value.` The model can use `read` with `{"path":"sample.py","offset":50,"limit":10}` to see lines 50–59. `/tools` shows whether the extra fields are enabled. Both fields are optional integers. When either is present, `offset` defaults to 1 and `limit` to 100 (maximum 200). Search and read count lines from 1 using LF. The result includes the actual range and total line count.
 
 The agent still loads the entire bounded file locally. It sends only the requested page for that call. The same visibility, UTF-8 and 64 KiB limits apply. Every page costs a tool attempt. A page cannot establish an edit snapshot, even when it spans the file. The model must omit both options to read the whole file before editing. It can still request complete files. This option adds [schema overhead](../benchmark/README.md#m4-scripted-range-read-control) to every direct model request.
+
+With pages enabled, a refused replacement that needs a full read tells the model to omit `offset` and `limit`. For a Python change with a finite budget, it also gives the remaining attempts at that call. Later calls in the same batch spend from that count. Leave at least one attempt unused after testing: a final answer requires room for another model request. A passing test on the last attempt still ends a Python change as `Blocked`.
 
 ### Python change checks
 

@@ -292,7 +292,7 @@ The workspace suite passed 134 tests at 93% statement coverage (repair 94%); the
 
 ### Repair restarts and range reads
 
-**December 27, 2026.** The [Qwen4 35B confirmation series](../benchmark/REPAIR.md#m31-results) ran at `9bb1340`. These later features have scripted and sandbox coverage only. The [workspace instructions](WORKSPACE.md#retry-a-saved-partial-fix) describe the new approval boundary.
+**December 27, 2026.** The [Qwen4 35B confirmation series](../benchmark/REPAIR.md#m31-results) ran at `9bb1340`. The following restart and range controls used scripts and sandboxes. The [workspace instructions](WORKSPACE.md#retry-a-saved-partial-fix) describe the new approval boundary.
 
 | Control | Failure observed | Result after change |
 |---|---|---|
@@ -319,3 +319,60 @@ The workspace suite at `b232836` passed 147 tests at 93% statement coverage. `e7
 The Rattle targets built and all 18 native tests passed. AnTT admitted 17 core and 244 separate replay declarations with zero rejections and zero holes. The type-error and hole controls each exited 1. Runtime replay matched 234 examples. No Rattle contract or AnTT specification changed. The new Python decisions, persistence, read handling and host operations remain outside those checks. The package still declares `proved = false`.
 
 Both demos ended `Final banner: Welcome, Jo!`. A local archive built with the updated workspace guide had SHA-256 `fb3345e3a61898a7d44e9ee62ef51d1e7757b12818b9c344329e9a64fdb5c425`. All 453 internal digests matched. In a private extraction with trusted Bubblewrap added, a pseudo-terminal and scripted loopback provider lost a clamp fix. A restart, reviewed restore, page read, full read, edit and test gave `CandidateReady` with the original project intact. On subsequent restarts independent checks and approval gave `Accepted`, replay and `--check` passed, and rollback restored the original bytes. The two private sentinel values were absent from all 12 provider requests. No install or release was performed.
+
+### M4 repository search controls
+
+**December 27, 2026.** Use `0851a341cc280e6ff8df0fdf05335d696e800842` for the [M4 protocol](../benchmark/RETRIEVAL.md) and [reproduction commands](../benchmark/README.md#m4-repository-search). The fixture uses Git blobs from `1ce802f`, with no `.git` directory in the model's workspace. The new runtime option adds modes to `search`. The [transition table](TOOL-LOOP-TRANSITIONS.md#workspace-entry-point) distinguishes the native budget and pause rules from Python validation.
+
+| Control | Observed failure | Result after change |
+|---|---|---|
+| [Bounded matching](../tests/test_agent.py) and [staged files](../tests/test_candidate.py) | At `88bb663`, `Workspace.search` rejected the `mode` keyword. | At `6bd1233` 16 boundary and 29 candidate tests passed. They cover hidden and linked files, invalid queries before traversal, tokenization errors, truncation and private overlays. Search grants no new edit snapshot. |
+| [CLI and provider schemas](../tests/test_providers.py) | At `38367d1` the CLI exited 2 on `--repo-search files` and the session lacked the new option. | At `1ce802f` 63 agent and 9 provider tests passed. Chat exercised the default, files and Python options. Messages, Responses and the optional text adapter used local fixtures. Distinct modes with the same result did not trigger the repeated-read pause. |
+| [Grading and accounting](../benchmark/test_retrieval_eval.py) | At `9c4780f` the evaluator was missing and the local model wrapper rejected a per-request tool set. At `4db4955` the first 30 scripted trials passed before the private plan rejected five cases in the last task. | At `0851a34` all seven retrieval tests passed. The last fixture decodes JSON strings in the isolated child. All 36 scripted trials passed and regrading matched. A guessed answer, an off-by-one page, a missing test, a regression and altered records failed the controls. |
+
+With `OPENRATTLE_TEST_BWRAP`, `ANTTPATH` and `OPENRATTLE_TEST_REPL` set as [above](#december-27-workspace-and-benchmark-controls), the focused commands included:
+
+```sh
+python3 -B -m unittest discover -s tests -p test_agent.py -k BoundaryTests
+python3 -B -m unittest discover -s tests -p test_candidate.py
+python3 -B -m unittest discover -s tests -p test_agent.py
+python3 -B -m unittest discover -s tests -p test_providers.py
+python3 -B -m unittest benchmark.test_skill_tokens benchmark.test_create_and_verify
+python3 -B -m unittest benchmark.test_workspace_eval
+python3 -B -m unittest benchmark.test_retrieval_eval -v
+```
+
+The serialized default and page-only tool schemas matched `e1f2455` byte for byte. Using the [offline token counter](../benchmark/README.md#ponytail-input-cost) on the four fixed edit inputs yielded 3,442 default tokens, 3,766 with pages, 3,934 with pages and filename search, and 4,042 with pages and Python search. Filename search added 42 tokens per request over pages alone; Python names added a further 27. These are fixed-input template counts.
+
+```sh
+uv run --offline --no-project --isolated --with tokenizers==0.22.1 --with jinja2==3.1.6 \
+  python -B - "$d/tokenizer.json" "$d/template.jinja" <<'PY'
+import sys
+from pathlib import Path
+from benchmark.skill_tokens import requests, token_counter
+from openrattle_cli.provider import tool_schemas
+count = token_counter(*map(Path, sys.argv[1:]))
+turns = requests(False)
+for pages, mode in [(False, None), (True, None), (True, 'files'), (True, 'python')]:
+    print(pages, mode, sum(count(turn, tool_schemas(pages, mode)) for turn in turns))
+PY
+```
+
+With the [same coverage.py 7.10.7 commands and exclusions](#bounded-repair-verification) using `--offline` and `nice -n 15`, 156 workspace tests passed at 94% statement coverage. All 90 benchmark tests passed at 84%, including the Blood VM comparison. The M4 evaluator reached 90% and its fixtures 97%. Ruff passed and Pyright reported zero errors or warnings. The pilot report reproduced 64/90 conventional and 70/90 controlled passes. The source, manifest and record digests of M0, M3 and M3.1 matched their original revisions and summaries.
+
+Using the [build, checker and replay commands](#bounded-repair-verification), all 18 native tests passed. The gate digest remained `488eef517a8ca2cfb542eff98dd1d74f7985af6749dda9360e38261a2955b14e`. AnTT admitted 17 core declarations (empty axiom lists) and 244 separate replay declarations, with zero rejections and holes. The two invalid controls exited 1. Native replay matched 234 examples. No Rattle or AnTT sources changed. The package remains `proved = false`.
+
+Both demos ended `Final banner: Welcome, Jo!`. Local archive SHA-256 `0616efcf9a0d6a75514f862d0252693fe7a90da0238ed98c51aa6cf80e4b286d` includes the first search guide. All 453 checksums matched. In a disposable extraction, a loopback Chat fixture found `src/values.py` by glob, located `delta` at line 2 and its call at line 5, read lines 2–3 and attempted an edit. The packaged CLI refused it with `Read this file before editing it.` The original bytes remained intact. No install or release was performed.
+
+**After the [live run](../benchmark/m4-qwen4-35b/):** two `valid_text` trials made two refused edit attempts each, followed by a full read, a completed edit and a successful test on attempt 12. With no budget left for a final answer the request stopped `Blocked`. The stored actions show the order and outcome. They omit refused arguments and cannot identify the precise reason for each refusal.
+
+At `b870b87` three [session](../tests/test_agent.py) and [candidate](../tests/test_candidate.py) controls reproduced ambiguous feedback when a replacement lacked a full read. At `de61624623ace67f42a374d1c599ef40c2a6d7ab` the same controls passed. With pages enabled, the refusal tells the model how to obtain a full read. It reports the budget at that call on finite Python changes. In the scripted comparison, repeating a page and rejected edit still blocked on the final test; a full read after the first refusal gave `CandidateReady` in ten attempts with the project unchanged. Neither path granted acceptance. These checks use scripted calls and test reports. No live effect of the reminder has been measured.
+
+```sh
+python3 -B -m unittest discover -s tests -p test_agent.py -k page_hint -v
+python3 -B -m unittest discover -s tests -p test_candidate.py -k repeating_a_page -k full_read_after -v
+```
+
+The final suites passed 159 workspace tests at 94% and 90 benchmark tests at 84%. Ruff and Pyright passed. The separate native Blood run initially failed before executing the four comparisons because Clang could not load `libLLVM-18.so.18.1`. With `BLOOD_CC="$llvm/usr/bin/clang-18"` and `LD_LIBRARY_PATH="$llvm/usr/lib/x86_64-linux-gnu"` pointing into the local LLVM 18.1.8 extraction, `BLOOD_ENGINE=native nice -n 15 python3 -B -m unittest benchmark.test_evidence -v` passed all four.
+
+All 36 scripted trials and their regrades passed again at `de61624`. The frozen live records regraded at `0851a34`. The rebuilt local archive (`python3 -B tools/package-agent.py "$d/final-agent.tar.gz"`, SHA-256 `4178e5d079c6b6971a7b5bd157b273b48216dc5fc0d7538ce63a7e6eaad4fd3b`) passed the demo and all 453 checksums. In a disposable extraction with trusted Bubblewrap added, a scripted Chat provider and pseudo-terminal exercised `--stage-python` with pages and Python name search. The script requested a page, attempted an edit, read the full file after refusal, edited and tested. Each trial needed separate edit and test approvals and passed its single public test. At budget 5 it stopped `Blocked` with five requests and CLI exit 1. At budget 6 it returned a final answer and `CandidateReady` with six requests and exit 0. Both left the original files intact.
