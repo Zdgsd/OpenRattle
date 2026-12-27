@@ -2,6 +2,7 @@
 import curses
 import os
 import re
+import textwrap
 import threading
 import time
 from collections import deque
@@ -58,6 +59,31 @@ WORDMARK = (
     ('█  █ █▄▄█ █▀▀ █  █', '█▄▄▀ █▄▄█  █   █  █   █▀▀'),
     ('▀▀▀▀ █    ▀▀▀ ▀  ▀', '▀  ▀ ▀  ▀  ▀   ▀  ▀▀▀ ▀▀▀'),
 )
+WING = (
+    '⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡠⠴⠒⢲',
+    '⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡤⠖⠉⠀⢀⡴⠋',
+    '⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣠⠴⠚⣁⠀⠀⣀⡴⠟⣪⠇',
+    '⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣠⠴⠚⣉⠤⢒⣩⠴⠒⠉⢁⡠⣚⢥⠀',
+    '⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣤⣖⠪⠭⠈⣉⠽⣐⠮⢕⣊⡤⠤⠒⠋⢉⡤⠊⠀',
+    '⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣴⠏⡰⢅⣖⡲⠾⠍⣩⢯⣒⣋⠥⢤⣒⠠⠤⠐⢛⡶⠂⠀',
+    '⠀⠀⠀⠀⠀⠀⠀⠀⠀⢰⡏⠀⣹⢥⡗⠶⠌⣉⠯⠔⣒⣊⠩⠁⠀⣀⣠⣖⣏⠀⠀⠀',
+    '⠀⠀⠀⠀⠀⠀⠀⠀⠀⣸⠁⣈⣷⡲⡏⠉⣙⡯⠭⠥⠒⠒⠊⠉⠉⠀⢀⡴⠃⠀⠀⠀',
+    '⠀⠀⠀⠀⠀⠀⢀⡤⠚⡁⢠⡾⣟⣍⡎⠭⢖⣏⣉⡥⠤⠤⠤⠤⠴⠭⡅⠀⠀⠀⠀⠀',
+    '⠀⠀⠀⡖⣺⠻⣏⣰⣄⣿⣟⡼⡿⣾⣞⣉⠿⠭⢐⣀⣀⣀⣀⣤⡴⠚⠁⠀⠀⠀⠀⠀',
+    '⠀⠀⡼⣽⣟⡟⢿⢛⣎⡏⣾⢮⣟⣽⡷⡛⠧⢖⣒⣂⢀⣀⣀⠴⠃⠀⠀⠀⠀⠀⠀⠀',
+    '⢀⣜⡗⣏⣹⡏⢻⣯⣻⢹⢱⣟⢼⢻⣳⡌⠑⠄⠑⣄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀',
+    '⢸⣪⡎⡰⣫⢷⣻⢳⢻⠒⡿⡝⡍⣆⠱⠜⣶⠤⠄⡸⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀',
+    '⠀⠘⠦⢞⡇⢪⠇⠘⣸⠀⡗⣧⢳⢸⠙⠦⠼⠆⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀',
+    '⠀⠀⠀⠈⠧⠾⡄⣠⠋⢧⣠⠎⠣⡼⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀',
+    '⠀⠀⠀⠀⠀⠀⠈⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀',
+)
+SMALL_WING = (
+    '⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⠤⠒⡹', '⠀⠀⠀⠀⠀⠀⠀⠀⢀⡠⣔⢮⡢⠔⣪⡋',
+    '⠀⠀⠀⠀⠀⡠⣒⣯⡧⣿⣾⣛⡖⡉⢵⠁', '⠀⠀⠀⠀⢰⢃⣷⡿⣼⣇⠿⠥⠔⢚⠇⠀',
+    '⠀⢠⡤⣔⣡⣾⣿⣿⣿⢓⣒⣒⡺⠂⠀⠀', '⢠⣿⣿⣯⣿⣿⣿⣏⠟⢗⠐⠒⠁⠀⠀⠀',
+    '⠻⣳⣿⠿⡏⣿⣷⢍⡗⠘⠀⠀⠀⠀⠀⠀', '⠀⠀⠛⠒⠙⠊⠙⠀⠀⠀⠀⠀⠀⠀⠀⠀',
+)
+TINY_WING = ('⠀⠀⠀⠀⣀⡤⢒⡽', '⠀⠀⣴⣾⣯⣭⡵⠃', '⣠⢾⡿⣿⡭⠭⠃⠀', '⠻⠭⠳⠜⠧⠀⠀⠀')
 
 
 class Chat(NamedTuple):
@@ -453,25 +479,60 @@ class Screen:
         y += 1
         row(f'{len(session.state.notes)} notes · {len(session.state.skills)} skills', self.muted)
 
-    def home(self, y, bottom):
-        if y >= 5:
-            start = (self.cols - 44) // 2
-            for n, (left, right) in enumerate(WORDMARK):
-                self.put(y - 4 + n, start, left, self.normal | curses.A_BOLD)
-                self.put(y - 4 + n, start + 19, right, self.accent | curses.A_BOLD)
-        if self.form:
-            hints = [self.form[2]]
-        elif self.tour:
-            hints = ['Send a request to review a greeting edit.', 'Scripted replies · temporary files · no network']
+    def home(self, height, choices):
+        """Keep the wing and introduction together above the editable prompt."""
+        # Leave two rows for the header and tabs, a gap above the prompt and the footer.
+        available = self.rows - height - choices - 4
+        if self.form and self.session:
+            box = min(self.rows - height - 2, self.rows // 2 - 1)
+            self.center(box - 2, self.form[2], self.muted)
+            return box
+        if available < len(TINY_WING):
+            return max(2 + choices, min(self.rows - height - 1, self.rows // 2))
+        if available >= len(WING) and self.cols >= 76:
+            wing = WING
+        elif available >= len(SMALL_WING) and self.cols >= 56:
+            wing = SMALL_WING
         else:
-            hints = ['Visible files, notes and results may reach the model.', 'Use a disposable project. Edits and tests require review.']
-        for n, hint in enumerate(hints):
-            if bottom + n < self.rows - 1:
-                self.center(bottom + n, hint, self.muted)
-        if bottom + 3 < self.rows - 1 and self.session and not self.form:
-            self.center(bottom + 3, '✓  Local checks passed   ·   /check for details', self.add)
-        if bottom + 5 < self.rows - 1 and not self.form and self.pref.values['hints']:
-            self.center(bottom + 5, 'F1 shortcuts    Ctrl-X N new chat    /help', self.info)
+            wing = TINY_WING
+        top = 2 + (available - len(wing)) // 2
+        span = len(wing[0]) + 5  # Two spaces either side of the vertical rule.
+        room = min(44, self.cols - span - 4)
+        left = (self.cols - span - room) // 2
+        x = left + span
+        for i, row in enumerate(wing):
+            self.put(top + i, left, row, self.accent)
+            self.put(top + i, x - 3, '│', self.muted)
+
+        if self.form:
+            label, note = 'Getting started', self.form[2]
+        elif self.tour:
+            label, note = 'Try an edit', 'Ask to change the greeting.\nScripted replies · no network'
+        else:
+            label = 'Before you start'
+            note = 'Use a disposable project. The model may see files, notes and test results.'
+        if wing is WING:
+            if room >= 44:
+                for i, (first, last) in enumerate(WORDMARK):
+                    self.put(top + 1 + i, x, first, self.normal | curses.A_BOLD)
+                    self.put(top + 1 + i, x + 19, last, self.accent | curses.A_BOLD)
+            else:
+                self.put(top + 2, x, 'OpenRattle', self.accent | curses.A_BOLD)
+            self.put(top + 5, x, 'A coding agent for your terminal', self.normal | curses.A_BOLD)
+            self.put(top + 6, x, 'Review edits and approve test runs.')
+            self.put(top + 7, x, 'Replay tool decisions offline.')
+            self.put(top + 9, x, label, self.info | curses.A_BOLD)
+            y = top + 10
+        else:
+            self.put(top, x, 'OpenRattle · coding agent', self.accent | curses.A_BOLD)
+            y = top + (1 if wing is TINY_WING else 2)
+        for line in note.splitlines():
+            for part in textwrap.wrap(line, room):
+                self.put(y, x, part, self.muted)
+                y += 1
+        if self.session and not self.form and wing is not TINY_WING:
+            self.put(top + len(wing) - 2, x, '✓ Local checks passed  ·  /check', self.add)
+        return top + len(wing) + 1 + choices
 
     def draw(self, value='', cursor=0, review='', busy=False, choices=()):
         self.page = 0
@@ -496,10 +557,7 @@ class Screen:
         hints = list(wrap(review, size - 4)) if review else []
         options = choices[:min(5, self.rows - len(prompt) - 7)]
         height = len(prompt) + 3 + len(hints)
-        box = self.rows - height - 2
-        if home:
-            box = min(box, max(2 + len(options), self.rows // 2 - 1))
-            self.home(box - len(options), box + height + 1)
+        box = self.home(height, len(options)) if home else self.rows - height - 2
         lines = [] if home else self.transcript(review, size - 2)
         if self.preview:
             preview = [[('  ' + s, self.info)] for s in wrap(self.preview, edge - 8)]
