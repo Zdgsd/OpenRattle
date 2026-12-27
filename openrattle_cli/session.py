@@ -12,6 +12,10 @@ from .state import MAX_BATCH
 from .workspace import Declined, Refused
 
 
+class UnknownEdit(Exception):
+    """An I/O error cannot tell the session whether the write took effect."""
+
+
 def count(n, noun):
     return f"{n} {noun}{'' if n == 1 else 's'}"
 
@@ -98,7 +102,9 @@ class Session:
         except Refused as exc:
             self.tell(f"{name}: {exc}")
             return str(exc), None
-        except OSError:
+        except OSError as exc:
+            if name == "edit":
+                raise UnknownEdit from exc
             self.tell(f"{name}: file or isolation operation failed.")
             return "Operation failed. Check the visible path and tool availability.", None
 
@@ -119,20 +125,29 @@ class Session:
                 outcome = "unavailable"
                 self.decision = ("Blocked", "Bubblewrap and util-linux required for Python changes")
                 return "Blocked"
-            outcome = self._turn(prompt)
-            if outcome == "answered" and (python_change or self.edits):
+            result = self._turn(prompt)
+            if result == "answered" and (python_change or self.evidence.reviewed):
                 self.decision = self.evidence.assess(self.workspace)
                 if self.decision[0] == "CandidateReady":
                     self.state.learn("edit-test", self.tell)
             elif python_change:
-                self.decision = ("Blocked", outcome)
+                self.decision = ("Blocked", result)
+            outcome = result
             if python_change and self.decision:
                 return self.decision[0]
+            return outcome
+        except UnknownEdit:
+            self.clear()
+            outcome = "paused"
+            self.tell("Edit outcome unknown. Stopped the batch. Inspect the files before retrying.")
+            if python_change:
+                self.decision = ("Blocked", "edit outcome unknown")
+                return "Blocked"
             return outcome
         finally:
             if outcome == "interrupted":
                 self.complete_usage = False
-                if python_change or self.edits:
+                if python_change or self.evidence.reviewed:
                     self.decision = ("Blocked", outcome)
             usage = f"{self.tokens:,} tokens" if self.complete_usage and self.requests else "tokens unknown"
             if self.complete_usage and self.complete_output and self.provider_seconds > 0:
