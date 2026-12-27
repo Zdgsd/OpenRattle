@@ -53,14 +53,16 @@ class Repair:
         fresh = receipt.snapshot not in self.seen
         room = remaining is None or remaining > 2  # Edit, test and room to request a final answer.
         fixed = self.target not in names
-        lost = self.best and not fixed
+        lost = bool(self.best) and not fixed
         if fixed and (self.best_failures is None or len(names) < self.best_failures):
             self.best_failures = len(names)
             diff = "\n".join(change.preview() for change in work.net())
             self.best = f"Best partial diff · {receipt.snapshot} · still failing: {', '.join(names)}\n{diff}"
         if not work.policy.may_repair(repairs, fresh, room):
             reason = "repeated snapshot" if not fresh else "insufficient budget" if not room else "two repairs attempted"
-            raise StopRepair(f"Stopped: {reason}. Still failing: {', '.join(names)}.")
+            # Stop reasons enter the journal; keep test output in the session.
+            work.tell(f"Still failing: {', '.join(names)}.")
+            raise StopRepair(f"Stopped: {reason}.")
         self.seen.add(receipt.snapshot)
         state = "lost the earlier fix for" if lost else "preserve the fix for" if fixed else "still failing:"
         budget = "uncapped" if remaining is None else f"{remaining} tool attempts left"
