@@ -15,11 +15,14 @@ All notable changes to OpenRattle are documented here. The format follows [Keep 
 - The provider HTTP boundary, session runtime and terminal REPL.
 - A Linux process-spawn prototype used by the runtime, with the FFI boundary still unproved.
 - Initial AnTT files for message, spawn and tool-loop declarations.
+- [Private Python staging, separate review and rollback](docs/WORKSPACE.md#stage-and-review-python-changes), plus [bounded repair and restart](docs/WORKSPACE.md#repair-a-failing-python-test) with fresh approvals.
+- Optional line ranges, filename globs, Python name search and [verification budget reservation](docs/WORKSPACE.md#reserving-time-to-verify).
 - Workspace `/map`, `/plan` and `/stage-plan` commands for bounded Python inspection and staged edit scope.
 - Opt-in `--compact-context` and `--parallel-reads`, with [Qwen4 35B measurements](benchmark/README.md#m42-and-m43-context) for context and [offline fixtures](benchmark/README.md#m5-bounded-histories) for concurrency. Rebuild the native gate with the CLI.
 
 ### Changed
 
+- The Linux preview instructions pin `01ea63a`, which includes the [M0–M5 workspace changes](docs/DEVELOPMENT-PLAN.md#milestones). The [production release gate](docs/DEVELOPMENT-PLAN.md#production-release-gate) remains open.
 - Plain and one-shot workspace approvals now require exactly `yes`, matching the full-screen prompt. Surrounding spaces decline the request.
 - The full-screen partial restore review displays the proposed replacement and requires reaching the last page before approval.
 - Renamed rattle-agent to OpenRattle, including the repository, module, package and OPENRATTLE environment-variable prefix.

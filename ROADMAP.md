@@ -1,8 +1,8 @@
 # OpenRattle roadmap
 
-Follow the [OpenRattle 2.0 development plan](docs/DEVELOPMENT-PLAN.md) for the order of work, starting with isolated evaluation (M0). The phases below track subsystem status, dependencies and acceptance criteria.
+The [M0–M5 research milestones](docs/DEVELOPMENT-PLAN.md#milestones) met their fixture criteria. See the [live results](benchmark/README.md#workspace-results) and [offline verification record](docs/RESEARCH.md#m5-verification-record). The phases below track the broader work by subsystem.
 
-The [production target](docs/DEVELOPMENT-PLAN.md#production-target-opencode-workflows) is workflow parity with a pinned OpenCode V2 release. Release requires reproducible real-repository results, recovery, reviewed permissions, provider interoperability and clean upgrade/rollback tests.
+The [production target](docs/DEVELOPMENT-PLAN.md#production-target-opencode-workflows) is workflow parity with a pinned OpenCode V2 release. All three [release requirements](docs/DEVELOPMENT-PLAN.md#production-release-gate) remain open: comparisons on held-out repositories, signed packages tested through installation and upgrade, and independent security review.
 
 ## Product direction
 

@@ -1,6 +1,22 @@
 # OpenRattle benchmarks: workspace calibration and the frozen REPL pilot
 
-[M0: Qwen4 35B workspace results](m0-qwen4-35b/) · [M1: offline Rattle and Blood comparison](conformance/) · [M2: staged review](../docs/RESEARCH.md#staged-python-review) · [M3: repair comparison](REPAIR.md) · [M4: repository search](#m4-repository-search) · [M4.2–3: context](#m42-and-m43-context) · [M5: histories](#m5-bounded-histories)
+## Workspace results
+
+The seven closed Qwen4 35B series retain **138 live trials**, including failed and unfinished turns. Each series has its own tasks, grading rules and source revision. Compare arms within a series. The [model and draft digests](qwen4-35b.json) identify the weights; `qwythos-35b` was the server alias.
+
+| Series | Trials | Observed outcome |
+|---|---:|---|
+| [M0 · Baseline](m0-qwen4-35b/) | 18 | All three arms passed 6/6. Compact Ponytail used 20.88% more tokens per pass than stock. |
+| [M3 · Repair](REPAIR.md#observed-results) | 12 | Ordinary feedback recovered 6/6, targeted feedback 4/6. Two targeted turns ended without acceptance. |
+| [M3.1 · Confirmation](REPAIR.md#m31-results) | 12 | Both arms recovered 6/6. Two targeted runs completed separately approved repeat tests. |
+| [M4 · Search](m4-qwen4-35b/) | 36 | Python name lookup reached 6/6. All three arms accepted 4/6 changes, with different failures. |
+| [M4.1 · Verification budget](m4-1-qwen4-35b/) | 12 | Both arms accepted 5/6. Reservation gained one completion and lost another. |
+| [M4.2 · One-file context](m4-2-qwen4-35b/) | 24 | Cold savings were 39.19%. Zero stock passes on one returning task left the returning interval undefined. |
+| [M4.3 · Planned two-file context](m4-3-qwen4-35b/) | 24 | Both arms accepted all changes. Compact context saved 50.50% of tokens per acceptance cold and 50.04% returning. |
+
+The [M1 native comparison](conformance/), [M2 staged review](../docs/RESEARCH.md#staged-python-review) and [M5 history checks](#m5-bounded-histories) use offline fixtures. M5 found four consistent histories, rejected five invalid controls and left two interrupted writes inconclusive. The [verification record](../docs/RESEARCH.md#m5-verification-record) gives commands, tool versions and limits.
+
+## Frozen research REPL pilot
 
 The [run manifest](results/manifest.json) records `qwythos-35b` on `7b60807` at
 2026-12-23 16:12:59 UTC. This compared two modes of the research REPL. The

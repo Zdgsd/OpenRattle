@@ -9,7 +9,7 @@
 <p align="center">Review each edit. Keep project habits. Replay past decisions before the next session.</p>
 
 <p align="center">
-  <a href="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml"><img src="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml/badge.svg?branch=main" alt="AnTT specifications CI"></a>
+  <a href="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml"><img src="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml/badge.svg?branch=main" alt="AnTT specifications CI on main"></a>
   <a href="https://github.com/Zdgsd/OpenRattle/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Zdgsd/OpenRattle" alt="Apache-2.0 license"></a>
 </p>
 
@@ -19,9 +19,15 @@
 
 ---
 
+**Linux research preview.** Use OpenRattle with human review on a trusted, disposable project. Keep secrets and production repositories out of the workspace. The model can receive visible files, test output and project notes. [Security limits](#security-boundary)
+
+The [M0–M5 milestones](docs/DEVELOPMENT-PLAN.md#milestones) passed within their stated fixtures. **All three [production release requirements](docs/DEVELOPMENT-PLAN.md#production-release-gate) remain open:** real-repository workflow comparisons, signed installation and upgrade tests, and independent security review.
+
+[Install the preview](#install-the-linux-preview) · [Workspace guide](docs/WORKSPACE.md) · [Benchmark results](benchmark/README.md#workspace-results) · [Verification record](docs/RESEARCH.md#m5-verification-record)
+
 ## Try the workspace agent
 
-**New installation:** [Install the Linux preview](#install-the-linux-preview). The workspace terminal is on [PR #15](https://github.com/Zdgsd/OpenRattle/pull/15). A default clone of `main` currently gives you the earlier research REPL.
+The commands below cover the [research branch](https://github.com/Zdgsd/OpenRattle/tree/research/first-divergence). The [Linux installation instructions](#install-the-linux-preview) pin a revision that includes staged Python changes, recovery and optional parallel reads. When updating an existing checkout, rebuild `//:gate` alongside the CLI.
 
 From an extracted Linux x86-64 bundle or a checkout built with `bazel build //:gate`:
 
@@ -43,28 +49,39 @@ For a real session, choose a **disposable project** outside the installation. Wi
 
 Type a request or press `/` to see commands. Use **Tab** to complete a command, **Ctrl-O** to add a line, **↑ / ↓** for history and **PgUp / PgDn** to scroll. Review each diff and test request before typing `yes`. Inspect `/changes`, reverse the latest edit with `/undo`, or check usage and elapsed time with `/status`. `--plain` keeps the line prompt; `--ask "your task"` runs one request. [Terminal and provider guide](docs/WORKSPACE.md#full-screen-terminal).
 
-OpenRattle runs the agent loop and tools. Direct connections support non-streaming Chat Completions (including compatible NVIDIA NIM deployments), Responses and a subset of Anthropic Messages. The optional Astra connection uses OpenCode for stateless text generation. **Your model can read visible files, test output and project notes.**
+OpenRattle runs the agent loop and tools. Direct connections support non-streaming Chat Completions (including compatible NVIDIA NIM deployments), Responses and a subset of Anthropic Messages. The optional Astra connection uses OpenCode for stateless text generation.
 
 Interactive turns have **no total tool count cap by default**. Use `--budget 24` to set a limit, or Ctrl-C to interrupt. One-shot requests and pipes default to 24. Approval, per-batch checks and stall detection still apply. Inference can incur charges.
 
-**From a fresh build of this branch:** `/python-change TASK` or `--python-change "TASK"` requires a reviewed Python edit and current local test results for `CandidateReady`. [How to read the decision](docs/WORKSPACE.md#python-change-checks). Project tests are untrusted and approval stays with the developer. Rebuild `//:gate` alongside the CLI. The older pinned installer below predates this command.
+### Choose a workflow
 
-To keep edits off the project until review, use **`/stage-python TASK`**. Inspect `/candidate` even after a restart, then run `/review-python /absolute/path/to/checks.json` with your own checks. A separate approval applies the combined diff. [Example, limits and rollback](docs/WORKSPACE.md#stage-and-review-python-changes).
+| Goal | Start here | What happens |
+|---|---|---|
+| [Inspect Python code](docs/WORKSPACE.md#map-and-plan-python-changes) | `/map` or `/map NAME` | See local imports, definitions or scopes referencing a name without importing project code. |
+| [Edit the working copy](docs/WORKSPACE.md#python-change-checks) | `/python-change TASK` | Each approved edit changes the project immediately. `CandidateReady` requires a reviewed change and current local test evidence. |
+| [Stage privately](docs/WORKSPACE.md#stage-and-review-python-changes) | `/stage-python TASK` | Inspect `/candidate` even after a restart. Run `/review-python /absolute/path/to/checks.json` with your own checks, then separately approve the combined diff. |
+| [Limit a change to selected files](docs/WORKSPACE.md#map-and-plan-python-changes) | `/plan label.py core.py` then `/stage-plan TASK` | The checklist suggests an import order. The agent can edit only the selected paths in the private candidate. |
+| [Repair a failing test](docs/WORKSPACE.md#repair-a-failing-python-test) | `/repair-python TASK` | Reproduce one failing `unittest` alongside at least one pass, then stage a fix and allow up to two repairs. `/retry-repair TASK` can reopen a saved partial fix for fresh review. |
+| [Recover after interruption](docs/WORKSPACE.md#execution-journal-and-recovery) | `/journal` then `/recover` | Inspect and acknowledge an unknown operation before continuing. Recovery never repeats the operation. |
 
-For a project with one failing `unittest` and at least one pass, try **`/repair-python TASK`**. It reproduces the failure before inference, then allows a staged fix and up to two repairs within the same tool budget. After a restart, inspect `/candidate` and use **`/retry-repair TASK`** to review a saved partial fix and start a fresh request. [Repair workflow](docs/WORKSPACE.md#repair-a-failing-python-test).
+Python checks need Bubblewrap, util-linux and user namespaces. Review each edit and test request in a terminal. Only typing exactly `yes` approves it. Project tests can misreport success. [What the decisions mean](docs/WORKSPACE.md#python-change-checks)
 
-On a fresh build, try `--repo-search files` for recursive filename globs or `--repo-search python` to add Python definition and reference lookup. Combine either with `--read-pages` to inspect specific lines. A full read is still required before editing an existing file. [Search examples and limits](docs/WORKSPACE.md#finding-files-and-python-names) · [Scripted input counts](benchmark/README.md#m4-scripted-range-read-control).
+### Optional controls
 
-For a finite Python request, `--budget 12 --reserve-verification` [keeps room for a test and a final answer](docs/WORKSPACE.md#reserving-time-to-verify). It can stop a request early. Rebuild `//:gate` with the CLI for this branch.
+- [`--repo-search files` or `--repo-search python`](docs/WORKSPACE.md#finding-files-and-python-names) adds filename globs or Python name lookup. [`--read-pages`](docs/WORKSPACE.md#reading-by-line) enables line ranges. Editing an existing file still requires a full read.
+- [`--budget 12 --reserve-verification`](docs/WORKSPACE.md#reserving-time-to-verify) keeps room for testing and an answer on finite Python requests. It can stop work early.
+- [`--compact-context`](docs/WORKSPACE.md#compact-context) shortens repeated and pre-edit tool output and can remind the model to report a passing test.
+- [`--parallel-reads`](docs/WORKSPACE.md#parallel-reads) collects two to four independent full-file reads and rechecks them before delivery. Writes and tests stay serial.
 
-For a [two-file change](docs/WORKSPACE.md#map-and-plan-python-changes), use `/map`, then `/plan label.py core.py` and `/stage-plan TASK`. The checklist suggests an import order and limits staged edits to the selected files. [`--compact-context`](docs/WORKSPACE.md#compact-context) can shorten repeated and pre-edit tool output. [`--parallel-reads`](docs/WORKSPACE.md#parallel-reads) can collect two to four independent full-file reads together. Both flags are off by default. Approvals require exactly `yes` in a terminal.
+### Inspect a session
 
 - `/tools` lists the workspace tools. `/status` reports output tokens per second of provider time when usage is available.
-- On this branch, `/journal` shows the latest request and its recorded decisions. After an interrupted operation, [inspect the files and use `/recover`](docs/WORKSPACE.md#execution-journal-and-recovery) before continuing.
 - `/memory` lists project notes. `/forget 2` removes one after confirmation and clears the chat.
 - `/skills` includes 11 bundled ECC prompt adaptations. Try `/use ecc/verification-loop Check my change`. `/ponytail on` enables compact coding guidance for the session. [Input-cost control](benchmark/README.md#ponytail-input-cost) · [Upstream credits](notices/skills.txt).
 
-**[Qwen4 35B workspace baseline](benchmark/m0-qwen4-35b/):** stock, compact Ponytail and full Ponytail each passed 6/6 attempts on three small Python tasks. Compact used 20.88% more tokens per pass than stock. Ponytail stays opt-in. Broader coding quality remains unmeasured.
+### Workspace measurements
+
+**[Qwen4 35B workspace baseline](benchmark/m0-qwen4-35b/):** stock, compact Ponytail and full Ponytail each passed 6/6 attempts on three small Python tasks. Compact Ponytail used 20.88% more tokens per pass than stock. Ponytail stays opt-in. Broader coding quality remains unmeasured.
 
 **[Qwen4 35B planned changes](benchmark/m4-3-qwen4-35b/):** on three two-file fixtures, each arm accepted 6/6 cold and 6/6 returning. Compact context used 50.50% and 50.04% fewer tokens per accepted change respectively. Both arms used the same plan. The [earlier one-file comparison](benchmark/m4-2-qwen4-35b/) missed its margin. These trials predate parallel reads.
 
@@ -137,7 +154,7 @@ The model can still propose bad code, misunderstand a task, or return malformed 
 | Selected Rattle contracts | Discharged for the message and tool-loop modules in the proof-enabled library target. |
 | AnTT specifications | 17 admitted declarations, 0 rejected, 0 holes across three spec files. The offline replay model is checked separately. |
 | Clean-checkout CI | Fetches pinned Rattle source, builds the checker, runs specs and a negative control, and uploads evidence. |
-| Workspace agent | Full-screen or plain terminal, bounded search and reads, reviewed single-file edits, session undo, optional isolated Python tests, local project memory and automatic decision replay. |
+| Workspace agent | Full-screen, plain and one-shot requests. Reviewed edits, private multi-file Python staging, isolated tests, repair, rollback and local decision replay. |
 | Provider, session, process runner | Prototype boundaries; excluded from the library proof set. |
 | Whole package, terminal, gate driver and research REPL | Unproved. |
 
@@ -145,7 +162,7 @@ An AnTT declaration being admitted is not the same as proving the implementation
 
 ## Install the Linux preview
 
-This installs the workspace CLI, TUI and bundled prompts for your user. It pins the [reviewable source revision](https://github.com/Zdgsd/OpenRattle/tree/5ede95907eb54f182f24a4a0ad7bffab4beea5a3) and uses the **unsigned community Rattle preview compiler**. Only proceed if you trust [that distribution](https://github.com/rattle-foundation/rattle/releases/tag/v0.1.0-preview.2). The checksum checks the download against the tested archive. To build the compiler yourself, see [Build from source](#build-from-source).
+This installs the workspace CLI, TUI and bundled prompts for your user. It pins [source revision `01ea63a`](https://github.com/Zdgsd/OpenRattle/tree/01ea63aa490c8cad414612355d7f107a8c6e57c4) and uses the **unsigned community Rattle preview compiler**. Only proceed if you trust [that distribution](https://github.com/rattle-foundation/rattle/releases/tag/v0.1.0-preview.2). The checksum checks the download against the tested archive. To build the compiler yourself, see [Build from source](#build-from-source).
 
 Requirements: Linux x86-64 with AVX2, Bash, Python 3.10+ with `curses`, Git, curl, GNU tar with xz, `sha256sum`, build tools and Bazelisk available as `bazel` (or Bazel 9.3.1). The build needs network access. No API key or root access is needed to install or run the demo. The optional test tool also needs [Bubblewrap, util-linux and user namespaces](docs/WORKSPACE.md#execution-limits).
 
@@ -157,7 +174,7 @@ Requirements: Linux x86-64 with AVX2, Bash, Python 3.10+ with `curses`, Git, cur
   cd "$HOME/.local/opt/openrattle-preview"
   git clone --no-checkout https://github.com/Zdgsd/OpenRattle.git src
   cd src
-  git checkout --detach 5ede95907eb54f182f24a4a0ad7bffab4beea5a3
+  git checkout --detach 01ea63aa490c8cad414612355d7f107a8c6e57c4
   RATTLE_DEST="$PWD/../deps" bash tools/setup-rattle-source.sh
   curl -q -fsSL --proto '=https' --proto-redir '=https' \
     https://github.com/rattle-foundation/rattle/releases/download/v0.1.0-preview.2/rattle-x86_64-linux.tar.xz \
@@ -186,7 +203,7 @@ To build the compiler from source, start in a new empty parent directory. The se
 ~~~sh
 git clone --no-checkout https://github.com/Zdgsd/OpenRattle.git
 cd OpenRattle
-git checkout --detach 5ede95907eb54f182f24a4a0ad7bffab4beea5a3
+git checkout --detach 01ea63aa490c8cad414612355d7f107a8c6e57c4
 RATTLE_DEST="$PWD/../deps" bash tools/setup-rattle-source.sh
 (cd ../rattle-src/antt && rustup target add x86_64-unknown-linux-musl)
 (cd ../rattle-src/rattle && ./bootstrap.sh)

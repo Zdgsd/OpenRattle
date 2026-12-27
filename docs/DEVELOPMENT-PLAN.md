@@ -1,10 +1,10 @@
 # OpenRattle 2.0 development plan
 
-**Adopted December 26, 2026. Start with M0: isolated evaluation.**
+**Research preview · December 27, 2026.** The [M0–M5 milestones](#milestones) met their fixture criteria. All three [production release requirements](#production-release-gate) remain open.
 
 OpenRattle should solve repository tasks, preserve working behavior through repairs, and show exactly what supports each completion claim. The model proposes changes. Rattle controls execution. Independent checks determine which requirements the resulting patch satisfies. The developer retains approval authority.
 
-Follow **M0 → M1 → M2 → M3 → M4 → M5** for 2.0 development. The [roadmap](../ROADMAP.md) tracks implementation status by subsystem. The checkboxes below record milestone acceptance. Check one only when a reviewer can follow a link to the supporting evidence.
+The [roadmap](../ROADMAP.md) tracks implementation status by subsystem. The [benchmark index](../benchmark/README.md#workspace-results) separates live comparisons from offline controls. Each checked milestone links to its evidence and scope.
 
 ## Production target: OpenCode workflows
 
