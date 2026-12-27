@@ -101,7 +101,9 @@ class Session:
             step = ("For an existing .py file, read with path only if needed, then edit and test." if remaining == 4
                     else "Only edit if ready, then test. Otherwise explain the blocker.")
         elif phase == "test":
-            step = "Request test now, then report the result."
+            step = "Request test alone, then report the result."
+        elif remaining == 2:
+            step = "Report the test result now. At most one tool call still fits; no edits or batches."
         else:
             step = "Report the test result. A new edit requires another test."
         return f"{count(remaining, 'tool attempt')} left. Keep one unused for the final answer. {step}"
