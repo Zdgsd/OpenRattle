@@ -193,7 +193,7 @@ class TerminalTests(unittest.TestCase):
         keys = [KeyboardInterrupt] if interrupted else list('\n'.join(answers) + '\n')
         win = Window([*task, '\n', *keys, *'/quit\n'])
         lines = [KeyboardInterrupt] if interrupted else answers
-        lines = [task, *lines, '/quit', '/quit'] if interactive else [*lines, EOFError]
+        lines = [task, *lines, '/quit'] if interactive else lines
         report = '.\n' + '-' * 70 + '\nRan 1 test in 0.001s\n\nOK\n'
         with tempfile.TemporaryDirectory() as state, patch.dict(os.environ, XDG_STATE_HOME=state, TERM='xterm'), \
                 patch('sys.stdin.isatty', return_value=client != 'pipe'), patch('sys.stdout.isatty', return_value=True), \

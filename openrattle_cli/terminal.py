@@ -52,7 +52,7 @@ def confirm(question):
         tell("Approval requires an interactive terminal. Declined.")
         return False
     try:
-        return input(f"\n{question} Type yes to approve [no] › ").strip() == "yes"
+        return input(f"\n{question} Type yes to approve [no] › ") == "yes"
     except EOFError:
         return False
 
