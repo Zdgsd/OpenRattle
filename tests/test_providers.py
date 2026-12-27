@@ -88,6 +88,17 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual((path, auth, body["model"]), ("/v1/chat/completions", "Bearer example", "vendor/model"))
         self.assertNotIn("x-api-key", self.headers[0])
 
+    @unittest.skipUnless(GATE.is_file(), "build //:gate for the end-to-end session")
+    def test_local_model_defaults_to_qwen4_and_respects_explicit_choices(self):
+        env = {"PATH": "/usr/bin:/bin", "XDG_STATE_HOME": str(self.folder), "OPENRATTLE_URL": self.url}
+        for settings, flags, expected in [({}, [], "qwen4-35b"), ({"OPENRATTLE_MODEL": "custom"}, [], "custom"),
+                                           ({"OPENRATTLE_MODEL": "custom"}, ["--model", "chosen"], "chosen")]:
+            self.replies.append(provider.envelope("done", []))
+            result = subprocess.run([ROOT / "openrattle", "--ask", "hello", *flags], env=env | settings,
+                                    cwd=self.work, text=True, capture_output=True, timeout=12)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.sent[-1][2]["model"], expected)
+
     def test_incomplete_messages_usage_does_not_count_as_zero(self):
         final = {"type": "message", "role": "assistant", "stop_reason": "end_turn",
                  "content": [{"type": "text", "text": "done"}]}

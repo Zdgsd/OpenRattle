@@ -20,14 +20,14 @@ class ModelTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        env = patch.dict(os.environ, OPENRATTLE_MODEL="qwythos-35b", OPENRATTLE_KEY="")
+        env = patch.dict(os.environ, OPENRATTLE_MODEL="qwen4-35b", OPENRATTLE_KEY="")
         env.start()
         self.addCleanup(env.stop)
-        self.weights = Path(temp.name) / "qwythos-35b.gguf"
+        self.weights = Path(temp.name) / "qwen4-35b.gguf"
         self.weights.write_bytes(b"synthetic model fixture")
-        self.pin = {"model": "qwythos-35b", "revision": "a" * 40,
+        self.pin = {"model": "qwen4-35b", "revision": "a" * 40,
                     "sha256": hashlib.sha256(self.weights.read_bytes()).hexdigest()}
-        self.props = {"model_path": str(self.weights), "model_alias": "qwythos-35b",
+        self.props = {"model_path": str(self.weights), "model_alias": "qwen4-35b",
                       "chat_template": "fixture", "build_info": "fixture"}
 
     def test_matching_alias_and_filename_are_insufficient(self):
@@ -55,11 +55,11 @@ class ModelTests(unittest.TestCase):
     def test_server_drift_and_wrong_response_model_stop_the_series(self):
         with patch.object(bench, "check_model", return_value=self.props) as props, patch.object(bench, "post") as post:
             model = bench.LocalModel("http://localhost:8080", self.weights, self.pin)
-            reply = envelope("done", []) | {"model": "qwythos-35b"}
+            reply = envelope("done", []) | {"model": "qwen4-35b"}
             post.return_value = reply
             self.assertEqual(model([], 42), reply)
             payload = post.call_args.args[-1]
-            self.assertEqual((payload["model"], payload["seed"]), ("qwythos-35b", 42))
+            self.assertEqual((payload["model"], payload["seed"]), ("qwen4-35b", 42))
             post.return_value = reply | {"model": "other"}
             with self.assertRaisesRegex(RuntimeError, "response model"):
                 model([], 42)
@@ -70,9 +70,43 @@ class ModelTests(unittest.TestCase):
 
     def test_alternate_model_never_contacts_server(self):
         with patch.dict(os.environ, OPENRATTLE_MODEL="other"), patch.object(bench, "check_model") as server:
-            with self.assertRaisesRegex(ValueError, "qwythos"):
+            with self.assertRaisesRegex(ValueError, "qwen4"):
                 bench.LocalModel("http://localhost:8080", self.weights, self.pin)
             server.assert_not_called()
+
+    def test_container_alias_is_explicit_and_both_weights_are_pinned(self):
+        base, alias = "http://localhost:8080", "qwythos-35b"
+        draft = self.weights.with_name("draft.gguf")
+        draft.write_bytes(b"fixture draft")
+        pin = self.pin | {"draft_sha256": bench.digest(draft.read_bytes())}
+        directory = Path("/models")
+        props = self.props | {"model_alias": alias, "model_path": str(directory / self.weights.name)}
+        with patch("http.client.HTTPConnection") as http, patch.object(bench, "post") as post:
+            response = http.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps(props).encode()
+            with self.assertRaisesRegex(ValueError, "alias"):
+                bench.LocalModel(base, self.weights, pin, draft=draft, server_dir=directory)
+            with self.assertRaisesRegex(ValueError, "path"):
+                bench.LocalModel(base, self.weights, pin, draft=draft, alias=alias, server_dir=Path("/other"))
+            with self.assertRaisesRegex(ValueError, "pin"):
+                bench.LocalModel(base, self.weights, pin, alias=alias, server_dir=directory)
+            with self.assertRaisesRegex(ValueError, "digest"):
+                bench.LocalModel(base, self.weights, pin | {"draft_sha256": "0" * 64},
+                                 draft=draft, alias=alias, server_dir=directory)
+            post.assert_not_called()
+            model = bench.LocalModel(base, self.weights, pin, draft=draft, alias=alias, server_dir=directory)
+            post.return_value = envelope("done", []) | {"model": alias}
+            model([], 42)
+            self.assertEqual(post.call_args.args[-1]["model"], "qwen4-35b")
+            self.assertEqual(model.record["model"], "qwen4-35b")
+            self.assertEqual(model.record["server_alias"], alias)
+            self.assertEqual(model.record["draft_sha256"], pin["draft_sha256"])
+            self.assertNotIn(str(draft.parent), json.dumps(model.record))
+            draft.write_bytes(b"changed")
+            with self.assertRaisesRegex(RuntimeError, "changed"):
+                model([], 42)
+            post.assert_called_once()
 
     def test_cli_refuses_incomplete_pin_and_digest_before_inference(self):
         folder = self.weights.parent
@@ -94,7 +128,8 @@ class AccountingTests(unittest.TestCase):
                 "prompt_tokens_details": {"cached_tokens": 4}}
         self.assertEqual(bench.usage(good), {"input": 9, "output": 1, "cached": 4})
         for observation in [None, {}, good | {"prompt_tokens": -1}, good | {"completion_tokens": True},
-                            good | {"total_tokens": 8}, good | {"prompt_tokens_details": {"cached_tokens": 10}}]:
+                            good | {"total_tokens": 8}, good | {"prompt_tokens_details": "invalid"},
+                            good | {"prompt_tokens_details": {"cached_tokens": 10}}]:
             self.assertIsNone(bench.usage(observation))
         rows = [{"arm": "stock", "passed": True, "tokens": 30},
                 {"arm": "stock", "passed": False, "tokens": 10},
@@ -107,6 +142,17 @@ class AccountingTests(unittest.TestCase):
         rows[1]["tokens"] = None
         self.assertIsNone(bench.summarize(rows)["stock"]["tokens_per_pass"])
         self.assertIsNone(bench.summarize(rows)["compact"]["savings_pct_vs_stock"])
+
+    def test_throughput_uses_total_provider_time_and_complete_counts(self):
+        rows = [{"arm": "stock", "passed": True, "tokens": 10, "seconds": 5, "provider_seconds": secs,
+                 "usage": [{"input": 6, "output": 4, "cached": None}]} for secs in (1, 3)]
+        metrics = bench.summarize(rows)["stock"]
+        self.assertEqual((metrics["input"], metrics["output"], metrics["output_tok_s"]), (12, 8, 2))
+        self.assertIsNone(metrics["cached"])
+        self.assertEqual(metrics["median_seconds"], 5)
+        rows[1]["tokens"] = None
+        rows[1]["usage"] = [None]
+        self.assertIsNone(bench.summarize(rows)["stock"]["output_tok_s"])
 
     def test_missing_sandbox_blocks_before_model_or_output(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(runner, "BWRAP", Path(tmp) / "absent"):
@@ -207,11 +253,13 @@ class GradingTests(unittest.TestCase):
             self.assertNotEqual(bench.probe(task, 'print("OK")\n'), "pass")
         alternative = "def solve(x, low, high):\n    return max(low, min(x, high))\n"
         self.assertEqual(bench.probe(bench.TASKS[0], alternative), "pass")
+        wrong_type = "def solve(values, size):\n    return [tuple(values[i:i+size]) for i in range(0, len(values), size)]\n"
+        self.assertNotEqual(bench.probe(bench.TASKS[2], wrong_type), "pass")
 
     def test_three_arm_accounting_with_a_local_stub_and_a_partial_response(self):
         # All messages are scripted; exercise live accounting without contacting any server.
         model = Mock()
-        model.record = {"model": "qwythos-35b", "revision": "a" * 40, "sha256": "b" * 64}
+        model.record = {"model": "qwen4-35b", "revision": "a" * 40, "sha256": "b" * 64}
         task = bench.TASKS[0]
         script = None
 
@@ -230,11 +278,20 @@ class GradingTests(unittest.TestCase):
             out = Path(tmp) / "series"
             result = bench.run(out, model, Path("fixture"))
             self.assertEqual(result["stock"]["tokens_per_pass"], 40)
+            self.assertEqual(result["stock"]["output"], 16 * bench.REPS)
             self.assertEqual(result["compact"]["savings_pct_vs_stock"], 0)
             self.assertEqual(result["full"]["timeouts"], bench.REPS)
             self.assertIsNone(result["full"]["savings_pct_vs_stock"])
             self.assertEqual(result, bench.regrade(out))
             model.check.assert_called_once()
+            manifest = json.loads((out / "manifest.json").read_text())
+            manifest["model"]["model"] = "other"
+            (out / "manifest.json").write_text(json.dumps(manifest))
+            summary = json.loads((out / "summary.json").read_text())
+            summary["manifest_sha256"] = bench.digest((out / "manifest.json").read_bytes())
+            (out / "summary.json").write_text(json.dumps(summary))
+            with self.assertRaisesRegex(ValueError, "model"):
+                bench.regrade(out)
 
     def test_scripted_cli_fails_if_the_grading_control_is_broken(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(bench, "probe", return_value="pass"), \
@@ -252,7 +309,7 @@ class GradingTests(unittest.TestCase):
             self.assertEqual(result, bench.regrade(out))
             manifest = json.loads((out / "manifest.json").read_text())
             self.assertEqual(manifest["mode"], "scripted")
-            self.assertNotIn("qwythos", json.dumps(manifest))
+            self.assertIsNone(manifest["model"])
             self.assertEqual(set(result), {"stock", "compact"})
             for arm in result.values():
                 self.assertEqual(arm["passed"], len(bench.TASKS) * bench.REPS)
