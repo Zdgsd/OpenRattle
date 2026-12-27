@@ -39,6 +39,15 @@ fn change_evidence_needs_current_success_and_tests() {
 }
 
 #[test]
+fn promotion_requires_local_and_independent_checks_and_review() {
+    assert!(tool_loop::may_promote(true, true, true, true));
+    assert!(!tool_loop::may_promote(false, true, true, true));
+    assert!(!tool_loop::may_promote(true, false, true, true));
+    assert!(!tool_loop::may_promote(true, true, false, true));
+    assert!(!tool_loop::may_promote(true, true, true, false));
+}
+
+#[test]
 fn execution_requires_the_right_phase_identity_and_start_window() {
     assert!(tool_loop::may_advance(1, 1, true, true));
     assert!(!tool_loop::may_advance(1, 1, true, false));

@@ -1,7 +1,9 @@
 """Python staging must leave real project files and the ordinary undo stack alone."""
 import io
+import itertools
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -65,6 +67,17 @@ class CandidateTests(unittest.TestCase):
         self.assertIn("CandidateReady", session.status())
         self.unchanged()
         return session
+
+    def test_native_promotion_requires_all_four_inputs_and_exact_arity(self):
+        rows = list(itertools.product((0, 1), repeat=4))
+        lines = "".join("promote " + " ".join(map(str, row)) + "\n" for row in rows)
+        result = subprocess.run([GATE], input=lines, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["allow" if all(row) else "deny" for row in rows])
+        for fields in ("1 1 1", "1 1 1 1 1", "1 0 1 x", "2 1 1 1"):
+            result = subprocess.run([GATE], input=f"promote {fields}\n", capture_output=True, text=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("allow", result.stdout)
 
     def test_overlay_reads_search_listing_test_and_review_survive_restart(self):
         session = self.session(READ, EDIT, CREATE, READ, call("list", path="."),
