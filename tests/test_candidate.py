@@ -519,6 +519,7 @@ class CandidateTests(unittest.TestCase):
             self.assertIn(f"{n} tool attempt", prompt)
             self.assertIn(step, prompt)
         self.assertNotIn("attempts left", prompts[0])
+        self.assertIn("Request test alone", prompts[-2])
         self.assertIsNone(session.accepted)
         self.assertEqual(self.session().workspace.journal.check(), 1)
         self.unchanged()
@@ -579,6 +580,36 @@ class CandidateTests(unittest.TestCase):
                     self.review(session)
                 command(self.session(), "/discard-candidate")
         self.unchanged()
+
+    def test_reserve_explains_the_last_optional_call_and_stops_a_two_call_batch(self):
+        listing = function_call("l", "list", '{"path":"."}')
+        search = function_call("s", "search", '{"path":".","text":"value"}')
+        for batch, expected, attempts, requests in (([listing], "CandidateReady", 4, 5),
+                                                     ([listing, search], "Blocked", 5, 4)):
+            prompts = []
+            script = iter([READ, EDIT, TEST, envelope("", batch), ANSWER])
+
+            def respond(messages):
+                prompts.append(messages[0]["content"].splitlines()[-1])
+                return next(script)
+
+            session = self.session(budget=5, reserve_verification=True)
+            session.provider.side_effect = respond
+            with self.subTest(expected=expected), patch.object(runner, "sandbox", return_value=PASS):
+                self.assertEqual(session.stage("fix"), expected)
+                self.assertEqual((session.attempts, session.requests, session.edits, session.checks),
+                                 (attempts, requests, 1, 1))
+                self.assertIn("2 tool attempts left", prompts[3])
+                self.assertIn("At most one tool", prompts[3])
+                self.assertIn("no edits or batches", prompts[3])
+                calls = session.workspace.journal.requests[-1]["calls"]
+                self.assertEqual(calls[3]["events"], ["read-only"])
+                if expected == "Blocked":
+                    self.assertEqual(calls[4]["events"], ["refused"])
+                    self.assertIn("before search", session.status())
+                self.assertIsNone(session.accepted)
+            command(self.session(), "/discard-candidate")
+            self.unchanged()
 
     def test_reserve_leaves_chat_unlimited_and_default_python_requests_alone(self):
         for change, budget in ((True, None), (False, 4)):
