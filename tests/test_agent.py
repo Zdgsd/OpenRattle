@@ -381,6 +381,41 @@ class AgentTests(Fixture):
                 self.assertEqual(s.attempts, 2)
                 self.assertEqual([c["events"] for c in self.workspace.journal.requests[-1]["calls"]], [["refused"]] * 2)
 
+    def test_parallel_interrupt_during_delivery_requires_new_reads_even_without_terminal_cleanup(self):
+        (self.root / 'two.txt').write_text('second')
+        pair = response(call(key='a', path='source.txt'), call(key='b', path='two.txt'))
+        s = self.session([pair, response(call('edit', path='source.txt', old='Private', new='Other')), ANSWER])
+        s.parallel_reads = True
+        with patch.object(s, 'tell', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            s.turn('inspect')
+        self.assertEqual(self.workspace.journal.requests[-1]['end']['outcome'], 'interrupted')
+        self.workspace.confirm = Mock(return_value=True)
+        self.assertEqual(s.turn('retry'), 'answered')
+        self.workspace.confirm.assert_not_called()
+        self.assertFalse(self.workspace.seen)
+        self.assertEqual(self.path.read_text(), 'Private fixture\n')
+
+    def test_parallel_four_reads_require_all_results_and_five_remain_serial(self):
+        from openrattle_cli import parallel
+
+        calls = [call(key=str(i), path=f'{i}.txt') for i in range(5)]
+        for i in range(3):
+            (self.root / f'{i}.txt').write_text(str(i))
+        group = response(*calls[:4])
+        s = self.session([group, ANSWER, group, ANSWER, response(*calls), ANSWER], 6)
+        s.parallel_reads = True
+        with patch.object(parallel, 'ordered', wraps=parallel.ordered) as groups:
+            self.assertEqual(s.turn('missing fourth file'), 'answered')
+            self.assertEqual([c['events'] for c in self.workspace.journal.requests[-1]['calls']], [['refused']] * 4)
+            self.assertFalse(self.workspace.seen)
+            for i in (3, 4):
+                (self.root / f'{i}.txt').write_text(str(i))
+            for n in (4, 5):
+                self.assertEqual(s.turn('inspect'), 'answered')
+                self.assertEqual(s.attempts, n)
+                self.assertEqual([m['content'] for m in self.requests[-1][-n:]], list('01234'[:n]))
+            self.assertEqual(groups.call_count, 2)
+
     def test_parallel_ineligible_batches_keep_serial_cut_refusal_and_review(self):
         (self.root / "two.txt").write_text("second")
         one = call(key="a", path="source.txt")
