@@ -198,6 +198,7 @@ class RepairTests(unittest.TestCase):
         command(fresh, "/candidate")
         self.assertIn("max(x, 0)", self.log[-1])
         self.assertIn("/retry-repair", self.log[-1])
+        self.assertIn("min(5, x)", self.log[-1])
         tested = []
 
         def check(folder):
@@ -306,6 +307,26 @@ class RepairTests(unittest.TestCase):
         self.assertNotIn("CandidateReady", self.log[-1])
         self.assertEqual(self.file.read_text(), SOURCE)
         restored.provider.assert_not_called()
+        retry = self.session(confirm=Mock(return_value=False))
+        command(retry, RETRY)
+        self.assertIn("declined", retry.status())
+        retry.provider.assert_not_called()
+
+    def test_retest_decline_preserves_partial_without_carrying_any_test_credit(self):
+        self.lost_partial()
+        fresh = self.session(confirm=Mock(side_effect=[True, True, False]))
+        with patch.object(runner, "sandbox", return_value=failed("upper")) as run:
+            command(fresh, RETRY)
+        self.assertEqual(run.call_count, 1)
+        fresh.provider.assert_not_called()
+        self.assertIn("Blocked", fresh.status())
+        retry = self.session(READ, FIX, TEST, ANSWER)
+        with self.assertRaises(Refused):
+            command(retry, "/review-python /absent")
+        with patch.object(runner, "sandbox", side_effect=[failed("upper"), failed("lower"), PASS]):
+            command(retry, RETRY)
+        self.assertIn("CandidateReady", retry.status())
+        self.assertEqual(retry.checks, 3)
 
     def test_partial_with_changed_bytes_even_with_new_checksum_cannot_be_retried(self):
         path = self.lost_partial()
@@ -317,6 +338,40 @@ class RepairTests(unittest.TestCase):
         with self.assertRaises(Refused):
             command(self.session(confirm=confirm), RETRY)
         confirm.assert_not_called()
+
+    @unittest.skipUnless(os.environ.get("OPENRATTLE_TEST_BWRAP"), "set a trusted OPENRATTLE_TEST_BWRAP")
+    def test_real_best_of_two_partial_fixes_restores_all_paths_and_replays_promotion(self):
+        (self.root / "test_bounds.py").write_text(PUBLIC + "    def test_middle(self): self.assertEqual(bounds.clamp(2), 2)\n")
+        extra = call("edit", path="helper.py", old="", new="limit = 5\n")
+        wrong = edit("max(0, x)", "5")
+        improve = edit("return 5", "import helper; return min(helper.limit, x)")
+        lose = edit("min(helper.limit, x)", "max(x, 0)")
+        fix = edit("min(helper.limit, x)", "min(helper.limit, max(0, x))")
+        with patch.object(runner, "BWRAP", Path(os.environ["OPENRATTLE_TEST_BWRAP"])):
+            first = self.session(READ, wrong, TEST, extra, READ, improve, TEST, READ, lose, TEST)
+            self.repair(first)
+            self.assertIn("Blocked", first.status())
+            self.assertFalse((self.root / "helper.py").exists())
+            retry = self.session(READ, fix, TEST, ANSWER)
+            command(retry, RETRY)
+            self.assertIn("CandidateReady", retry.status())
+            self.assertFalse((self.root / "helper.py").exists())
+            plan = self.base / "checks.json"
+            plan.write_text(json.dumps({"schema": "openrattle/python-checks-v1", "task": TASK,
+                                       "paths": ["bounds.py", "helper.py"],
+                                       "cases": [{"module": "bounds", "function": "clamp", "args": [x], "expected": y}
+                                                 for x, y in [(-987, 0), (765, 5), (3, 3)]]}))
+            plan.chmod(0o600)
+            command(self.session(), f"/review-python {plan}")
+            self.assertEqual((self.root / "helper.py").read_text(), "limit = 5\n")
+            self.assertNotIn("-987", str(retry.provider.call_args_list))
+            restored = self.session()
+            self.assertEqual(restored.workspace.journal.check(), 2)
+            command(restored, "/journal")
+            self.assertIn("Accepted", self.log[-1])
+            command(restored, "/rollback-candidate")
+            self.assertEqual(self.file.read_text(), SOURCE)
+            self.assertFalse((self.root / "helper.py").exists())
 
     def test_smaller_green_suite_cannot_replace_the_original(self):
         smaller = (0, PASS[1].replace("..\n", ".\n").replace("2 tests", "1 test"))
