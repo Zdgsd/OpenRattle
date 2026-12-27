@@ -58,8 +58,9 @@ TASKS = (
          '("W", "F")', '("W",)', (("Ａ", 2), ("！", 2), ("a", 1), ("東", 2), ("\u0301", 0), ("·", 1))),
     Task("check_value", "openrattle_cli/review.py", 14,
          "Allow at most 12 levels of nested lists. Preserve the existing scalar type rules.",
-         "depth < 12", "depth <= 12", ((nested(13, 0), False), (nested(13, None), False), (nested(12, 0), True),
-                                        ([True, None, "x"], True), ([], True), (1.5, False), ({}, False))),
+         "depth < 12", "depth <= 12", tuple((json.dumps(x), y) for x, y in (
+             (nested(13, 0), False), (nested(13, None), False), (nested(12, 0), True),
+             ([True, None, "x"], True), ([], True), (1.5, False), ({}, False)))),
 )
 
 
@@ -78,6 +79,10 @@ def fixture(task):
         require(source.count(task.correct) == 1, "ambiguous mutation")
         files[task.path] = source.replace(task.correct, task.broken)
         files["api.py"] = f"from openrattle_cli.{Path(task.path).stem} import {task.name} as check\n"
+        if task.name == "check_value":
+            # The private review format itself rejects deeply nested lists, floats and objects.
+            files["api.py"] = ("import json\nfrom openrattle_cli.review import check_value\n\n"
+                               "def check(text):\n    return check_value(json.loads(text))\n")
         files["test_public.py"] = "import unittest, api\nclass Examples(unittest.TestCase):\n" + "".join(
             f"    def test_{i}(self): self.assertEqual(api.check({x!r}), {expected!r})\n"
             for i, (x, expected) in enumerate([task.cases[0], task.cases[2]]))
