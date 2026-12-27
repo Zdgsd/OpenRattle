@@ -29,7 +29,24 @@ import sys
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPL = os.path.join(REPO, "bazel-bin", "repl")
+
+
+def _find_repl():
+    """The REPL binary: a Bazel build if present, else $OPENRATTLE_REPL,
+    else the cargo-rattle target. Keeps the benchmark runnable with or
+    without Bazel (ROADMAP phase 1: reproducibility from a fresh checkout)."""
+    candidates = [
+        os.path.join(REPO, "bazel-bin", "repl"),
+        os.environ.get("OPENRATTLE_REPL", ""),
+        os.path.join(REPO, os.pardir, "openrattle-cargo", "target", "debug", "repl"),
+    ]
+    for path in candidates:
+        if path and os.path.exists(path):
+            return path
+    return os.path.join(REPO, "bazel-bin", "repl")
+
+
+REPL = _find_repl()
 
 
 def load_tasks(family):

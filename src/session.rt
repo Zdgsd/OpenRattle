@@ -30,8 +30,10 @@ use json::value::Value;
 use std::fs;
 use std::io::{self, Write};
 use std::string::String;
+use std::time::Instant;
 
 use crate::message::{Message, Part, Role};
+use crate::policy::{Approval, Capability, Decision, Needs, Policy};
 use crate::provider::{self, Settings};
 use crate::spawn;
 use crate::tool_loop::{Loop, Pending, Tool, Verdict};
@@ -46,6 +48,34 @@ pub fn default_tools() -> Vec<Tool> {
     tools.push(Tool { name: String::from("run"), program: String::from("sh") });
     tools.push(Tool { name: String::from("read"), program: String::from("cat") });
     tools
+}
+
+/// The policy the agent ships with: it registers the same two tools
+/// `default_tools` does, grants the capabilities they need, and holds a
+/// standing approval for `sh` — `arguments` `"*"` covers any script, so a
+/// solo REPL works without a human approving each call. Phase 6's TUI
+/// replaces the standing approval with per-call approvals. The environment
+/// allowlist is the trio every tool needs (`PATH`, `HOME`, `LANG`); a
+/// secret in the agent's environment stays there until `child_env` is
+/// wired into the child's environment.
+pub fn default_policy() -> Policy {
+    let mut registry: Vec<Needs> = Vec::new();
+    let mut run_needs: Vec<Capability> = Vec::new();
+    run_needs.push(Capability::Shell);
+    registry.push(Needs { name: String::from("run"), capabilities: run_needs });
+    let mut read_needs: Vec<Capability> = Vec::new();
+    read_needs.push(Capability::Read);
+    registry.push(Needs { name: String::from("read"), capabilities: read_needs });
+    let mut granted: Vec<Capability> = Vec::new();
+    granted.push(Capability::Shell);
+    granted.push(Capability::Read);
+    let mut approvals: Vec<Approval> = Vec::new();
+    approvals.push(Approval { command: String::from("sh"), arguments: String::from("*"), cwd: String::from("."), remaining: 1_000_000 });
+    let mut env: Vec<String> = Vec::new();
+    env.push(String::from("PATH"));
+    env.push(String::from("HOME"));
+    env.push(String::from("LANG"));
+    Policy::new(registry, granted, approvals, env, String::from("."))
 }
 
 /// How a user turn ended — its terminal state, made explicit so the caller
@@ -93,27 +123,39 @@ impl Control {
     }
 }
 
-/// The running agent: its settings, its tool loop, its conversation, and
-/// how its last turn ended. One `Runtime` is one session; the history grows
-/// until the session ends. `end` is `None` before the first turn. `control`
-/// picks the arm (see `Control`); `trace` collects the JSONL the benchmark
-/// harness reads (one line per tool call, usage and turn end), appended
-/// while the turn runs and written out by the caller.
+/// The running agent: its settings, its tool loop, its execution boundary
+/// (the policy), its conversation, and how its last turn ended. One
+/// `Runtime` is one session; the history grows until the session ends.
+/// `end` is `None` before the first turn. `control` picks the arm (see
+/// `Control`); `trace` collects the JSONL the benchmark harness reads (one
+/// line per tool call, usage and turn end), appended while the turn runs
+/// and written out by the caller.
 #[derive(Drop)]
 pub struct Runtime {
     pub settings: Settings,
     pub machine: Loop,
+    pub policy: Policy,
     pub history: Vec<Message>,
     pub end: Option<TurnEnd>,
     pub control: Control,
     pub trace: Vec<String>,
+    started: Instant,
 }
 
 impl Runtime {
     /// A new session over `tools`, with a budget of `budget` tool turns in
     /// total, an empty conversation, and `control` as its control plane.
+    /// The execution boundary is `default_policy()`'s: it registers the
+    /// shipped tools, grants their capabilities, and holds the standing
+    /// `sh` approval (see `default_policy`).
     pub fn new(settings: Settings, tools: Vec<Tool>, budget: usize, control: Control) -> Runtime {
-        Runtime { settings, machine: Loop::new(tools, budget), history: Vec::new(), end: None, control, trace: Vec::new() }
+        Runtime { settings, machine: Loop::new(tools, budget), policy: default_policy(), history: Vec::new(), end: None, control, trace: Vec::new(), started: Instant::now() }
+    }
+
+    /// Milliseconds since this Runtime was created. Stamped on every trace
+    /// event so the harness can split wall time into model, tool, and gate time.
+    fn now_ms(&self) -> usize {
+        self.started.elapsed().as_millis() as usize
     }
 
     /// One user turn, all the way to an answer: the prompt joins the
@@ -143,12 +185,12 @@ impl Runtime {
                 Ok(reply) => reply,
                 Err(error) => {
                     self.end = Some(TurnEnd::Failure);
-                    self.trace.push(trace_end("failure"));
+                    self.trace.push(trace_end("failure", self.now_ms()));
                     return Err(error);
                 }
             };
             let usage = provider::usage_of(&reply);
-            self.trace.push(trace_usage(round, usage));
+            self.trace.push(trace_usage(round, usage, self.now_ms()));
             let text = provider::content_of(&reply);
             let calls = provider::tool_call_parts(&reply);
 
@@ -177,7 +219,7 @@ impl Runtime {
 
             if calls.len() == 0 {
                 self.end = Some(TurnEnd::Answered);
-                self.trace.push(trace_end("answered"));
+                self.trace.push(trace_end("answered", self.now_ms()));
                 return Ok(last_text);
             }
 
@@ -214,7 +256,39 @@ impl Runtime {
                         };
                         match verdict {
                             Verdict::Run { id: call_id, program, arguments: script } => {
-                                self.trace.push(trace_call(round, &calls[index], "run", true));
+                                // Authorization: the policy decides whether
+                                // this call runs, apart from the registry.
+                                // A refusal is a result the model reads, not
+                                // an error: it names what was missing, and
+                                // the call completes with it.
+                                let decision = self.policy.authorize(&name, program.as_str(), script.as_str(), self.policy.workspace.as_str());
+                                match decision {
+                                    Decision::Allow => {}
+                                    _ => {
+                                        self.trace.push(trace_call(round, &calls[index], decision_verdict(&decision), false, self.now_ms()));
+                                        let mut result = String::new();
+                                        result.push_str("[result ");
+                                        result.push_str(&call_id);
+                                        result.push_str(" ");
+                                        result.push_str(&refusal_note(&decision, &name, program.as_str(), script.as_str()));
+                                        result.push_str("]");
+                                        self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
+                                        if !self.machine.complete(&call_id) {
+                                            let mut note = String::new();
+                                            note.push_str("[result ");
+                                            note.push_str(&call_id);
+                                            note.push_str(" internal: not pending]\n");
+                                            self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(note)] });
+                                        }
+                                        index += 1;
+                                        continue;
+                                    }
+                                }
+                                // An allowed high-impact call spends one use
+                                // of its approval before it runs.
+                                let cwd = self.policy.workspace.clone();
+                                self.policy.use_approval(program.as_str(), script.as_str(), cwd.as_str());
+                                self.trace.push(trace_call(round, &calls[index], "run", true, self.now_ms()));
                                 let outcome = self.run_tool(&call_id, program.as_str(), script.as_str());
                                 // The served call is recorded; its completion
                                 // happens at the end of the batch, so a
@@ -238,7 +312,7 @@ impl Runtime {
                                 }
                             }
                             Verdict::Unknown { id: call_id, name: tool_name } => {
-                                self.trace.push(trace_call(round, &calls[index], "unknown", false));
+                                self.trace.push(trace_call(round, &calls[index], "unknown", false, self.now_ms()));
                                 let mut result = String::new();
                                 result.push_str("[result ");
                                 result.push_str(&call_id);
@@ -248,17 +322,38 @@ impl Runtime {
                                 self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
                             }
                             Verdict::EmptyId => {
-                                self.trace.push(trace_call(round, &calls[index], "empty_id", false));
+                                self.trace.push(trace_call(round, &calls[index], "empty_id", false, self.now_ms()));
                                 let mut result = String::new();
                                 result.push_str("[result empty call id]");
                                 self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
                             }
                             Verdict::Duplicate { id: call_id } => {
-                                self.trace.push(trace_call(round, &calls[index], "duplicate", false));
+                                self.trace.push(trace_call(round, &calls[index], "duplicate", false, self.now_ms()));
                                 let mut result = String::new();
                                 result.push_str("[result ");
                                 result.push_str(&call_id);
                                 result.push_str(" repeated call]");
+                                self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
+                            }
+                            Verdict::Replay { id: _call_id, result } => {
+                                // B7 safe deduplication: the id was completed
+                                // with these exact arguments. The recorded
+                                // result is replayed instead of re-running,
+                                // so the model reads its answer, not a
+                                // refusal — this ends the duplicate-refusal
+                                // loop.
+                                self.trace.push(trace_call(round, &calls[index], "replay", false, self.now_ms()));
+                                self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
+                            }
+                            Verdict::Conflict { id: call_id } => {
+                                // The id was completed, but now arrives with
+                                // different arguments: the model reused an id
+                                // for a new call. A client error, not a re-run.
+                                self.trace.push(trace_call(round, &calls[index], "conflict", false, self.now_ms()));
+                                let mut result = String::new();
+                                result.push_str("[result ");
+                                result.push_str(&call_id);
+                                result.push_str(" client error: id reused with different arguments]");
                                 self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
                             }
                         }
@@ -280,7 +375,7 @@ impl Runtime {
                     }
                     if cut {
                         self.end = Some(TurnEnd::BudgetExhausted);
-                        self.trace.push(trace_end("budget_exhausted"));
+                        self.trace.push(trace_end("budget_exhausted", self.now_ms()));
                         return Ok(last_text);
                     }
                 }
@@ -299,9 +394,34 @@ impl Runtime {
                         let arguments = calls[index].arguments.clone();
                         match self.machine.dispatch(&id, &name, &arguments) {
                             Verdict::Run { id: call_id, program, arguments: script } => {
+                                // The policy gates this arm too: the execution
+                                // boundary is shared, the control plane is the
+                                // benchmark's one variable. A refusal is a
+                                // result the model reads, and the call
+                                // completes with it (the conventional arm
+                                // ignores `complete`'s boolean).
+                                let decision = self.policy.authorize(&name, program.as_str(), script.as_str(), self.policy.workspace.as_str());
+                                match decision {
+                                    Decision::Allow => {}
+                                    _ => {
+                                        self.trace.push(trace_call(round, &calls[index], decision_verdict(&decision), false, self.now_ms()));
+                                        let mut result = String::new();
+                                        result.push_str("[result ");
+                                        result.push_str(&call_id);
+                                        result.push_str(" ");
+                                        result.push_str(&refusal_note(&decision, &name, program.as_str(), script.as_str()));
+                                        result.push_str("]");
+                                        self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
+                                        let _done = self.machine.complete(&call_id);
+                                        index += 1;
+                                        continue;
+                                    }
+                                }
+                                let cwd = self.policy.workspace.clone();
+                                self.policy.use_approval(program.as_str(), script.as_str(), cwd.as_str());
                                 self.machine.spent += 1;
                                 self.machine.pending.push(Pending { id: call_id.clone() });
-                                self.trace.push(trace_call(round, &calls[index], "run", true));
+                                self.trace.push(trace_call(round, &calls[index], "run", true, self.now_ms()));
                                 let outcome = self.run_tool(&call_id, program.as_str(), script.as_str());
                                 match outcome {
                                     Ok(()) => {
@@ -319,13 +439,13 @@ impl Runtime {
                                         // state — the failure mode the
                                         // Controlled arm fixes.
                                         self.end = Some(TurnEnd::Failure);
-                                        self.trace.push(trace_end("failure"));
+                                        self.trace.push(trace_end("failure", self.now_ms()));
                                         return Err(error);
                                     }
                                 }
                             }
                             Verdict::Unknown { id: call_id, name: tool_name } => {
-                                self.trace.push(trace_call(round, &calls[index], "unknown", false));
+                                self.trace.push(trace_call(round, &calls[index], "unknown", false, self.now_ms()));
                                 let mut result = String::new();
                                 result.push_str("[result ");
                                 result.push_str(&call_id);
@@ -347,6 +467,15 @@ impl Runtime {
                                 // `Run` above and executes again — the
                                 // baseline failure mode, not a refusal.
                             }
+                            Verdict::Replay { id: _call_id, result: _result } => {
+                                // Unreachable: `dispatch` never consults the
+                                // replay cache, so a repeat arrives as `Run`
+                                // above and executes again.
+                            }
+                            Verdict::Conflict { id: _call_id } => {
+                                // Unreachable: `dispatch` never consults the
+                                // replay cache.
+                            }
                         }
                         index += 1;
                     }
@@ -357,7 +486,7 @@ impl Runtime {
             round += 1;
         }
         self.end = Some(TurnEnd::BudgetExhausted);
-        self.trace.push(trace_end("budget_exhausted"));
+        self.trace.push(trace_end("budget_exhausted", self.now_ms()));
         Ok(last_text)
     }
 
@@ -388,6 +517,11 @@ impl Runtime {
                 result.push_str(&provider::number(outcome.code as usize));
                 result.push_str("]\n");
                 result.push_str(&outcome.stdout);
+                // B7 safe deduplication: record the completed call, so a
+                // repeat of this id with these arguments replays this result
+                // instead of re-running it. A failure is not recorded here,
+                // so a retry is allowed.
+                self.machine.record(call_id, script, result.as_str());
                 self.history.push(Message { role: Role::Tool, parts: vec![Part::Text(result)] });
                 Ok(())
             }
@@ -441,7 +575,7 @@ impl Runtime {
 
 /// One usage event: `{"event":"usage","round":N,"prompt_tokens":P,
 /// "completion_tokens":C,"total_tokens":T}`.
-fn trace_usage(round: usize, usage: (usize, usize, usize)) -> String {
+fn trace_usage(round: usize, usage: (usize, usize, usize), t_ms: usize) -> String {
     let mut out = String::from("{\"event\":\"usage\",\"round\":");
     out.push_str(&provider::number(round));
     out.push_str(",\"prompt_tokens\":");
@@ -450,6 +584,8 @@ fn trace_usage(round: usize, usage: (usize, usize, usize)) -> String {
     out.push_str(&provider::number(usage.1));
     out.push_str(",\"total_tokens\":");
     out.push_str(&provider::number(usage.2));
+    out.push_str(",\"t_ms\":");
+    out.push_str(&provider::number(t_ms));
     out.push_str("}");
     out
 }
@@ -474,14 +610,57 @@ pub(crate) fn trace_call(round: usize, call: &provider::Call, verdict: &str, exe
     } else {
         out.push_str("false");
     }
+    out.push_str(",\"t_ms\":");
+    out.push_str(&provider::number(t_ms));
     out.push_str("}");
     out
 }
 
 /// One turn-end event: `{"event":"turn_end","state":"answered|budget_exhausted|failure"}`.
-fn trace_end(state: &str) -> String {
+fn trace_end(state: &str, t_ms: usize) -> String {
     let mut out = String::from("{\"event\":\"turn_end\",\"state\":\"");
     out.push_str(state);
-    out.push_str("\"}");
+    out.push_str("\",\"t_ms\":");
+    out.push_str(&provider::number(t_ms));
+    out.push_str("}");
+    out
+}
+
+/// The trace verdict name for a refused call: `unregistered`, `denied`, or
+/// `needs_approval`. The allowed path traces `run` before it runs, so the
+/// `Allow` arm here only makes the match exhaustive.
+fn decision_verdict(decision: &Decision) -> &str {
+    match decision {
+        Decision::Unregistered => "unregistered",
+        Decision::Denied { capability: _capability } => "denied",
+        Decision::NeedsApproval => "needs_approval",
+        Decision::Allow => "run",
+    }
+}
+
+/// The refusal note a refused call feeds the conversation: it names what
+/// was missing, so the model can recover (ask for approval, pick a granted
+/// capability) instead of seeing a silent failure.
+fn refusal_note(decision: &Decision, name: &str, program: &str, script: &str) -> String {
+    let mut out = String::new();
+    match decision {
+        Decision::Unregistered => {
+            out.push_str("no policy record: ");
+            out.push_str(name);
+        }
+        Decision::Denied { capability } => {
+            out.push_str("denied: ");
+            out.push_str(&capability.name());
+        }
+        Decision::NeedsApproval => {
+            out.push_str("needs approval: ");
+            out.push_str(program);
+            out.push_str(" ");
+            out.push_str(script);
+        }
+        Decision::Allow => {
+            out.push_str("allowed");
+        }
+    }
     out
 }

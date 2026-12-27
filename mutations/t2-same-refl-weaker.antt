@@ -1,0 +1,19 @@
+-- Mutation T2 (WEAKENING, true): reflexivity only for the empty list.
+-- Positive control: the checker must ACCEPT a mutation that is still true,
+-- so that its rejections carry information.
+from RattleGenerated.Prelude use Bool, List, [], ◌++◌, ◌∷◌, cond, eqb, false, true, leb
+from Rattle.agent.types use ToolCall
+from native.List use length
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, suc
+from std.Path use ◌≡◌, ◌∙◌, ap, refl
+from native.Bool use eqb-eq-true_iff
+
+pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same (_ ∷ _) [] = false
+same [] (_ ∷ _) = false
+same (x ∷ xs) (y ∷ ys) = cond (eqb x y) (same xs ys) false
+
+pub same-refl-weaker : same [] [] ≡ true
+unfolding same
+same-refl-weaker = refl

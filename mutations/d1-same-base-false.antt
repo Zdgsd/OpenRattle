@@ -1,0 +1,20 @@
+-- Definition mutation D1: same [] [] flipped to false. The theorem
+-- same-refl [] = refl must now fail: same [] [] computes to false, not
+-- true. The theorem pins the definition. antt must reject.
+from RattleGenerated.Prelude use Bool, List, [], ◌++◌, ◌∷◌, cond, eqb, false, true, leb
+from Rattle.agent.types use ToolCall
+from native.List use length
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, suc
+from std.Path use ◌≡◌, ◌∙◌, ap, refl
+from native.Bool use eqb-eq-true_iff
+
+pub same : List ℕ → List ℕ → Bool
+same [] [] = false
+same (_ ∷ _) [] = false
+same [] (_ ∷ _) = false
+same (x ∷ xs) (y ∷ ys) = cond (eqb x y) (same xs ys) false
+
+pub same-refl : (x : List ℕ) → same x x ≡ true
+unfolding same
+same-refl [] = refl
+same-refl (x ∷ xs) = ap (λ b. cond b (same xs xs) false) ((eqb-eq-true_iff x x).1 refl) ∙ ap (λ b. cond true b false) (same-refl xs)

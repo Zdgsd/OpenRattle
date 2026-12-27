@@ -58,6 +58,20 @@ pub struct Pending {
     pub id: String,
 }
 
+/// A completed call, recorded for replay (B7 safe deduplication): its id,
+/// the arguments it ran with, and the result it produced. A later repeat
+/// of this call with these exact arguments replays the recorded result
+/// instead of re-running; a repeat with different arguments is a client
+/// error (the model reused an id for a new call). Only successful
+/// executions are recorded — a failure is not cached as success, so a
+/// retry is allowed.
+#[derive(Drop)]
+pub struct Completed {
+    pub id: String,
+    pub arguments: String,
+    pub result: String,
+}
+
 /// What a tool call asks the loop to do, once the loop has looked at it.
 /// `Run` is the only verdict that reaches the executor; the other three are
 /// refusals the session feeds back to the model as text.
@@ -75,6 +89,16 @@ pub enum Verdict {
     /// made, so its second result would have nothing to complete. Refused
     /// without running, so a duplicate id never enters the pending list.
     Duplicate { id: String },
+    /// The id was already completed with these exact arguments (B7 safe
+    /// deduplication): the recorded result is replayed instead of
+    /// re-running, so a repeated call gets its answer back rather than a
+    /// refusal. This is what ends the duplicate-refusal loop — the model
+    /// reads its recorded result, not "repeated call".
+    Replay { id: String, result: String },
+    /// The id was completed, but now arrives with different arguments:
+    /// the model reused an id for a new call. Refused as a client error,
+    /// not re-run — the id still names the first call's arguments.
+    Conflict { id: String },
 }
 
 /// The loop's state: the registry of tools it knows, the calls it has
@@ -84,6 +108,10 @@ pub enum Verdict {
 pub struct Loop {
     pub tools: Vec<Tool>,
     pub pending: Vec<Pending>,
+    /// Completed calls recorded for replay (B7 safe deduplication): a
+    /// repeat of a recorded call with the same arguments replays its
+    /// result instead of re-running it.
+    pub cache: Vec<Completed>,
     pub spent: usize,
     pub budget: usize,
 }
@@ -95,9 +123,9 @@ impl Loop {
     /// then proves `turn`'s `requires` (`0 < budget`) from this contract
     /// instead of guessing at the constructor's opaque result.
     pub fn new(tools: Vec<Tool>, budget: usize) -> Loop
-        ensures { result.spent ≡ 0 × result.pending ≡ [] × result.tools ≡ tools × result.budget ≡ budget }
+        ensures { result.spent ≡ 0 × result.pending ≡ [] × result.cache ≡ [] × result.tools ≡ tools × result.budget ≡ budget }
     {
-        Loop { tools, pending: Vec::new(), spent: 0, budget }
+        Loop { tools, pending: Vec::new(), cache: Vec::new(), spent: 0, budget }
     }
 
     /// Looks a tool up by name. The registry is linear — a loop holds a few
@@ -180,6 +208,16 @@ impl Loop {
         if self.is_pending(id) {
             return Verdict::Duplicate { id: String::from(id) };
         }
+        // B7 safe deduplication: a completed call is cached. A repeat with
+        // the same arguments replays the recorded result; a repeat with
+        // different arguments is a client error. Neither re-runs, which is
+        // what ends the duplicate-refusal loop.
+        if let Some(entry) = self.cached(id) {
+            if entry.arguments.as_str() == arguments {
+                return Verdict::Replay { id: String::from(id), result: entry.result.clone() };
+            }
+            return Verdict::Conflict { id: String::from(id) };
+        }
         // `dispatch` returns an owned verdict, so the `&self` borrow ends
         // before the push below; that is what keeps the borrow checker
         // happy (a `lookup` borrow would still be live at the push).
@@ -225,6 +263,28 @@ impl Loop {
             index += 1;
         }
         false
+    }
+
+    /// Records a completed call for replay (B7 safe deduplication). The id,
+    /// its arguments, and the result it produced join the cache, so a later
+    /// repeat of this call with these exact arguments replays the result
+    /// instead of re-running it. Only successful executions are recorded:
+    /// a failure is not cached as success, so a retry is allowed.
+    pub fn record(&mut self, id: &str, arguments: &str, result: &str) {
+        self.cache.push(Completed { id: String::from(id), arguments: String::from(arguments), result: String::from(result) });
+    }
+
+    /// The cached record for a completed call, if any. Linear over the
+    /// cache, the same shape as `is_pending` and `lookup`.
+    fn cached(&self, id: &str) -> Option<&Completed> {
+        let mut index = 0;
+        while index < self.cache.len() {
+            if self.cache[index].id.as_str() == id {
+                return Some(&self.cache[index]);
+            }
+            index += 1;
+        }
+        None
     }
 
     /// The budget invariant: the loop has spent at least its budget. `spent`

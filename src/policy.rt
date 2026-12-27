@@ -1,0 +1,294 @@
+// Copyright 2026
+// SPDX-License-Identifier: Apache-2.0
+
+//! The execution boundary: what a call is allowed to do, decided apart from
+//! whether the loop knows the tool. Registration (`tool_loop`'s `Tool`
+//! registry) answers "does this tool exist"; authorization (this module)
+//! answers "may this call run, with what capabilities, under which
+//! approval, inside which workspace". The two records are separate on
+//! purpose: a tool can exist and still be denied, and a denial never
+//! touches the registry.
+//!
+//! Default-deny: a capability the policy does not grant is refused,
+//! whatever the registry says. High-impact capabilities (`Shell`, `Write`)
+//! also need an approval on file, bound to the exact command, arguments and
+//! working directory it was given for: an edit to any of them produces a
+//! different triple, so the next call needs a fresh approval. An approval
+//! whose `remaining` count has run out is expired and no longer matches.
+//!
+//! The acceptance gate this module serves (ROADMAP phase 3): tests show
+//! that unregistered, denied, path-escaping, expired-approval and
+//! over-budget actions do not execute.
+
+use std::string::String;
+use std::fs;
+use std::env;
+
+/// What running a tool costs. A tool declares the capabilities it needs;
+/// the policy grants some; an ungranted need is refused without running.
+/// Default-deny is the shape: the empty grant list denies everything,
+/// which is the state a fresh `Policy` is in.
+#[derive(Drop, Clone)]
+pub enum Capability {
+    /// Run a program with structured arguments. No shell involved.
+    Exec,
+    /// Run through the shell. Separate from `Exec` because the risk
+    /// boundary is then visible: shell tools are the ones that can be
+    /// denied while exec tools run, and the trace names which ran.
+    Shell,
+    /// Read files, confined to the workspace by `Policy::contains`.
+    Read,
+    /// Write files, confined to the workspace and atomic per file.
+    Write,
+    /// Spawn a child process and keep its handle (the Child rung).
+    Spawn,
+}
+
+impl Capability {
+    /// The capability's trace name: what the decision record prints.
+    pub fn name(&self) -> String {
+        match self {
+            Capability::Exec => String::from("exec"),
+            Capability::Shell => String::from("shell"),
+            Capability::Read => String::from("read"),
+            Capability::Write => String::from("write"),
+            Capability::Spawn => String::from("spawn"),
+        }
+    }
+}
+
+/// A tool as the policy sees it: its name (what the model calls it by) and
+/// the capabilities running it would spend. Registration and authorization
+/// are separate records: the loop's `Tool` says the tool exists and which
+/// program runs, this says what executing it costs.
+#[derive(Drop)]
+pub struct Needs {
+    pub name: String,
+    pub capabilities: Vec<Capability>,
+}
+
+/// An approval on file: the exact command, arguments and working directory
+/// a human approved, and how many calls it still covers. Binding is by
+/// equality of the triple: an edit to the command, the arguments or the cwd
+/// produces a different triple, so the edited call needs a fresh approval.
+/// An approval whose `arguments` is `"*"` is a standing approval: it
+/// covers any arguments for that command, which is what the default policy
+/// grants `sh` so a solo REPL works; phase 6's TUI replaces it with
+/// per-call approvals. `remaining` reaching 0 expires the approval: it
+/// stops matching, and the next call is `NeedsApproval` again.
+#[derive(Drop)]
+pub struct Approval {
+    pub command: String,
+    pub arguments: String,
+    pub cwd: String,
+    pub remaining: usize,
+}
+
+/// The authorization decision for one call. Only `Allow` reaches the
+/// executor; the other three are refusals the session feeds back to the
+/// model as text, each naming what was missing.
+#[derive(Drop)]
+pub enum Decision {
+    /// Every capability the tool needs is granted, and any approval the
+    /// call requires is on file: run it.
+    Allow,
+    /// The policy has no record of this tool: default-deny, the call does
+    /// not run and the registry is not consulted.
+    Unregistered,
+    /// A capability the tool needs is not granted. Carries the first
+    /// ungranted capability so the refusal names what was missing.
+    Denied { capability: Capability },
+    /// The call's command, arguments or cwd differ from every unexpired
+    /// approval on file: a human must approve this exact call before it
+    /// runs. High-impact calls only: `Exec`, `Read` and `Spawn` run on
+    /// grants alone.
+    NeedsApproval,
+}
+
+/// The policy: the tool needs it authorizes, the capabilities it grants,
+/// the approvals on file, the environment variable names children inherit,
+/// and the workspace every filesystem call is confined to.
+#[derive(Drop)]
+pub struct Policy {
+    pub registry: Vec<Needs>,
+    pub granted: Vec<Capability>,
+    pub approvals: Vec<Approval>,
+    pub env: Vec<String>,
+    pub workspace: String,
+}
+
+impl Policy {
+    /// A new policy. `registry` is what it knows, `granted` what it allows,
+    /// `approvals` what a human signed, `env` the variable names children
+    /// inherit, and `workspace` the root every path is confined to. The
+    /// `ensures` states the initial state, so a test that builds a policy
+    /// and calls `authorize` reads the contracts instead of an opaque
+    /// result.
+    pub fn new(registry: Vec<Needs>, granted: Vec<Capability>, approvals: Vec<Approval>, env: Vec<String>, workspace: String) -> Policy
+        ensures { result.registry ≡ registry × result.granted ≡ granted × result.approvals ≡ approvals × result.env ≡ env × result.workspace ≡ workspace }
+    {
+        Policy { registry, granted, approvals, env, workspace }
+    }
+
+    /// Whether `capability` is granted. Linear over a short grant list, the
+    /// same shape as the loop's `lookup`: a policy holds a few grants, and
+    /// default-deny means the empty list denies everything. Compares by
+    /// trace name, the string shape the decision record also prints.
+    fn is_granted(&self, capability: &Capability) -> bool {
+        let name = capability.name();
+        let mut index = 0;
+        while index < self.granted.len() {
+            if self.granted[index].name() == name {
+                return true;
+            }
+            index += 1;
+        }
+        false
+    }
+
+    /// Find the approval on file matching the exact triple (command,
+    /// arguments, cwd) with calls remaining. Expired approvals (`remaining`
+    /// 0) do not match: they stay on file for the trace but no longer
+    /// authorize. Linear over a short list, the same shape as `lookup`.
+    fn find_approval(&self, command: &str, arguments: &str, cwd: &str) -> Option<usize> {
+        let mut index = 0;
+        while index < self.approvals.len() {
+            let approval = &self.approvals[index];
+            if approval.command.as_str() == command {
+                // A standing approval (`arguments` "*") covers any arguments
+                // for that command; a bound approval covers one exact call.
+                if approval.arguments.as_str() == arguments || approval.arguments.as_str() == "*" {
+                    if approval.cwd.as_str() == cwd {
+                        if approval.remaining > 0 {
+                            return Some(index);
+                        }
+                    }
+                }
+            }
+            index += 1;
+        }
+        None
+    }
+
+    /// The authorization decision for one call. Look the tool up in the
+    /// policy's own registry (`Unregistered` if absent: default-deny, the
+    /// registry is not consulted), check every capability it needs against
+    /// the grants (`Denied` naming the first ungranted one), and for
+    /// high-impact calls require an unexpired approval bound to this exact
+    /// command, arguments and cwd (`NeedsApproval`). Pure: it decides, it
+    /// does not consume. The session calls `use_approval` after an allowed
+    /// high-impact call actually runs.
+    pub fn authorize(&self, name: &str, command: &str, arguments: &str, cwd: &str) -> Decision {
+        let mut index = 0;
+        while index < self.registry.len() {
+            if self.registry[index].name.as_str() == name {
+                let needs = &self.registry[index];
+                let mut cap_index = 0;
+                while cap_index < needs.capabilities.len() {
+                    if !self.is_granted(&needs.capabilities[cap_index]) {
+                        return Decision::Denied { capability: needs.capabilities[cap_index].clone() };
+                    }
+                    cap_index += 1;
+                }
+                if high_impact(needs) {
+                    match self.find_approval(command, arguments, cwd) {
+                        Some(_approval_index) => {}
+                        None => return Decision::NeedsApproval,
+                    }
+                }
+                return Decision::Allow;
+            }
+            index += 1;
+        }
+        Decision::Unregistered
+    }
+
+    /// Consume one approval: after an allowed high-impact call actually
+    /// runs, its approval's `remaining` drops by one. An approval at 0 is
+    /// expired: `find_approval` skips it, so the next identical call is
+    /// `NeedsApproval` again. Returns whether a matching approval was
+    /// found; it always is after an `Allow` that required one, and the
+    /// check keeps the consume honest if the session ever races it.
+    pub fn use_approval(&mut self, command: &str, arguments: &str, cwd: &str) -> bool {
+        match self.find_approval(command, arguments, cwd) {
+            Some(index) => {
+                self.approvals[index].remaining -= 1;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether `path` is inside the workspace. Canonicalization resolves
+    /// symlinks and `..` traversals before the check, so a symlink or a
+    /// traversal that leaves the workspace is caught here: the resolved
+    /// path must start with the resolved workspace, component-wise (a
+    /// string prefix would let `/tmp/workbook` through against
+    /// `/tmp/work`). A path that does not exist canonicalizes to an error
+    /// and is refused, which is right for reads; for a write of a new file
+    /// the caller checks the file's directory with `contains` too, since
+    /// the directory must exist for the write to land.
+    pub fn contains(&self, path: &str) -> bool {
+        match fs::canonicalize(path) {
+            Ok(resolved) => {
+                match fs::canonicalize(self.workspace.as_str()) {
+                    Ok(root) => resolved.starts_with(root),
+                    Err(_root_error) => false,
+                }
+            }
+            Err(_path_error) => false,
+        }
+    }
+
+    /// Whether `name` is an environment variable children inherit. The
+    /// allowlist is explicit: a variable not listed does not reach the
+    /// child, so a secret in the agent's environment stays there. Pure, so
+    /// a test can check it without a process.
+    pub fn passes(&self, name: &str) -> bool {
+        let mut index = 0;
+        while index < self.env.len() {
+            if self.env[index].as_str() == name {
+                return true;
+            }
+            index += 1;
+        }
+        false
+    }
+
+    /// The environment a child inherits: the allowlisted variables of this
+    /// process, in order. The filtering is `passes`; the iteration is
+    /// `env::vars`. IO, so unconfined.
+    #[unconfined]
+    pub fn child_env(&self) -> Vec<(String, String)> {
+        let mut kept: Vec<(String, String)> = Vec::new();
+        let mut vars = env::vars();
+        loop {
+            match vars.next() {
+                Some((name, value)) => {
+                    if self.passes(name.as_str()) {
+                        kept.push((name, value));
+                    }
+                }
+                None => break,
+            }
+        }
+        kept
+    }
+}
+
+/// Whether a tool's needs include a high-impact capability: `Shell` runs
+/// arbitrary shell text and `Write` changes the workspace, so both need a
+/// human approval bound to the exact call. `Exec`, `Read` and `Spawn` run
+/// on grants alone.
+fn high_impact(needs: &Needs) -> bool {
+    let mut index = 0;
+    while index < needs.capabilities.len() {
+        match needs.capabilities[index] {
+            Capability::Shell => return true,
+            Capability::Write => return true,
+            _ => {}
+        }
+        index += 1;
+    }
+    false
+}
