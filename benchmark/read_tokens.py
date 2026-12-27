@@ -7,7 +7,7 @@ from pathlib import Path
 
 from benchmark.skill_tokens import TEMPLATE, TOKENIZER, checked
 from openrattle_cli.policy import Policy
-from openrattle_cli.provider import TOOLS, envelope, function_call
+from openrattle_cli.provider import PAGE_TOOLS, envelope, function_call
 from openrattle_cli.session import Session
 from openrattle_cli.state import Project
 from openrattle_cli.workspace import Workspace
@@ -43,7 +43,7 @@ def requests(size, page):
         (root / "sample.py").write_text(source)
         policy = Policy(Project(root.parent), lambda _: None)
         workspace = Workspace(root, policy, policy.tell, lambda _: False)
-        session = Session(workspace, respond, 3)
+        session = Session(workspace, respond, 3, read_pages=True)
         if session.turn("Find normalize in this project. What does it add to x?") != "answered" or session.attempts != 2:
             raise ValueError("incomplete search and read")
     return turns
@@ -69,7 +69,7 @@ def main():
                 for call in message.get("tool_calls", []):
                     fn = call["function"]
                     fn["arguments"] = json.loads(fn["arguments"])
-            prompt = template.render(messages=messages, tools=TOOLS, add_generation_prompt=True)
+            prompt = template.render(messages=messages, tools=PAGE_TOOLS, add_generation_prompt=True)
             counts.append(len(tokenizer.encode(prompt, add_special_tokens=False).ids))
         print(f"{size} lines: {counts} = {sum(counts)} input tokens")
 

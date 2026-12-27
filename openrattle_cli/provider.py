@@ -22,8 +22,7 @@ Fix the implementation, preserve the tests, and summarize the outcome briefly.""
 
 SCHEMAS = {
     "list": ("List visible project files in a directory. Use . at the project root.", ("path",)),
-    "read": ("Read a relative UTF-8 file up to 64 KiB. Optional integers: offset (1-based line), limit (default 100, max 200). "
-             "Omit both for the full read required before editing.", ("path",)),
+    "read": ("Read a relative UTF-8 file up to 64 KiB.", ("path",)),
     "search": ("Find literal text in a directory (path . for project root). Read the file before editing.",
                ("path", "text")),
     "edit": ("Propose one exact text replacement after reading. old must occur once. "
@@ -31,12 +30,24 @@ SCHEMAS = {
              ("path", "old", "new")),
     "test": ("Ask to run Python unittest discovery on an isolated copy of visible .py files.", ()),
 }
-PAGE_SCHEMA = {k: {"type": "integer", "minimum": 1, "maximum": v} for k, v in PAGE_LIMITS.items()}
-TOOLS = [{"type": "function", "function": {
-    "name": name, "description": description, "parameters": {
-        "type": "object", "properties": {key: {"type": "string"} for key in fields} | (PAGE_SCHEMA if name == "read" else {}),
-        "required": list(fields), "additionalProperties": False,
-    }}} for name, (description, fields) in SCHEMAS.items()]
+PAGE_SCHEMAS = SCHEMAS | {"read": (SCHEMAS["read"][0] + " Optional integers: offset (1-based line), limit (default 100, max 200). "
+                                  "Omit both for the full read required before editing.", ("path",))}
+
+
+def tool_schemas(read_pages):
+    tools = []
+    for name, (description, fields) in (PAGE_SCHEMAS if read_pages else SCHEMAS).items():
+        properties: dict[str, dict[str, str | int]] = {key: {"type": "string"} for key in fields}
+        if read_pages and name == "read":
+            for key, bound in PAGE_LIMITS.items():
+                properties[key] = {"type": "integer", "minimum": 1, "maximum": bound}
+        parameters = {"type": "object", "properties": properties, "required": list(fields), "additionalProperties": False}
+        tools.append({"type": "function", "function": {"name": name, "description": description, "parameters": parameters}})
+    return tools
+
+
+TOOLS = tool_schemas(False)
+PAGE_TOOLS = tool_schemas(True)
 
 
 def parse_reply(obj):
@@ -64,10 +75,10 @@ def parse_reply(obj):
     return text or "", calls
 
 
-def arguments(fn):
+def arguments(fn, *, read_pages=False):
     obj = json.loads(fn["arguments"], object_pairs_hook=unique_fields)
     required = set(SCHEMAS[fn["name"]][1])
-    optional = PAGE_LIMITS if fn["name"] == "read" else {}
+    optional = PAGE_LIMITS if read_pages and fn["name"] == "read" else {}
     require(isinstance(obj, dict) and required <= obj.keys() <= required | optional.keys(), "invalid tool arguments")
     for key, value in obj.items():
         if key in optional:
@@ -186,7 +197,8 @@ def messages_reply(obj):
 
 
 class Provider:
-    def __init__(self, url, model, key):
+    def __init__(self, url, model, key, *, read_pages=False):
+        self.tools = PAGE_TOOLS if read_pages else TOOLS
         parsed = urlsplit(url)
         if (not parsed.hostname or parsed.username is not None or parsed.password is not None
                 or parsed.query or parsed.fragment or parsed.scheme not in ("http", "https")):
@@ -210,21 +222,21 @@ class Provider:
     def __call__(self, messages):
         if self.path.endswith("/v1/messages"):
             tools = [{"name": f["name"], "description": f["description"], "input_schema": f["parameters"]}
-                     for f in (tool["function"] for tool in TOOLS)]
+                     for f in (tool["function"] for tool in self.tools)]
             payload = {"model": self.model, "system": messages[0]["content"], "max_tokens": 4096,
                        "messages": messages_input(messages[1:]), "tools": tools, "stream": False}
             return messages_reply(post(self.endpoint, self.path, self.headers, payload))
         if self.path.endswith("/responses"):
             payload = {"model": self.model, "instructions": messages[0]["content"], "stream": False,
                        "store": False, "input": list(responses_input(messages[1:])),
-                       "tools": [{"type": "function", **t["function"]} for t in TOOLS]}
+                       "tools": [{"type": "function", **t["function"]} for t in self.tools]}
             # Responses otherwise normalizes optional properties to required ones.
             for tool in payload["tools"]:
-                if tool["name"] == "read":
+                if tool["name"] == "read" and self.tools is PAGE_TOOLS:
                     tool["strict"] = False
             return responses_reply(post(self.endpoint, self.path, self.headers, payload))
         return post(self.endpoint, self.path, self.headers,
-                    {"model": self.model, "messages": messages, "tools": TOOLS, "stream": False})
+                    {"model": self.model, "messages": messages, "tools": self.tools, "stream": False})
 
 
 FORMAT = """You supply the next step for OpenRattle. Reply with exactly one JSON object, no Markdown.
@@ -256,7 +268,8 @@ class Astra:
     model = "gpt-6.3-astra"
     host = "Xingchi via local OpenCode"
 
-    def __init__(self, registration=None):
+    def __init__(self, registration=None, *, read_pages=False):
+        self.schemas = PAGE_SCHEMAS if read_pages else SCHEMAS
         base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
         path = registration or base / "opencode/service.json"
         require(path.is_absolute(), "expected an absolute state directory")
@@ -281,7 +294,7 @@ class Astra:
         self.authorization = "Basic " + base64.b64encode(("opencode:" + secret).encode()).decode()
 
     def __call__(self, messages):
-        request = {"tools": SCHEMAS, "transcript": messages[1:]}
+        request = {"tools": self.schemas, "transcript": messages[1:]}
         prompt = messages[0]["content"] + "\n" + FORMAT + "\n" + json.dumps(request, ensure_ascii=False)
         model = {"providerID": "xingchiapi", "id": self.model, "variant": "low"}
         result = post(self.endpoint, "/api/experimental/generate/text", {"Authorization": self.authorization},

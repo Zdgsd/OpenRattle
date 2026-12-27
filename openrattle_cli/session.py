@@ -39,13 +39,14 @@ def transcript(calls, round_number):
 
 
 class Session:
-    def __init__(self, workspace, provider, budget, *, ponytail=False):
+    def __init__(self, workspace, provider, budget, *, ponytail=False, read_pages=False):
         self.workspace = workspace
         self.policy = workspace.policy
         self.state = self.policy.state
         self.tell = workspace.tell
         self.provider, self.budget = provider, budget
         self.ponytail = ponytail
+        self.read_pages = read_pages
         self.history = []
         self.last = "No requests yet."
         self.accepted: tuple[Path, dict] | None = None
@@ -84,7 +85,7 @@ class Session:
         if name == "test":
             self.evidence.testing()
         try:
-            args = arguments(fn)
+            args = arguments(fn, read_pages=self.read_pages)
         except (ValueError, RecursionError):
             attempt["events"] = ["invalid"]
             return "Invalid arguments. Follow the tool schema.", None
