@@ -1,4 +1,4 @@
-# OpenRattle benchmark: completed pilot and original design
+# OpenRattle benchmarks: workspace calibration and the frozen REPL pilot
 
 The [run manifest](results/manifest.json) records `qwythos-35b` on `7b60807` at
 2026-12-23 16:12:59 UTC. This compared two modes of the research REPL. The
@@ -36,14 +36,99 @@ an `answered` turn reporting `note`. A seeded marker plus that answer fails.
 Both orders run against the native gate. Without `//:gate`, those integration
 tests skip. These are offline controls; the live workspace baseline remains open.
 
-Use **Qwythos-35B** (`qwythos-35b`) for all live benchmarks. The separate
-[research REPL launcher](run.py) sets that model in both arms, rejects any other
-`OPENRATTLE_MODEL` value and requires a new `--out` directory. Before launching,
-it checks a local llama.cpp server (`http://127.0.0.1:PORT` or `http://localhost:PORT`)
-for matching `/props` alias and weight filename. This catches stale aliases;
-it cannot authenticate the weights. Pin the actual digest before a study. Its unrestricted
-shell, shared working tree and original grading commands remain limited to
-disposable research environments. The controls above never invoke that shell.
+The [research REPL launcher](run.py) now requires `qwen4-35b`, a matching
+llama.cpp `/props` alias and GGUF filename, and a new output directory. Those
+checks alone cannot authenticate weights. Its unrestricted shell, shared tree
+and original graders remain limited to disposable research environments. M0
+does not invoke the REPL or rerun the pilot.
+
+## M0 workspace calibration
+
+**Protocol v1, December 27, 2026.** Measure the current workspace agent on
+three [small Python regressions](workspace_tasks.py): `clamp`, `unique` and
+`chunks`. The primary outcome is the number of completed turns whose changed
+implementation passes every independent example, out of six attempts per arm.
+These public calibration tasks cannot decide the [production quality gate](../docs/DEVELOPMENT-PLAN.md#ponytail-and-code-quality).
+
+- Run two repetitions per task with stock instructions, compact Ponytail and
+  the pinned upstream Ponytail body. Use Python 3.10 `Random(20261227).sample`
+  within each task/repetition. Use seed `20261227 + repetition` for each call.
+  Stop after 18 attempts. Keep every failure; no retries or extensions. Abort
+  on failed controls, changed model identity or changed inputs.
+- Use the same five tools, empty project memory, 12 tool attempts, 120 seconds
+  per turn, 60-second HTTP timeout and one local llama.cpp slot. Request
+  temperature 0.2, top-p 0.95, top-k 20, min-p 0.05, 2,048 output tokens per
+  request, thinking disabled and no prompt caching. No extra repair pass.
+- Every turn gets new private files and state. The fixture preapproves only
+  replacements of `solution.py` and the built-in Bubblewrap test recipe.
+  Two examples already pass on the original code. Public tests are optional;
+  a public test exit or a claim in chat cannot earn a pass.
+- Require an `answered` turn, a completed edit and changed final bytes. Run a
+  fresh read-only Bubblewrap probe with public and additional inputs. Compare
+  representations of returned values against expected values held on the host.
+  The model never receives the probe results. This checks finite examples;
+  code inside the child can imitate its output. A pass applies to this fixture.
+- Include failures in total input + output tokens divided by passes. Report
+  `100 × (1 − arm / stock)` for that ratio. A timeout or incomplete usage
+  makes the arm total unknown; zero passes makes the ratio undefined. Cached
+  tokens are part of input. Provider tok/s uses summed output over summed
+  provider time, including metadata checks. Turn timing includes tools and
+  excludes fixture setup and independent grading. Use nearest-rank p95.
+  Prices are unknown. For descriptive paired 95% intervals, resample the three
+  tasks with replacement, keeping both repetitions and all arms together.
+  Enumerate all 27 ordered draws and take nearest-rank percentiles. Report an
+  undefined interval if any resampled ratio is undefined. Three tasks cannot
+  support a generalization to repository work.
+
+### Run or regrade
+
+Build `//:gate` and use Linux with user namespaces, `/usr/bin/python3`,
+`prlimit` and Bubblewrap. Use the [pinned Ponytail file](#ponytail-input-cost)
+for the third arm. Run from the checkout, with `SKILL` set to that file and
+`BWRAP` set to the absolute path of a trusted Bubblewrap binary:
+
+```sh
+d=$(mktemp -d)
+OPENRATTLE_TEST_BWRAP="$BWRAP" python3 -B -m unittest benchmark.test_create_and_verify benchmark.test_workspace_eval
+python3 -B -m benchmark.workspace_eval --bwrap "$BWRAP" --skill "$SKILL" --out "$d/controls"
+python3 -B -m benchmark.workspace_eval --bwrap "$BWRAP" --regrade "$d/controls"
+```
+
+By default, [the harness](workspace_eval.py) makes **no model requests**.
+It rejects every buggy original and accepts each reference fix before sampling.
+Scripted replies read, edit, test and finish. Omit `--skill` for two scripted
+arms. Scripted usage and token comparisons are always unknown.
+
+For live inference use **Qwen4 35B** (`qwen4-35b`), specifically the
+[OpenUncensored Q4_K_M and Q8_0 MTP files at the pinned revision](https://huggingface.co/OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF/tree/81a0b3d826fcfb27cdc3a04ee91df94218a451d7).
+Check the server's launch arguments and mount first. Verify the same files
+are visible to both processes, including the draft, which `/props` does not
+identify. This example uses a read-only mount at `/models` and the existing
+service's legacy `qwythos-35b` routing alias. Omit `--server-dir` when both
+paths are identical; omit `--server-alias` for a server configured as
+`qwen4-35b`. Use absolute host paths in the same directory.
+
+```sh
+OPENRATTLE_MODEL=qwen4-35b OPENRATTLE_URL=http://127.0.0.1:8080 \
+  python3 -B -m benchmark.workspace_eval --live --out "$d/live" --skill "$SKILL" \
+    --bwrap "$BWRAP" --weights "$WEIGHTS" --draft "$DRAFT" \
+    --server-dir /models --server-alias qwythos-35b
+python3 -B -m benchmark.workspace_eval --bwrap "$BWRAP" --regrade "$d/live"
+```
+
+The CLI hashes both files against the [published pin](qwen4-35b.json), checks
+file identity, size, timestamps and `/props` before each request and at the end,
+and requires the expected alias in each reply. The recorded model and request
+ID remain `qwen4-35b`. This relies on a trusted loopback service and verified
+mount; it cannot attest GPU memory. Never infer historical weights from today's
+service. Never substitute Astra.
+
+Each run creates a new private directory outside the checkout. Inspect the
+manifest, candidates and usage records before sharing. Regrading verifies
+digests, schedule, accounting and grades using the recorded code and binary
+fingerprints. It needs neither weights nor a server. It trusts the recorded
+turn events and timings. Digests detect changes relative to a trusted summary;
+they do not authenticate its author.
 
 ## Ponytail input cost
 

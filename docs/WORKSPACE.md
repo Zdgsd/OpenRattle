@@ -38,7 +38,9 @@ For GPT-6.3 Astra with an existing Xingchi connection, start the local OpenCode 
 
 `--astra` requests `gpt-6.3-astra` with variant `low` through the local `/api/experimental/generate/text` endpoint (tested with OpenCode 2.6.7). It reads the local service password from a private, user-owned `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`) and uses it only to authenticate to the registered loopback address. The provider key stays with that service. OpenRattle sends its instructions, tool descriptions and transcript, parses a JSON answer or tool batch and runs its own dispatch, review and tests. It does not open an OpenCode agent session. Trust the local service and its provider settings. Its experimental API may change. This option ignores `OPENRATTLE_URL`, `OPENRATTLE_MODEL` and `OPENRATTLE_KEY`.
 
-For direct non-streaming tools, select a model that supports function calls. Set `OPENRATTLE_KEY` privately for the selected endpoint. Replace the example IDs with models available to your account or deployment:
+For direct non-streaming tools, select a model that supports function calls. The current checkout defaults to `http://127.0.0.1:8080` and `qwen4-35b` (Qwen4 35B). `--model` takes precedence over the environment. Older preview bundles may have a different default. This is a request ID; only the [workspace benchmark](../benchmark/README.md#m0-workspace-calibration) checks local weight digests.
+
+Set `OPENRATTLE_KEY` privately for the selected endpoint. Replace the example IDs with models available to your account or deployment:
 
 ```sh
 ./openrattle --workspace /path/to/sample --url http://127.0.0.1:8080 --model your-model
