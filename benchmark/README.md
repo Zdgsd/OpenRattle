@@ -169,6 +169,10 @@ uv run --no-project --isolated --with tokenizers==0.22.1 --with jinja2==3.1.6 \
   python -m benchmark.skill_tokens "$d/tokenizer.json" "$d/template.jinja" "$d/SKILL.md"
 ```
 
+## M4 scripted range-read control
+
+Before adding ranges, freeze one literal search, one read and one final answer per file. Use [the same script](read_tokens.py) on 8, 100 and 1,000 LF-terminated lines with a two-line function in the middle. Require the exact search location and source. Use the above pinned tokenizer and template offline. Count all three inputs including schemas and growing history, separately by size. Compare the current whole-file tool, the expanded tool with a whole-file call and the expanded tool with a two-line call. Keep the existing four-input edit control to show added overhead when no ranges are used. No model, output-token estimate or claim about independent success.
+
 ## What the pilot measured
 
 | Outcome | Conventional | Controlled |

@@ -75,6 +75,9 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(body["messages"][2], {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": k, "content": "data"} for k in ("a", "b")]})
         self.assertIn("input_schema", body["tools"][0])
+        schema = next(t["input_schema"] for t in body["tools"] if t["name"] == "read")
+        self.assertEqual(schema["required"], ["path"])
+        self.assertEqual(schema["properties"]["limit"], {"type": "integer", "minimum": 1, "maximum": 200})
         self.assertGreater(body["max_tokens"], 0)
         for _ in range(4):
             with self.assertRaises(ValueError):
@@ -128,6 +131,9 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual((path, auth), ("/v1/responses", "Bearer example"))
         self.assertEqual(request["instructions"], "instructions")
         self.assertIs(request["store"], False)
+        read = next(t for t in request["tools"] if t["name"] == "read")
+        self.assertIs(read["strict"], False)
+        self.assertEqual(read["parameters"]["properties"]["offset"]["type"], "integer")
         self.assertEqual(request["input"][-2]["call_id"], "ref1")
         self.assertEqual(request["input"][-1], {"type": "function_call_output", "call_id": "ref1", "output": "file data"})
         for _ in range(2):

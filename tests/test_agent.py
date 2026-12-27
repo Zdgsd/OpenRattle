@@ -60,6 +60,32 @@ class Fixture(unittest.TestCase):
 
 
 class BoundaryTests(Fixture):
+    def test_range_reads_keep_lf_line_numbers_and_do_not_authorize_edits(self):
+        w = Workspace(self.root, None, self.log.append, lambda _: self.fail("unexpected approval"))
+        self.path.write_bytes("first\r\n\n三\u2028four\nlast".encode())
+        self.assertEqual(w.read_lines("source.txt", limit=2), "Lines 1-2 of 4:\nfirst\r\n\n")
+        self.assertEqual(w.read_lines("source.txt", offset=3), "Lines 3-4 of 4:\n三\u2028four\nlast")
+        with self.assertRaisesRegex(Refused, "4 lines"):
+            w.read_lines("source.txt", offset=5)
+        self.assertFalse(w.seen)
+        with self.assertRaisesRegex(Refused, "Read this file"):
+            w.edit("source.txt", "first", "other")
+        w.read("source.txt")
+        self.path.write_text("changed\n" * 201)
+        self.assertTrue(w.read_lines("source.txt", offset=2, limit=200).startswith("Lines 2-201 of 201:"))
+        self.assertFalse(w.seen)
+        self.path.write_text("")
+        self.assertEqual(w.read_lines("source.txt"), "Empty file.")
+
+    def test_range_parameters_are_optional_bounded_integers_for_read_only(self):
+        for extra in ({"offset": 0}, {"limit": -1}, {"offset": False}, {"limit": None}, {"offset": "4"},
+                      {"limit": 1.0}, {"limit": 201}, {"offset": 65537}, {"offset": 1, "more": "yes"}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                arguments(call(path="source.txt", **extra)["function"])
+        with self.assertRaises(ValueError):
+            arguments(call("list", path=".", limit=1)["function"])
+        self.assertEqual(arguments(call(path="a", offset=1)["function"]), {"path": "a", "offset": 1})
+
     def test_literal_search_is_bounded_and_does_not_authorize_edits(self):
         folder = self.root / "pkg"
         folder.mkdir()
@@ -177,9 +203,11 @@ class BoundaryTests(Fixture):
         workspace = Workspace(self.root, None, self.log.append, lambda _: False)
         self.assertNotIn(".env", workspace.listing("."))
         for path in ["../other", "link", "dir/other", str(outside), "hard", ".env", "huge", "binary",
-                     "pipe", "./source.txt", "a//b", "bad\nname", "", "a\\b"]:
+                      "pipe", "./source.txt", "a//b", "bad\nname", "", "a\\b"]:
             with self.subTest(path=path), self.assertRaises((OSError, Refused)):
                 workspace.read(path)
+            with self.subTest(page=path), self.assertRaises((OSError, Refused)):
+                workspace.read_lines(path, limit=1)
 
 
 @unittest.skipUnless(GATE.is_file(), "build //:gate for native session tests")
@@ -207,6 +235,18 @@ class AgentTests(Fixture):
         self.assertIn("source.txt:1:", self.requests[1][-1]["content"])
         self.assertEqual(self.state.answered, {2})
         self.assertEqual(self.session([other] * 4).turn("find"), "paused")
+
+    def test_pages_spend_budget_and_distinct_ranges_do_not_trigger_a_false_pause(self):
+        first = response(call(path="source.txt", limit=1))
+        other = response(call(path="source.txt", limit=2))
+        session = self.session([first, first, other, other, ANSWER])
+        self.assertEqual(session.turn("read"), "answered")
+        self.assertEqual(self.requests[1][-1]["content"], "Lines 1-1 of 1:\nPrivate fixture\n")
+        self.assertEqual(self.state.answered, {2})
+        self.assertEqual(self.session([first] * 4).turn("read"), "paused")
+        self.assertEqual(self.session([other, ANSWER], 1).turn("read"), "budget")
+        self.assertFalse(self.workspace.seen)
+        self.assertNotIn("Private fixture", (self.folder / "journal.json").read_text())
 
     def test_request_summary_and_recovery_keep_undo_without_replaying_edits(self):
         edit = response(call("edit", path="a", old="", new="kept"))

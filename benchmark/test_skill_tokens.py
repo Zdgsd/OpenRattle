@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from benchmark import read_tokens
 from benchmark.skill_tokens import checked, requests
 from openrattle_cli.policy import GATE
 from openrattle_cli.provider import SYSTEM
@@ -10,6 +11,16 @@ from openrattle_cli.skills import PONYTAIL
 
 
 class PromptControlTest(unittest.TestCase):
+    @unittest.skipUnless(GATE.is_file(), "build //:gate for workspace controls")
+    def test_read_control_requires_the_same_function_and_omits_unrelated_lines(self):
+        for size in (8, 100, 1000):
+            whole = read_tokens.requests(size, False)
+            page = read_tokens.requests(size, True)
+            self.assertEqual(whole[:2], page[:2])
+            self.assertIn("item_0", whole[-1][-1]["content"])
+            self.assertNotIn("item_0", page[-1][-1]["content"])
+            self.assertIn("return x + 17", page[-1][-1]["content"])
+
     def test_modified_asset_is_rejected_before_rendering(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "template"

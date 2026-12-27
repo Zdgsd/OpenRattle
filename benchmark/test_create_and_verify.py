@@ -51,6 +51,7 @@ class WorkspaceTest(unittest.TestCase):
     def test_answer_proposals_and_unrelated_reads_do_not_count(self):
         for calls in [[], [CREATE], [READ, CREATE], [CREATE, call("read", "write")],
                       [CREATE, call("read", "other", "other.txt")],
+                      [CREATE, call("read", "page", offset=1, limit=1)],
                       [CREATE, call("search", "search", ".", text="note")],
                       [call("edit", "other", "other.txt", old="", new="note\n"), READ],
                       [call("edit", "noop", old="", new=""), READ],
