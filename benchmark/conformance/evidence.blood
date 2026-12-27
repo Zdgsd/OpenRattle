@@ -3,13 +3,25 @@
 namespace openrattle.loop
 
 @derive(Copy)
-priv enum Event { Edit, Pass, Fail, Empty, External, Interrupt, Deny }
+priv enum Event { Edit, Pass, Fail, Empty, External, Interrupt, Deny, Stale, Expired, Lost, Restart, Recover }
 
 @derive(Copy, Eq)
 priv enum Finding { VerificationIncomplete, VerificationFailed, CandidateReady, Blocked }
 
+// The start window applies to launching an effect only. A later report
+// still belongs to the same running execution even when that window closed.
+priv fn permits(phase: u64, action: u64, same: bool, live: bool) -> bool {
+    if !same { return false }
+    if action == 1 { return phase == 1 && live }
+    if action == 2 { return phase == 2 }
+    if action == 3 { return phase == 3 }
+    false
+}
+
 priv fn outcome(events: Vec<Event>) -> Finding {
     let edited = false
+    let drift = false
+    let unresolved = false
     let finding: Finding = .VerificationIncomplete
     for event in events {
         match event {
@@ -17,13 +29,26 @@ priv fn outcome(events: Vec<Event>) -> Finding {
                 edited = true
                 finding = .VerificationIncomplete
             }
-            Event.Pass => { if edited { finding = .CandidateReady } }
-            Event.Fail => { if edited { finding = .VerificationFailed } }
+            Event.Pass => { if edited && !drift { finding = .CandidateReady } }
+            Event.Fail => { if edited && !drift { finding = .VerificationFailed } }
             Event.Empty => { finding = .VerificationIncomplete }
-            Event.External => { finding = .VerificationIncomplete }
+            Event.External => {
+                if edited { drift = true }
+                finding = .VerificationIncomplete
+            }
+            Event.Stale => { finding = .VerificationIncomplete }
+            Event.Expired => { finding = .VerificationIncomplete }
+            Event.Lost => { unresolved = true }
+            Event.Restart => { edited = false; finding = .VerificationIncomplete }
+            Event.Recover => {
+                unresolved = false
+                edited = false
+                drift = false
+                finding = .VerificationIncomplete
+            }
             Event.Interrupt => return .Blocked,
             Event.Deny => return .Blocked,
         }
     }
-    finding
+    if unresolved { .Blocked } else { finding }
 }
