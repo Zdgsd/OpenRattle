@@ -39,6 +39,15 @@ fn change_evidence_needs_current_success_and_tests() {
 }
 
 #[test]
+fn repair_requires_fresh_failure_and_room_for_recheck() {
+    assert!(tool_loop::may_repair(0, true, true));
+    assert!(tool_loop::may_repair(1, true, true));
+    assert!(!tool_loop::may_repair(2, true, true));
+    assert!(!tool_loop::may_repair(0, false, true));
+    assert!(!tool_loop::may_repair(0, true, false));
+}
+
+#[test]
 fn promotion_requires_local_and_independent_checks_and_review() {
     assert!(tool_loop::may_promote(true, true, true, true));
     assert!(!tool_loop::may_promote(false, true, true, true));
