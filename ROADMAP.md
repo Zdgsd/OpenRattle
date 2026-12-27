@@ -131,14 +131,14 @@ Build coding-agent features on top of the policy and execution boundary:
 
 ## Phase 6 — Terminal experience
 
-**Status: in progress.** The [Linux installer](README.md#install-the-linux-preview) and `--tour` support a guided first run. The TUI offers a command palette, model picker, project sidebar, task list, themes, path completion, Markdown, tool excerpts and in-memory chat switching. Both interfaces share Plan and Build modes, project memory, diff review, undo and local checks. `--ask` runs a single request. Durable chat resume and provider-side cancellation remain open.
+**Status: in progress.** The [Linux installer](README.md#install-the-linux-preview), `--settings` and `--tour` support a guided first run. The TUI has searchable [terminal preferences](docs/WORKSPACE.md#terminal-settings), live theme previews, a session dashboard, a read-only edit browser, a task checklist, transcript search and in-memory chat tabs. Both interfaces share Plan and Build modes, project memory, diff review, undo and local checks. `--ask` runs a single request. Durable chat resume and provider-side cancellation remain open.
 
 - [x] Interactive TUI with task history, tool activity, scrollable review and request summaries.
 - [x] Diff review and approval interface.
 - [x] Capture a content-minimized first dispatch difference per batch; replay saved cases and contrasts before the next session.
 - [x] Compare a fixed read policy candidate to historical controls and require explicit selection.
 - [ ] Evaluate skill usefulness, false pauses and the cost of automatic checks on independently graded tasks.
-- [ ] Clear display of proof status, assumptions and unverified boundaries.
+- [x] Display local replay status, AnTT scope and unproved boundaries on the dashboard’s Checks page.
 - [ ] Session resume and cancellation.
 
 The UI may remain partly or entirely outside the verified core. It must never display a stronger verification claim than the underlying evidence supports.

@@ -32,17 +32,40 @@ On an interactive terminal with `curses` and cursor positioning, OpenRattle open
 |---|---|
 | Enter · Ctrl-O | Send the draft or insert a newline. Terminals with bracketed paste keep a pasted block in one draft. |
 | ↑ / ↓ | Recall a request or command from this session. While choosing a slash command, move through matches. |
-| Ctrl-P · `/` | Search commands by name or description, or type a slash command. ↑/↓ select, Tab completes, Enter chooses. Esc closes the palette or clears the draft. |
+| Ctrl-P · `/` | Search commands and settings, or type a slash command. ↑/↓ select, Tab completes, Enter chooses. Esc closes the palette or clears the draft. |
+| F1 · F2 · F3 · F4 | Open `/keys`, `/settings`, `/dashboard` or `/diff`. Use the slash command if your terminal intercepts function keys. |
+| Ctrl-X then N, L or 1–7 | Within two seconds, create a tab, list chats or switch to a numbered tab. Drafts follow their tabs. |
+| Ctrl-F · `/find` | Find and jump to a displayed line in the current chat. Searches the last 4,096 rendered lines; expand tool details first to include excerpts. |
 | Tab · Shift-Tab | Pick a model when there is no completion, or switch between Build and Plan. |
 | `@` then Tab | Complete a visible name from the current directory. Complete a folder to list its children. This inserts text; the model must still request a read. |
 | Ctrl-B · Ctrl-Y | Toggle the workspace sidebar (106×20 or larger) or expand read, search and list excerpts (first 2,048 characters). |
-| Ctrl-T | Cycle charcoal, paper and terminal palettes. `OPENRATTLE_THEME=paper` selects the light theme at launch. Terminals with fewer than 256 colors use their own palette. |
+| Ctrl-T | Cycle themes. `/theme` previews a selection before saving it. Terminals with fewer than 256 colors use their own palette. |
 | ← / → · Home / End · Ctrl-U | Move the cursor, jump to either end or clear to the left. |
 | PgUp / PgDn · mouse wheel | Scroll the transcript or page through a proposed change. Reach the final page before approval. A resize resets the review. |
 | `yes` then Enter | Approve the displayed operation. Empty Enter or Esc declines. Each review starts with fresh input; history and bracketed paste cannot supply approval. |
 | Esc · Ctrl-C · Ctrl-D | Stop waiting for a model, interrupt the current request, or exit at the prompt. Completed edits stay on disk. |
 
 The sidebar shows actual attempts per request, reported usage, local check scope, session edits and your task list. Model answers support headings, bullets, bold, inline code and fenced code highlighting. Approval views show the literal current proposal. The screen keeps up to 64 inputs and 200 recent messages in memory. `/clear` also clears the screen history and saved chats. Chats and undo do not survive restart. Review and approve only in a trusted terminal. A paste from a terminal without bracketed paste support can send multiple inputs.
+
+### Terminal settings
+
+Use `openrattle --settings` without opening a project or contacting a model. **F2** and `/settings` also work at the project chooser and in a workspace. Type to filter by name, category or description. Use ↑/↓, PgUp/PgDn or Home/End to navigate. ←/→ changes a value immediately, **Ctrl-R** resets the selected preference, **Ctrl-U** clears the search, **Esc** closes the panel. Press Enter on **Theme** to browse live previews; Enter applies one and Esc restores the previous theme.
+
+| Group | Controls |
+|---|---|
+| Appearance | OpenRattle, OpenCode, Catppuccin, Gruvbox, Nord, Solarized, Tokyo Night or terminal colors; dark/light variants for built-ins; animated or static activity indicator. |
+| Session | Automatic or hidden sidebar, scrollbar, Markdown source or rendering, tool excerpts, tab visibility. |
+| Diffs | Automatic, split or unified layout and file list for `/diff`. Approvals always use the full literal proposal. |
+| Input and alerts | Mouse capture, wheel speed (1–10 lines), prompt hints and an optional terminal bell on review. Disabling hints leaves approval instructions visible. |
+| Agent · this run only | Switch Plan/Build or model, lower or restore the request limit up to the launch cap, toggle streaming for Chat Completions. Only shown in a workspace. Review is mandatory. |
+
+The 14 display and input preferences are stored on change in `$XDG_CONFIG_HOME/openrattle/cli.json` (default `~/.config/openrattle/cli.json`). The directory is private (0700) and the file is written atomically (0600). OpenRattle reads its own allowlisted settings at startup. It ignores project-local preferences. Damaged, linked or non-private files cause a warning and are left alone. The tour changes settings in memory only. The file never stores model names, endpoints, credentials, prompts, history or permission decisions. `OPENRATTLE_THEME` overrides the starting theme; `paper` and `charcoal` remain aliases for the light and dark OpenRattle variants. `NO_COLOR` keeps the terminal monochrome.
+
+### Inspect the session
+
+- **F3** opens the dashboard. Use Tab, ←/→, 1–6 or a click to change pages. Session shows the model, host, mode, budget and latest result. Token totals and input/output counts appear only when supported by the replies. Activity lists the last 32 request summaries and up to 96 tool outcomes for this run. Context shows cached reads and counts of messages, notes and skills. Checks explains replay, test dependencies and unproved boundaries. Keys and About list controls and upstream credits. `/activity`, `/context`, `/keys` and `/about` jump to these pages.
+- **F4** opens a read-only browser of applied edits still on the undo stack, initially at the newest edit. Earlier changes to the same path remain separate. `n`/`p` selects an edit, `[`/`]` moves between hunks, `u` switches layouts if there is room, ↑/↓ or `j`/`k` scrolls and `q` or Esc closes. It uses the saved proposals, never reads Git or the current files, and cannot approve an operation. `/changes` still prints edits in the chat.
+- **`/tasks`** opens the local checklist. Enter toggles a task or opens **Add a task**; Esc returns to the chat. `/todo TEXT` and `/done N` work from both prompts. Checklist entries are human notes, separate from test and tool results.
 
 ### Choose a model
 
@@ -94,7 +117,7 @@ The Python workspace checks names relative to the project root. It cannot recogn
 |---|---|
 | `/plan` · `/build` | Plan permits the model to list, read and search only. Attempts to edit or test still cost budget. Build restores normal review. `--plan` selects Plan on startup. Human commands including `/undo` are independent. |
 | `/todo TEXT` · `/done N` · `/tasks` | Manage up to 24 local checklist items for this run. They are never sent automatically or treated as evidence of success. |
-| `/new` · `/sessions` | In the TUI, keep up to six other chats in memory for this run. Only completed user messages and final answers return to the model. Read snapshots are cleared. The project, task list, latest usage, mode and undo stack are shared. |
+| `/new` · `/sessions` · `/rename TITLE` · `/close` | Keep up to seven tabs in memory. Close requires confirmation. When switching tabs, only completed user messages and final answers return to the model; old tool results and read snapshots are cleared. The project, task list, activity summaries, mode and undo stack are shared. |
 | `/theme` · `/sidebar` · `/details` | Change colors, sidebar visibility or tool excerpt visibility in the TUI. |
 | `/changes` · `/undo` | Show the last 32 applied session edits or review reversing the latest. Undo refuses to overwrite new edits. This is an in-memory stack, separate from Git. |
 | `/check` | Recheck the project library offline. Also available as `./openrattle --check --workspace /path/to/sample`. |
@@ -136,3 +159,15 @@ bazel build //:gate
 A checkout always requires the native gate. Set `ANTTPATH` to the absolute path of the trusted pinned checker to also check new and saved dispatch cases. Without it, the checkout visibly reports native replay only. The packaged build uses its own checker. The checker source stamp is checked; a version string cannot authenticate an executable. Trust the source of the bundle and verify an independently supplied archive digest before launching. `sha256sum -c SHA256SUMS` checks extracted files against the enclosed manifest.
 
 For local packaging, build the pinned AnTT release checker first (the specs gate documents the command). With its Cargo sources available, `python3 -IB tools/package-agent.py OpenRattle-linux-x86_64.pyz` assembles the offline installer and prints its SHA-256 digest. Supply a new `.tar.gz` path for the portable archive. The packager uses an explicit application file list, copies the runtime, checker library and notices, then runs the staged demo. Neither format needs project state, pilot traces, provider registration or API keys.
+
+## OpenCode credits
+
+Thanks to the [OpenCode contributors](https://github.com/anomalyco/opencode/tree/f6527bae1a0857affbbff321d37c53ceb2ff60b2/packages/tui/src). Copyright (c) 2025 opencode. The unchanged [MIT license](../notices/opencode/LICENSE) ships with the source and both installers.
+
+The Python `curses` implementation adapts the following from the pinned `packages/tui/src` tree:
+
+- `component/dialog-config.tsx`, `component/dialog-theme-list.tsx`, `component/command-palette.tsx` and `ui/dialog-select.tsx`: grouped settings, value cycling, theme previews, title-first filtering and navigation.
+- `context/session-tabs-model.ts` and `feature-plugins/prompt/footer.tsx`: tab order, active-tab overflow and adaptive shortcut hints.
+- `theme/assets/{opencode,catppuccin,gruvbox,nord,solarized,tokyonight}.json`: eight color roles per dark and light variant, mapped to xterm colors.
+
+OpenRattle owns its session, tools, approval flow, preferences and replay policy. It has no official affiliation with OpenCode.

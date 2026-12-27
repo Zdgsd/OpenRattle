@@ -43,7 +43,9 @@ If your shell cannot find `openrattle`, run `export PATH="$HOME/.local/bin:$PATH
 openrattle --tour
 ```
 
-Type any request. Review the `Hello` → `Welcome` diff, type `yes`, then try `/undo`. The tour uses scripted replies, real review controls and a temporary project that disappears on exit. `openrattle --doctor` checks your setup offline. `openrattle --demo` runs the non-interactive demonstration.
+Type any request. Review the `Hello` → `Welcome` diff, type `yes`, then try **F4** to inspect the edit. Press **Esc**, then `/undo` to review its reversal. The tour uses scripted replies, real review controls and a temporary project that disappears on exit. `openrattle --doctor` checks your setup offline. `openrattle --demo` runs the non-interactive demonstration.
+
+**Personalize the terminal:** run `openrattle --settings` or press **F2**. Type a setting name to filter, use **←/→** to change it, or press **Enter** on Theme to preview colors. **Esc** returns to your draft. [Preferences and storage](docs/WORKSPACE.md#terminal-settings).
 
 For real work, open a **disposable project** without secrets, separate from the installation. Press **Tab** to choose a connection, or select one at launch:
 
@@ -57,10 +59,12 @@ openrattle /path/to/sample --url http://127.0.0.1:8080 --model your-model
 
 | In the terminal | Action |
 |---|---|
-| **Ctrl-P** · `/` | Search commands or complete a slash command. |
+| **Ctrl-P** · `/` | Search commands and settings or complete a slash command. |
+| **F1** · **F2** · **F3** · **F4** | Shortcuts, settings, session dashboard and read-only diff browser. |
+| **Ctrl-F** · `/tasks` | Find a line in the chat or manage the task checklist. |
 | **Shift-Tab** · `@` then **Tab** | Switch between Plan and Build, or complete a visible project path. |
 | **Ctrl-B** · **Ctrl-T** · **Ctrl-Y** | Toggle the workspace sidebar, cycle themes or expand tool excerpts. |
-| `/new` · `/sessions` | Start another chat or switch back during this run. |
+| `/new` · `/sessions` | Open or switch tabs. **Ctrl-X** then **1–7** selects a tab directly. Chats stay in memory. |
 | `/changes` · `/undo` | Inspect edits or review reversing the latest one. |
 | **Esc** · **Ctrl-C** · **Ctrl-D** | Decline a review or stop generation, interrupt a request, or exit at the prompt. |
 
@@ -207,4 +211,6 @@ Rattle implementation, AnTT specifications, negative tests, provider boundaries,
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+OpenRattle is Apache-2.0. See [LICENSE](LICENSE).
+
+**Thanks to [OpenCode](https://github.com/anomalyco/opencode)** for the terminal settings, theme preview, command palette, tab and footer behavior adapted here. Six color palettes use values from its theme assets. Copyright (c) 2025 opencode, [MIT License](notices/opencode/LICENSE). [Sources and changes](docs/WORKSPACE.md#opencode-credits). OpenRattle is independently maintained.
