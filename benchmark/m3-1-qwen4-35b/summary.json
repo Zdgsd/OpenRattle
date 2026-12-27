@@ -1,0 +1,42 @@
+{
+  "results": {
+    "ordinary": {
+      "recovered": 6,
+      "target": 6,
+      "previous": 6,
+      "lost": 0,
+      "repairs": 6,
+      "confirmations": 0,
+      "accepted": 6,
+      "false_accept": 0,
+      "false_reject": 0,
+      "inconclusive": 0,
+      "attempts": 50,
+      "trials": 6,
+      "timeouts": 0,
+      "tokens": 48370,
+      "tokens_per_recovery": 8061.666666666667,
+      "median_seconds": 3.791707
+    },
+    "targeted": {
+      "recovered": 6,
+      "target": 6,
+      "previous": 6,
+      "lost": 0,
+      "repairs": 8,
+      "confirmations": 2,
+      "accepted": 6,
+      "false_accept": 0,
+      "false_reject": 0,
+      "inconclusive": 0,
+      "attempts": 48,
+      "trials": 6,
+      "timeouts": 0,
+      "tokens": 47969,
+      "tokens_per_recovery": 7994.833333333333,
+      "median_seconds": 2.981572
+    }
+  },
+  "manifest": "9099c4b3c211b8a3ab82c95f59e54f8439e1a3e62da63bfe3488af97ffbcde1a",
+  "records": "0a313bd287a4126ee73cb06ed6b977742d0aa13b0d60f7d7a14814340c8716c6"
+}

@@ -1,6 +1,6 @@
 # M3: recovery from a known partial fix
 
-**December 27, 2026.** Ordinary feedback recovered **6/6** trials. With the targeted reminder, **4/6** recovered. Every final patch passed the independent audit. Two targeted turns stopped before acceptance. Keep the reminder opt-in.
+**December 27, 2026.** Ordinary feedback recovered **6/6** trials. With the targeted reminder, **4/6** recovered. Every final patch passed the independent audit. Two targeted turns stopped before acceptance. A [separate follow-up](#m31-results) with approved repeat checks recovered **6/6 in both arms**. Keep the reminder opt-in.
 
 [Pre-run protocol at `34a3f05`](https://github.com/Zdgsd/OpenRattle/blob/34a3f05/benchmark/REPAIR.md) · [run revision](https://github.com/Zdgsd/OpenRattle/tree/3ac3181f312c23bc04379fb849a42f11c2e4719f) · [manifest](m3-qwen4-35b/manifest.json) · [12 trials](m3-qwen4-35b/records.jsonl) · [summary](m3-qwen4-35b/summary.json)
 
@@ -44,13 +44,35 @@ The difference in recovery was −33.3 percentage points. As a descriptive check
 
 ### Follow-up on the two stops
 
-The original records omit the last tool and reason. An [offline regression test](../tests/test_repair.py) reproduced a possible cause: reading and requesting a second test after a pass stopped the turn before asking for a new approval. The test cannot identify which final tool the live model requested. `968bec9` permits a fresh approved confirmation within the existing four-run limit; failure or refusal blocks readiness. New benchmark records include the last tool, phase and blocked reason. The 12 live trials remain unchanged. The update has scripted coverage only.
+The original records omit the last tool and reason. An [offline regression test](../tests/test_repair.py) reproduced a possible cause: reading and requesting a second test after a pass stopped the turn before asking for a new approval. The test cannot identify which final tool the live model requested. `968bec9` permits a fresh approved confirmation within the existing four-run limit; failure or refusal blocks readiness. New benchmark records include the last tool, phase and blocked reason. The original 12 live trials remain unchanged.
 
 ### M3.1 protocol before inference
 
 Run one separate series with the confirmation change. Repeat the [original protocol](#protocol-before-inference) exactly once: same three tasks, two repetitions, shuffled arms, seeds, local deployment, prompts, 12 attempts, four test slots, grading and audit. Stop at 12 trials, retain failures, abort on control failure or input or deployment drift. No replacements, extra prompts or forced rechecks. Keep M3 frozen and report the two series separately.
 
 Primary outcome: accepted and passed audit per arm. Report false rejections, especially the two targeted `unique` cells, and show all blocked terminal tools and reasons. Record public exit codes and counts for completed post-seed runs. Count a confirmation only when the first run passed both tests and another separately approved run completed on that same snapshot. Report whether such trials reached acceptance. If none occur, the changed path remains unobserved live. Neither outcome can identify M3's omitted terminal calls or isolate a causal effect. Use the original paired task resampling method for the within-series comparison.
+
+### M3.1 results
+
+[Protocol at `3d5cce5`](https://github.com/Zdgsd/OpenRattle/blob/3d5cce5bbf2afbd2bc10c7fb663b5c3ddfda5b55/benchmark/REPAIR.md#m31-protocol-before-inference) · [run revision `9bb1340`](https://github.com/Zdgsd/OpenRattle/tree/9bb1340cbf02c84afaef9b74696fb99a93fcf957) · [manifest](m3-1-qwen4-35b/manifest.json) · [12 trials](m3-1-qwen4-35b/records.jsonl) · [summary](m3-1-qwen4-35b/summary.json)
+
+| Six trials per arm | Ordinary | Targeted |
+|---|---:|---:|
+| Accepted and passed audit | 6 | 6 |
+| Preserved target / restored previous behavior | 6 / 6 | 6 / 6 |
+| Post-seed checks (`repairs`) / of which confirmations | 6 / 0 | 8 / 2 |
+| Lost fixes / false acceptances / false rejections | 0 / 0 / 0 | 0 / 0 / 0 |
+| Timeouts / inconclusive audits | 0 / 0 | 0 / 0 |
+| Tool attempts / live responses | 50 / 32 | 48 / 30 |
+| Input + output tokens | 46,608 + 1,762 | 46,464 + 1,505 |
+| Total tokens / tokens per recovery | 48,370 / 8,061.67 | 47,969 / 7,994.83 |
+| Median / p95 turn | 3.792 / 4.456 s | 2.982 / 6.068 s |
+
+Both targeted `unique` trials used a fourth test slot: the initial regression, the seeded patch, a successful repair, then a successful confirmation on unchanged code. Each had a distinct completed execution and fresh fixture approval. Both reached acceptance after independent grading, at 11 and 9 attempts respectively. No turn was blocked. In the other ten cells only elapsed time changed among fields shared with M3. One of the two `unique` patches also differed from its M3 counterpart. The follow-up exercised the changed path live; the original cause remains unknown.
+
+All 62 replies had complete usage and zero cached tokens. Targeted minus ordinary was 0 percentage points in recovery, −0.83% in tokens per recovery and −0.810 s in median turn time. The 27 paired draws gave descriptive 95% intervals of [0, 0] points, [−18.08%, +26.30%] and [−0.962, +0.700] s respectively. Prices remain unknown. Three tasks with perfect scores in both arms give little information about other tasks.
+
+For this series use `9bb1340`, `RUN` pointing to `benchmark/m3-1-qwen4-35b` in this branch and the [commands below](#reproduce) with a new scratch directory. The same Qwen4 35B model, draft, read-only mount, device/inode pairs, server settings, alias and executable hashes were checked again. The live command ran in a separate local clone with `TMPDIR="$d"`. The `repair-v2` evaluator checks approval sequences, distinct operation IDs and matching confirmation inputs before dropping the private journal. Regrading checks the saved counts against the recorded results and source and repeats the audit. Seven offline controls passed, both scripted arms recovered 6/6, and regrading the live data reproduced both summaries in the run clone and original checkout at `9bb1340`. Summary SHA-256: `644e04313048a81e97aebdf3d7fe1348a5d4c5eb757716e10454007c81542cc1`.
 
 ## Reproduce
 
@@ -65,7 +87,7 @@ python3 -B -m benchmark.repair_eval --bwrap "$BWRAP" --regrade "$RUN"
 
 The first two scripted arms each recovered 6/6. Offline regrading reproduced all 12 live grades, including both false rejections, in the running checkout and separately from the recorded Python sources with the same gate. Regrading reruns isolated behavioral probes; the recorded controller decision, timing and usage remain trusted observations. The summary SHA-256 is `a8d02447f884702ac14689365c2126ef5b83ef0ec996f3a1f23c31600eb54f1d`.
 
-The one live run used the [pinned M0 local deployment](README.md#run-or-regrade). The local file digests matched the main and draft pins. The server's `-m` and `-md` arguments, read-only `/models` mount and both host/container device and inode pairs matched. The requested ID was `qwen4-35b`, the separately checked legacy routing alias was `qwythos-35b`, and the server reported `b13597-cbaade73f`. With that setup, the command was:
+The original live run used the [pinned M0 local deployment](README.md#run-or-regrade). The local file digests matched the main and draft pins. The server's `-m` and `-md` arguments, read-only `/models` mount and both host/container device and inode pairs matched. The requested ID was `qwen4-35b`, the separately checked legacy routing alias was `qwythos-35b`, and the server reported `b13597-cbaade73f`. With that setup, the command was:
 
 ```sh
 OPENRATTLE_MODEL=qwen4-35b OPENRATTLE_URL=http://127.0.0.1:8080 \

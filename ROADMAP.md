@@ -157,7 +157,7 @@ The UI may remain partly or entirely outside the verified core. It must never di
 
 M0 completed the [grader controls](benchmark/README.md#m0-workspace-grader-control) and [Qwen4 35B workspace calibration](benchmark/m0-qwen4-35b/). All three arms passed 6/6 small Python attempts. Compact Ponytail cost 20.88% more tokens per pass than stock. The broader quality comparison remains open.
 
-In the [M3 comparison](benchmark/REPAIR.md), ordinary feedback recovered 6/6 seeded partial fixes. Targeted feedback recovered 4/6 with two false rejections and 48.69% higher token use per recovery. All final patches passed the independent audit. The reminder stays opt-in. The follow-up change to reviewed repeat tests has offline coverage only.
+In the [M3 comparison](benchmark/REPAIR.md), ordinary feedback recovered 6/6 seeded partial fixes. Targeted feedback recovered 4/6 with two false rejections and 48.69% higher token use per recovery. All final patches passed the independent audit. In [M3.1](benchmark/REPAIR.md#m31-results) both arms recovered 6/6, including two targeted trials with separately approved repeat tests. The reminder stays opt-in.
 
 A lower error rate is a claim that needs an evaluation, not a slogan.
 
