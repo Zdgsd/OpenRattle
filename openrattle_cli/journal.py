@@ -29,6 +29,10 @@ def fingerprint(file):
     return file_id(file).hex() if file else None
 
 
+def is_digest(value):
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
+
+
 def clock():
     return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
 
@@ -58,7 +62,7 @@ def check_entry(request, op):
             and op["permit"] == binding(request, op, op["target"], op["expires"]), "invalid execution permit")
     target = op["target"]
     if op["tool"] == "test":
-        require(isinstance(target.get("snapshot"), str), "invalid journal snapshot")
+        require(is_digest(target.get("snapshot")) and is_digest(target.get("recipe")), "invalid journal snapshot")
         if "result" in op:
             result = op["result"]
             require(result in ({"outcome": "no-report"}, {"outcome": "expired"})
@@ -66,7 +70,11 @@ def check_entry(request, op):
                         and (result["tests"] is None or natural(result["tests"]))), "invalid journal test result")
     else:
         require(isinstance(target.get("path"), str) and {"before", "after"} <= target.keys()
-                and target["before"] != target["after"], "invalid journal edit")
+                and target["before"] != target["after"] and all(target[k] is None or is_digest(target[k])
+                for k in ("before", "after")), "invalid journal edit")
+        if request["scope"] == "python-change":
+            require(op["tool"] == "edit" and is_digest(target.get("candidate")) and is_digest(target.get("snapshot")),
+                    "invalid Python change snapshot")
         if "result" in op:
             require(op["result"] in ({"outcome": "applied"}, {"outcome": "conflict"}, {"outcome": "expired"}),
                     "invalid journal write result")
@@ -239,6 +247,8 @@ class Journal:
         return approved
 
     def _advance(self, ticket, action, target=None):
+        if not self.active or not self.active["calls"]:
+            raise RuntimeError("No current execution.")
         op = self.requests[-1]["calls"][-1]
         phase = PHASE.get(op["events"][-1], 0)
         same = (self.ticket is ticket and op["id"] == ticket.identity and op["permit"] == ticket.permit

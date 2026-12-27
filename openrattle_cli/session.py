@@ -85,7 +85,7 @@ class Session:
                     raise Refused("This request permits edits to Python files only.")
                 result = self.workspace.edit(**args)
                 self.edits += 1
-                self.evidence.applied(self.workspace.undo_stack[-1])
+                self.evidence.applied(self.workspace.undo_stack[-1], attempt["target"])
                 if args["path"] in self.workspace.stale:
                     self.workspace.stale.remove(args["path"])
                     self.state.learn("refresh-edit", self.tell)

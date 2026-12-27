@@ -11,6 +11,8 @@ def replay_check(request):
     """Reconstruct the three gate inputs from a complete, answered Python change record."""
     end = request["end"]
     before, after = {}, {}
+    candidate = None
+    continuous = True
     run = None
     for op in request["calls"]:
         events = op["events"]
@@ -22,11 +24,14 @@ def replay_check(request):
             target = op["target"]
             path = target["path"]
             require(path.endswith(".py"), "non-Python change in journal")
+            if candidate is not None and candidate != target["snapshot"]:
+                continuous = False
+            candidate = target["candidate"]
             before.setdefault(path, target["before"])
             after[path] = target["after"]
             run = None
     observed = end.get("observed")
-    current = (run is not None and before != after and observed == {
+    current = (run is not None and continuous and candidate == run["target"]["snapshot"] and before != after and observed == {
         "snapshot": run["target"]["snapshot"], "reviewed": digest(after)})
     result = run["result"] if run else {}
     check = evidence_check(current, result.get("code") == 0, bool(result.get("tests")))
@@ -38,17 +43,22 @@ class ChangeEvidence:
     def __init__(self):
         self.reviewed: dict[str, tuple[bytes | None, bytes]] = {}
         self.in_scope = True
+        self.candidate: str | None = None
+        self.continuous = True
         self.receipt: TestReceipt | None = None
         self.observed: dict | None = None
         self.missing = "no completed test run"
 
-    def applied(self, change):
+    def applied(self, change, target):
         if self.receipt:
             self.receipt = None
             self.missing = "edited after the test run; run tests again"
         if not change.path.endswith(".py") or (len(self.reviewed) >= 512 and change.path not in self.reviewed):
             self.in_scope = False
             return
+        if self.candidate is not None and target["snapshot"] != self.candidate:
+            self.continuous = False
+        self.candidate = target.get("candidate")
         # Keep the first reviewed input and the latest reviewed output, even
         # when intermediate edits have fallen off the session undo stack.
         if change.path in self.reviewed:
@@ -70,6 +80,8 @@ class ChangeEvidence:
             return "no reviewed net Python change"
         if self.receipt is None:
             return self.missing
+        if not self.continuous or (self.candidate is not None and self.receipt.snapshot != self.candidate):
+            return "Python snapshot changed outside reviewed edits; start a fresh request"
         try:
             files = sources(workspace)
         except (OSError, Refused):

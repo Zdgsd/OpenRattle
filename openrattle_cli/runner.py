@@ -10,6 +10,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from .state import digest
 from .workspace import Declined, Refused
 
 # A self-contained local install may have an extracted distro binary. Do
@@ -126,15 +127,15 @@ def run_tests(workspace):
     if not test_tools_installed():
         raise Refused("Tests unavailable: install Bubblewrap and util-linux. No host execution fallback.")
     files = sources(workspace)
-    digest = snapshot_id(files)
+    snapshot = snapshot_id(files)
     journal = workspace.journal
 
     def target():
         # Bind the complete isolation recipe, normalizing only the private copy's location.
-        return {"snapshot": digest, "argv": sandbox_argv("<snapshot>"), "timeout": SECONDS, "limit": LIMIT}
+        return {"snapshot": snapshot, "recipe": digest([sandbox_argv("<snapshot>"), SECONDS, LIMIT])}
 
     with journal.operation("test", target()) as ticket:
-        workspace.tell(f"Test /work · {len(files)} Python files · snapshot {digest[:16]}\n"
+        workspace.tell(f"Test /work · {len(files)} Python files · snapshot {snapshot[:16]}\n"
                        f"{' '.join(RECIPE)}\nRead-only copy, isolated network. Output goes to the model.")
         if not journal.approve(ticket, "Run this project's Python code in Bubblewrap?"):
             raise Declined("Test declined. Request stopped.")
@@ -151,7 +152,7 @@ def run_tests(workspace):
             except (Refused, OSError, KeyboardInterrupt):
                 journal.result(ticket, {"outcome": "no-report"})
                 raise
-            receipt = TestReceipt(digest, code, clean_count(output))
+            receipt = TestReceipt(snapshot, code, clean_count(output))
             journal.result(ticket, {"code": code, "tests": receipt.tests})
     workspace.tell(f"Test process exited {code}.\n{output}")
     return receipt, f"Test process exit {code}. Inspect output for discovery and failures:\n{output}"
