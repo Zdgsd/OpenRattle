@@ -55,6 +55,8 @@ For a project with one failing `unittest` and at least one pass, try **`/repair-
 
 On a fresh build, try `--repo-search files` for recursive filename globs or `--repo-search python` to add Python definition and reference lookup. Combine either with `--read-pages` to inspect specific lines. A full read is still required before editing an existing file. [Search examples and limits](docs/WORKSPACE.md#finding-files-and-python-names) · [Scripted input counts](benchmark/README.md#m4-scripted-range-read-control).
 
+For a finite Python request, `--budget 12 --reserve-verification` [keeps room for a test and a final answer](docs/WORKSPACE.md#reserving-time-to-verify). It can stop a request early. Rebuild `//:gate` with the CLI for this branch.
+
 - `/tools` lists the workspace tools. `/status` reports output tokens per second of provider time when usage is available.
 - On this branch, `/journal` shows the latest request and its recorded decisions. After an interrupted operation, [inspect the files and use `/recover`](docs/WORKSPACE.md#execution-journal-and-recovery) before continuing.
 - `/memory` lists project notes. `/forget 2` removes one after confirmation and clears the chat.

@@ -93,6 +93,25 @@ The agent still loads the entire bounded file locally. It sends only the request
 
 With pages enabled, a refused replacement that needs a full read tells the model to omit `offset` and `limit`. For a Python change with a finite budget, it also gives the remaining attempts at that call. Later calls in the same batch spend from that count. Leave at least one attempt unused after testing: a final answer requires room for another model request. A passing test on the last attempt still ends a Python change as `Blocked`.
 
+### Reserving time to verify
+
+On a fresh build of the CLI and `//:gate`, try:
+
+```sh
+./openrattle --workspace /path/to/sample --budget 12 --reserve-verification \
+  --read-pages --repo-search python --stage-python "Fix the off-by-one error in bounds.py"
+```
+
+`--reserve-verification` is off by default. It applies to finite Python change, staging, repair and retry requests. It works with the original search and read tools too. Ordinary chat and unlimited requests keep their usual behavior. The limit counts tool attempts, not seconds or tokens.
+
+With four or fewer attempts left, the model gets a short instruction for that round. The [native gate](TOOL-LOOP-TRANSITIONS.md#workspace-entry-point) checks each eligible proposal, even if a batch began with more room:
+
+- **Before a net edit:** at four attempts, use a full `.py` read if needed. At three, only an edit fits. Creating a new file or editing an already read file can skip the read. A page or search cannot replace a full read.
+- **After an edit:** keep two attempts for a fresh test and the answer. An additional edit must also leave two, even if an earlier test passed. After a test, the model can report its result. A failed repair that can continue needs another edit.
+- **At one:** only a final answer fits. Answering uses no tool attempt. It still requires an unspent attempt to start the model round.
+
+Every refusal still costs an attempt. A call that conflicts with the reservation stops the request `Blocked` before that operation or the rest of its batch runs. A repair or retry needs at least four attempts to start with this option. Its initial checks and any restored edit still consume budget. The reservation cannot predict the right file, guarantee a valid edit or make the model finish. The agent never runs a test automatically in place of a different request. Review each edit and test, and check `/status` and `/candidate` after a stop.
+
 ### Python change checks
 
 Use `/python-change TASK` in the terminal or `./openrattle --workspace /path/to/sample --python-change "Fix the off-by-one error in bounds.py"` from a fresh build. This requests **one reviewed Python change with a local test check**. It requires Bubblewrap and util-linux, restricts edits to `.py` files and keeps the usual approval for every diff and test run. Review the final diff and test coverage yourself. Approved edits go directly to the project and remain there on failure.

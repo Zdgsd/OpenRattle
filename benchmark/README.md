@@ -217,6 +217,29 @@ python3 -B -m benchmark.retrieval_eval --bwrap "$BWRAP" --regrade "$d/live"
 
 For an existing series, pass its directory to `--regrade` at the recorded revision. This checks the input and artifact digests, schedule, usage totals, actions and grades. It reconstructs credited reads against the original text and reapplies each saved replacement to a disposable copy for fresh Bubblewrap probes. Recorded actions, promotion decisions, usage and timings remain observations. Digests require a trusted summary. A scripted success checks the harness; its calls and answers were supplied in advance.
 
+## M4.1 verification budget
+
+**[Qwen4 35B results](m4-1-qwen4-35b/):** both arms accepted 5/6 changes. Every pair produced the same patch. The two unfinished turns spent the remaining budget on additional inspection after passing their tests. Reservation gained one completion and lost one; it stays opt-in.
+
+The [paired protocol](RESERVATION.md) compares `--reserve-verification` on and off on three [additional functions](reserve_tasks.py). Both arms enable `--read-pages --repo-search python`. The baseline is called `stock` within this series. The primary outcome is independent acceptance within the same 12-attempt budget. [Native and scripted controls](../docs/RESEARCH.md#m4-verification-budget) cover the cutoff separately.
+
+Use a full checkout at `f89cc93c8238d19f127cea737a84771ef4f4771a` with the matching `//:gate`, trusted `BWRAP` path and the [M0 sandbox setup](#run-or-regrade). For saved records set `RUN` to their absolute directory. Choose a fresh private `d` outside the checkout for scripted controls. These commands make no model requests:
+
+```sh
+python3 -B -m benchmark.retrieval_eval --reserve-study --bwrap "$BWRAP" --out "$d/controls"
+python3 -B -m benchmark.retrieval_eval --reserve-study --bwrap "$BWRAP" --regrade "$d/controls"
+python3 -B -m benchmark.retrieval_eval --reserve-study --bwrap "$BWRAP" --regrade "$RUN"
+```
+
+For a separately registered live series, first check both pinned files, the service command, read-only mount, template, settings and `qwythos-35b` alias as in [M4](#m4-repository-search). The runner checks both file digests and requests `qwen4-35b`.
+
+```sh
+python3 -B -m benchmark.retrieval_eval --reserve-study --bwrap "$BWRAP" --out "$d/live" --live \
+  --weights "$WEIGHTS" --draft "$DRAFT" --server-dir /models
+```
+
+The regrader checks the recorded series, task order, usage, read evidence and grades. It checks the shape of the reported hint counts and stops. It trusts observations such as which requests the model saw and how long the turn took.
+
 ## What the pilot measured
 
 | Outcome | Conventional | Controlled |

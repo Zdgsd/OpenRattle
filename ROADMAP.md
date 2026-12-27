@@ -113,6 +113,7 @@ Build coding-agent features on top of the policy and execution boundary:
 - [x] File listing, bounded file reads and literal text search.
 - [x] [Optional line ranges](docs/WORKSPACE.md#reading-by-line) on the existing read tool. [Scripted token counts](benchmark/README.md#m4-scripted-range-read-control) include the schema overhead.
 - [x] [Recursive filename globs and lexical Python definition and reference search](docs/WORKSPACE.md#finding-files-and-python-names) within the visible workspace. Scope-aware references and repository maps remain open.
+- [x] [Optional reservation for a full read, edit, test and final answer](docs/WORKSPACE.md#reserving-time-to-verify) on finite Python requests. [Native and workspace controls](docs/RESEARCH.md#m4-verification-budget) include a cutoff inside a batch.
 - [x] Structured single-file replacement with exact matching and reviewed application.
 - [x] Diff preview before approval.
 - [x] [Report Python change readiness separately from a model answer](docs/WORKSPACE.md#python-change-checks). Require current local evidence and invalidate it on a later edit or unsuccessful retry. Retained complete Python change decisions can be replayed offline.
@@ -163,6 +164,8 @@ M0 completed the [grader controls](benchmark/README.md#m0-workspace-grader-contr
 In the [M3 comparison](benchmark/REPAIR.md), ordinary feedback recovered 6/6 seeded partial fixes. Targeted feedback recovered 4/6 with two false rejections and 48.69% higher token use per recovery. All final patches passed the independent audit. In [M3.1](benchmark/REPAIR.md#m31-results) both arms recovered 6/6, including two targeted trials with separately approved repeat tests. The reminder stays opt-in.
 
 In the [M4 repository search series](benchmark/m4-qwen4-35b/), each configuration accepted 4/6 changes. The Python option gained two `cells` passes and lost two `valid_text` passes relative to filename search with pages. The comparison failed the predeclared quality margin. Keep the original defaults.
+
+In [M4.1](benchmark/m4-1-qwen4-35b/), each configuration accepted 5/6 changes. Patches matched within all six pairs. One additional post-test batch stopped at the reserved final slot. The option failed the quality margin and stays off by default.
 
 A lower error rate is a claim that needs an evaluation, not a slogan.
 

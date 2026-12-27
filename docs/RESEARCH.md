@@ -376,3 +376,47 @@ python3 -B -m unittest discover -s tests -p test_candidate.py -k repeating_a_pag
 The final suites passed 159 workspace tests at 94% and 90 benchmark tests at 84%. Ruff and Pyright passed. The separate native Blood run initially failed before executing the four comparisons because Clang could not load `libLLVM-18.so.18.1`. With `BLOOD_CC="$llvm/usr/bin/clang-18"` and `LD_LIBRARY_PATH="$llvm/usr/lib/x86_64-linux-gnu"` pointing into the local LLVM 18.1.8 extraction, `BLOOD_ENGINE=native nice -n 15 python3 -B -m unittest benchmark.test_evidence -v` passed all four.
 
 All 36 scripted trials and their regrades passed again at `de61624`. The frozen live records regraded at `0851a34`. The rebuilt local archive (`python3 -B tools/package-agent.py "$d/final-agent.tar.gz"`, SHA-256 `4178e5d079c6b6971a7b5bd157b273b48216dc5fc0d7538ce63a7e6eaad4fd3b`) passed the demo and all 453 checksums. In a disposable extraction with trusted Bubblewrap added, a scripted Chat provider and pseudo-terminal exercised `--stage-python` with pages and Python name search. The script requested a page, attempted an edit, read the full file after refusal, edited and tested. Each trial needed separate edit and test approvals and passed its single public test. At budget 5 it stopped `Blocked` with five requests and CLI exit 1. At budget 6 it returned a final answer and `CandidateReady` with six requests and exit 0. Both left the original files intact.
+
+### M4 verification budget
+
+**December 27, 2026.** The [M4 plan](DEVELOPMENT-PLAN.md#m4--improve-retrieval-planning-and-context-efficiency) calls for room to verify an edit before answering. The optional [reservation](WORKSPACE.md#reserving-time-to-verify) uses a [native predicate](TOOL-LOOP-TRANSITIONS.md#workspace-entry-point) on the charged remainder, evidence phase and proposed action. One model round can contain multiple charged calls. The Python session still needs positive remaining budget for every model round.
+
+| Behavior | First failure | Result |
+|---|---|---|
+| Reserve a full read, edit, test and answer | At `4a3c593`, the native test build reported `nothing named leaves_room is in scope`, the existing gate exited 1 and the CLI rejected the flag (exit 2). | At `141c800`, all 19 native tests passed. The gate matched the [Python thresholds](../openrattle_cli/policy.py) and both [Blood](../benchmark/conformance/evidence.blood) engines on all 60 inputs. |
+| Stop before conflicting effects, including in batches | [Staging](../tests/test_candidate.py) and [repair](../tests/test_repair.py) controls lacked the session option. | A page-only read at four remaining attempts was refused, while a full read, edit, test and answer fit. A duplicate ID spent its attempt and the last-slot test never started. A failed repair required another edit. A seven-attempt retry rechecked the restored change, edited, retested and answered. |
+| Compare the option on fresh functions | At `c44cf7b`, the [three new checks](../benchmark/test_reserve_eval.py) lacked the paired schedule and fixtures. | At `f89cc93`, ten evaluator tests passed. All 12 scripted trials passed and regraded in the run clone. The scripts needed only four tools and never saw a hint. A separate control reached the four-attempt boundary with identical earlier messages and a page request. |
+
+Focused commands, with the trusted paths and environment from [bounded repair verification](#bounded-repair-verification):
+
+```sh
+python3 -B -m unittest discover -s tests -p test_candidate.py -k reserve -k repeating_a_page -k full_read_after -v
+python3 -B -m unittest discover -s tests -p test_repair.py -k test_reserve_ -v
+BLOOD_ENGINE=vm python3 -B -m unittest benchmark.test_evidence.EvidenceTests.test_native_reserve_matrix_matches_blood -v
+BLOOD_ENGINE=native nice -n 15 python3 -B -m unittest benchmark.test_evidence -v
+python3 -B -m unittest benchmark.test_reserve_eval benchmark.test_retrieval_eval -v
+```
+
+The commands passed 11, 2, 1, 5 and 10 tests respectively. The native Blood environment used the LLVM paths in [M4 repository search controls](#m4-repository-search-controls). With the [same build, replay, checker, coverage and static check commands](#bounded-repair-verification), Bazel built all targets. Gate SHA-256: `cc865a0034ff260292d82d216d73bbd76b2c5c095ba08d05a93d04cd58c69808`. The first build of the new contract rejected the layout of a multiline `ensures`; placing its contents below the opening brace fixed the syntax. Using the [temporary compiler action procedure](#python-change-evidence), the original `contracts` and `theorem` actions exited 0. Each of five single body changes gave `contracts` exit 0 and `theorem` exit 1 at `tool_loop-leaves_room`: allow zero after a test, leave one after an edit, leave three after exploration, leave two after a full read, or invert the test exception while awaiting a check.
+
+AnTT admitted 17 core declarations with empty assumption lists and 244 separate replay declarations with zero rejections or holes. The type-error and hole controls each exited 1. Native replay matched 234 examples. No separate AnTT specification covers the reservation. The contract concerns the supplied counts and classifications. The session, gate driver, review inputs, filesystem and provider remain outside it. `proved = false` is unchanged.
+
+The workspace suite passed 169 tests at 94% statement coverage. The benchmark suite passed 94 tests at 84% including the VM comparisons. Ruff passed. Pyright first flagged the fixture's inferred integer-only budget; after annotating its uncapped case, it reported zero errors and warnings.
+
+`./openrattle --demo` and `python3 -B tools/package-agent.py "$d/agent.tar.gz"` passed. All 453 checksums matched in a temporary extraction of local archive `84b56de543278ad7c8e72b7214a96de0a21815a61104fa2e9cc27273682c6855`. With trusted Bubblewrap added, a loopback Chat fixture drove the packaged CLI through a pseudo-terminal. Each row used `--read-pages --repo-search python --stage-python "Fix delta"` in its own project. Every project retained its original files and the offline `--check` passed after each turn.
+
+| Budget | Reservation | Script | Approvals | Decision / CLI exit |
+|---:|---|---|---:|---|
+| 6 | on | Page, refused edit, full read, edit, passing test, answer | 2 | `CandidateReady` / 0 |
+| 4 | on | Page | 0 | `Blocked` / 1 |
+| 3 | off | Full read, edit, passing test | 2 | `Blocked` / 1 |
+| 4 | on | Full read, edit, additional read | 1 | `Blocked` / 1 |
+| 4 | on | Full read, edit, passing test, answer | 2 | `CandidateReady` / 0 |
+
+The original M4 records reproduced their grades at `0851a34`. Separately, projecting the 18 recorded change sequences onto `Policy.leaves_room` permitted all steps on all 12 passing traces. With unchanged proposals the four failed `cells` traces first conflict at search 9 and the two failed `valid_text` traces at full read 10. This projection treats full reads in the Python-only fixture as Python reads, keeps recorded refusals and assumes no response to changed feedback. It cannot establish a recovery or predict future proposals.
+
+**[M4.1 live comparison](../benchmark/m4-1-qwen4-35b/):** the [registered protocol](../benchmark/RESERVATION.md) used the two `--read-pages --repo-search python` configurations at `f89cc93`. The run used the [evaluator](../benchmark/README.md#m41-verification-budget) directly from Python in a clean clone. It compared `LocalModel.record` with the original M4 model record before calling `run(live, model, reserve_study=True)` and `regrade(live, reserve_study=True)`. All 12 records were retained at `88a2c8a`. Each arm accepted 5/6 changes. The one gain, one new loss, one pause and 0.39% higher token count per accepted change leave the quality gate open. Every pair had identical candidate digests. All 12 passed both independent probes. Neither unfinished turn earned acceptance.
+
+**After the comparison:** with two attempts remaining after a test, one optional call fits. In the failed `visible` trial the model proposed two together. At `c0a3418` the one-call and two-call controls both lacked an explicit batch warning. The pre-test message also lacked a request to test alone. At `b52eedad748a03521b1f4a9e775f5958a2fd40b1`, `python3 -B -m unittest discover -s tests -p test_candidate.py -k reserve_explains -k reserve_guides -v` passed both controls, including both batch sizes. The hint changes only with the flag active. The native rule and charges are unchanged. No live run measured this later wording.
+
+At that revision 170 workspace tests passed at 94% coverage and 94 benchmark tests at 84%. Ruff and Pyright passed. Both scripted series (12 and 36 trials) passed and regraded offline. `python3 -B tools/package-agent.py "$d/after-agent.tar.gz"` produced local archive `1daf307992bd6a154cfade416d58f43123e1352a26c88b5a6850fed96a8dfc9a`. The demo passed and all 453 checksums matched. In an extraction, the packaged session with a scripted provider and real isolated unittest completed a five-attempt request after one extra listing (`CandidateReady`, four attempts, five model requests). A listing and search in the same post-test batch stopped before the search (`Blocked`, five attempts, four requests). Each required two approvals and left the project unchanged. The installed preview was untouched.
