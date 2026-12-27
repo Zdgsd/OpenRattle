@@ -44,6 +44,8 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(row["attempts"], 7)
             self.assertEqual(row["tokens"], 40)
             self.assertEqual(row["repairs"], 1)
+            self.assertEqual(row["public_results"], [[0, 2]])
+            self.assertEqual(row["confirmations"], 0)
             self.assertIn("FAIL: test_previous", inputs[0])
             self.assertEqual("Repair 1/2" in inputs[0], arm == "targeted")
             self.assertNotIn("-7, -4, 2", str(inputs))
@@ -95,6 +97,17 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn("Public checks passed", row["stop_reason"])
         self.assertNotIn("private-", json.dumps(row))
 
+    def test_confirmation_is_a_new_completed_test_after_a_pass(self):
+        scripted = self.lab.solution(self.task)
+        replies = iter([*(scripted([], 0) for _ in range(3)),
+                        envelope("", [function_call("again", "test", "{}")]), envelope("done", [])])
+        row = self.lab.attempt(self.task, "targeted", 1, lambda *_: next(replies))
+        self.assertTrue(row["recovered"])
+        self.assertEqual(row["public_results"], [[0, 2], [0, 2]])
+        self.assertEqual(row["confirmations"], 1)
+        self.assertEqual(row["checked"], [self.task.fixed] * 2)
+        self.assertEqual(row["attempts"], 8)
+
     def test_scripted_roundtrip_and_changed_records(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(self.lab, "TASKS", (self.task,)):
             out = Path(tmp) / "series"
@@ -106,4 +119,13 @@ class RecoveryTests(unittest.TestCase):
             rows = path.read_text().splitlines()
             path.write_text("\n".join(rows[:-1]) + "\n")
             with self.assertRaises(ValueError):
+                self.lab.regrade(out)
+            first = json.loads(rows[0])
+            first["confirmations"] = 1
+            path.write_text("\n".join([json.dumps(first), *rows[1:]]) + "\n")
+            summary = out / "summary.json"
+            data = json.loads(summary.read_text())
+            data["records"] = self.lab.m0.digest(path.read_bytes())
+            summary.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "confirmation"):
                 self.lab.regrade(out)

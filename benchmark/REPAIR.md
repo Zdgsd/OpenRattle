@@ -46,6 +46,12 @@ The difference in recovery was −33.3 percentage points. As a descriptive check
 
 The original records omit the last tool and reason. An [offline regression test](../tests/test_repair.py) reproduced a possible cause: reading and requesting a second test after a pass stopped the turn before asking for a new approval. The test cannot identify which final tool the live model requested. `968bec9` permits a fresh approved confirmation within the existing four-run limit; failure or refusal blocks readiness. New benchmark records include the last tool, phase and blocked reason. The 12 live trials remain unchanged. The update has scripted coverage only.
 
+### M3.1 protocol before inference
+
+Run one separate series with the confirmation change. Repeat the [original protocol](#protocol-before-inference) exactly once: same three tasks, two repetitions, shuffled arms, seeds, local deployment, prompts, 12 attempts, four test slots, grading and audit. Stop at 12 trials, retain failures, abort on control failure or input or deployment drift. No replacements, extra prompts or forced rechecks. Keep M3 frozen and report the two series separately.
+
+Primary outcome: accepted and passed audit per arm. Report false rejections, especially the two targeted `unique` cells, and show all blocked terminal tools and reasons. Record public exit codes and counts for completed post-seed runs. Count a confirmation only when the first run passed both tests and another separately approved run completed on that same snapshot. Report whether such trials reached acceptance. If none occur, the changed path remains unobserved live. Neither outcome can identify M3's omitted terminal calls or isolate a causal effect. Use the original paired task resampling method for the within-series comparison.
+
 ## Reproduce
 
 Run the saved grades with the [recorded checkout](https://github.com/Zdgsd/OpenRattle/tree/3ac3181f312c23bc04379fb849a42f11c2e4719f), using the [M0 toolchain and build](m0-qwen4-35b/#reproduction-and-checks). Set `RUN` to the absolute path of **this branch's** `benchmark/m3-qwen4-35b` directory, `BWRAP` to the trusted absolute Bubblewrap executable and `d` to a new private directory outside the checkout. A changed implementation or executable digest causes a refusal.
