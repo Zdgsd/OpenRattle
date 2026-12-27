@@ -581,6 +581,59 @@ class CandidateTests(unittest.TestCase):
                 command(self.session(), "/discard-candidate")
         self.unchanged()
 
+    def test_compact_context_keeps_calls_fresh_reads_and_evidence(self):
+        source = BASE + '# ' + 'x' * 512 + '\n'
+        self.file.write_text(source)
+        self.new.write_text(source)
+        for compact in (False, True):
+            requests = []
+            script = iter([READ, READ, call('read', path='lib.py'), EDIT, TEST, READ, ANSWER])
+
+            def respond(messages):
+                requests.append([m.copy() for m in messages])
+                return next(script)
+
+            approvals = Mock(return_value=True)
+            s = self.session(approve=approvals, compact_context=compact)
+            s.provider.side_effect = respond
+            with self.subTest(compact=compact), patch.object(runner, 'sandbox', return_value=PASS):
+                self.assertEqual(s.stage('fix the first file'), 'CandidateReady')
+                self.assertEqual((s.attempts, s.requests, approvals.call_count), (6, 7, 2))
+                self.assertEqual(requests[2][-1]['content'], source)
+                self.assertEqual(requests[2][3]['content'] == source, not compact)
+                self.assertEqual(requests[3][5]['content'], source)
+                self.assertEqual(requests[4][5]['content'] == source, not compact)
+                self.assertIn('report the test result now' if compact else 'Python change request', requests[5][0]['content'])
+                self.assertNotIn('report the test result now', requests[4][0]['content'])
+                self.assertEqual(requests[-1][1]['content'], 'fix the first file')
+                tools = [m for m in requests[-1] if m['role'] == 'tool']
+                self.assertEqual([m['tool_call_id'] for m in tools], ['same'] * 6)
+                self.assertEqual(tools[2]['content'], source)
+                self.assertIn('privately', tools[3]['content'])
+                self.assertIn('Ran 1 test', tools[4]['content'])
+                self.assertEqual(tools[5]['content'], source.replace('return 0', 'return 1'))
+                self.assertIsNone(s.accepted)
+                self.assertEqual(self.file.read_text(), source)
+            command(self.session(), '/discard-candidate')
+
+    def test_compaction_cannot_hide_stalls_or_grant_an_edit_after_a_page(self):
+        self.file.write_text(BASE + '# ' + 'x' * 512)
+        page = call('read', path='app.py', limit=3)
+        s = self.session(page, EDIT, page, page, page, page, ANSWER, read_pages=True, compact_context=True,
+                         approve=Mock(side_effect=AssertionError))
+        self.assertEqual(s.stage('fix'), 'Blocked')
+        self.assertEqual((s.attempts, s.requests, s.edits), (6, 6, 0))
+        self.assertIn('4 identical', '\n'.join(self.log))
+        self.assertIn('Omit offset and limit', str(s.provider.call_args))
+        self.assertFalse(self.path.exists())
+
+    def test_compaction_never_finishes_in_place_of_an_answer(self):
+        s = self.session(READ, EDIT, TEST, ANSWER, budget=3, compact_context=True)
+        with patch.object(runner, 'sandbox', return_value=PASS):
+            self.assertEqual(s.stage('fix'), 'Blocked')
+        self.assertEqual((s.requests, s.checks), (3, 1))
+        self.unchanged()
+
     def test_reserve_explains_the_last_optional_call_and_stops_a_two_call_batch(self):
         listing = function_call("l", "list", '{"path":"."}')
         search = function_call("s", "search", '{"path":".","text":"value"}')
