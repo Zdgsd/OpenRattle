@@ -291,6 +291,109 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(self.file.read_text(), "someone else's change")
         self.assertTrue(self.new.exists())
 
+    def test_live_status_expires_on_plan_or_project_drift_journal_remains_historical(self):
+        self.stage()
+        for drift in (self.plan, self.file):
+            session = self.session()
+            with patch.object(runner, "sandbox", return_value=(0, "[1]\n")):
+                self.review(session)
+            self.assertIn("Accepted", session.status())
+            original = drift.read_bytes()
+            drift.write_text("{}")
+            self.assertIn("VerificationIncomplete", session.status())
+            drift.write_bytes(original)
+            self.assertNotIn("Accepted", session.status())
+            command(self.session(), "/journal")
+            self.assertIn("Accepted", self.log[-1])
+            command(session, "/rollback-candidate")
+            self.unchanged()
+            if drift == self.plan:
+                command(session, "/discard-candidate")
+                self.stage()
+
+    def test_plan_change_while_writing_cannot_be_reported_as_accepted(self):
+        session = self.stage()
+        write = session.workspace._commit
+
+        def drift(*args):
+            write(*args)
+            self.plan.write_text("{}")
+
+        with patch.object(runner, "sandbox", return_value=(0, "[1]\n")), \
+                patch.object(session.workspace, "_commit", side_effect=drift), self.assertRaises(Refused):
+            self.review(session)
+        self.assertTrue(session.workspace.journal.pending)
+        self.assertFalse(self.new.exists())
+        self.assertNotIn("Accepted", session.status())
+        restored = self.session()
+        command(restored, "/recover")
+        command(restored, "/rollback-candidate")
+        self.unchanged()
+
+    def test_lost_rollback_result_needs_acknowledgment_and_fresh_reverse_review(self):
+        session = self.stage()
+        with patch.object(runner, "sandbox", return_value=(0, "[1]\n")):
+            self.review(session)
+        write = session.workspace._commit
+
+        def interrupt(*args):
+            write(*args)
+            raise KeyboardInterrupt
+
+        with patch.object(session.workspace, "_commit", side_effect=interrupt), self.assertRaises(KeyboardInterrupt):
+            command(session, "/rollback-candidate")
+        restored = self.session()
+        self.assertTrue(restored.workspace.journal.pending)
+        self.assertFalse(self.new.exists())
+        self.assertEqual(self.file.read_text(), BASE.replace("0", "1"))
+        command(restored, "/recover")
+        with self.assertRaises(Refused):
+            command(self.session(approve=lambda _: False), "/rollback-candidate")
+        self.assertEqual(self.file.read_text(), BASE.replace("0", "1"))
+        command(self.session(), "/rollback-candidate")
+        self.unchanged()
+        with self.assertRaises(Refused):
+            self.review(self.session())
+
+    def test_corrupt_but_retained_stage_cannot_pass_as_omitted_history(self):
+        session = self.stage()
+        with patch.object(runner, "sandbox", return_value=(0, "[1]\n")):
+            self.review(session)
+        path = self.state / "journal.json"
+        data = json.loads(path.read_text())
+        data["requests"][0]["objective"] = digest("other task")
+        data["checksum"] = digest(data["requests"])
+        path.write_text(json.dumps(data))
+        with self.assertRaises(ValueError):
+            self.session()
+
+    def test_changed_recipe_removes_readiness_in_status_as_well_as_checkpoint(self):
+        session = self.stage()
+        with patch.object(runner, "SECONDS", 8):
+            command(self.session(), "/candidate")
+            self.assertIn("stale", self.log[-1])
+            self.assertIn("VerificationIncomplete", session.status())
+
+    def test_modified_project_tests_do_not_qualify_for_the_external_review(self):
+        session = self.session(call("edit", path="test_fake.py", old="", new="pass"), TEST, ANSWER)
+        with patch.object(runner, "sandbox", return_value=PASS):
+            command(session, "/stage-python change two files")
+        self.plan.write_text(json.dumps(self.cases | {"paths": ["test_fake.py"]}))
+        with self.assertRaisesRegex(Refused, "test files"):
+            self.review(session)
+        self.assertFalse((self.root / "test_fake.py").exists())
+
+    @unittest.skipUnless(os.environ.get("OPENRATTLE_TEST_BWRAP"), "set a trusted OPENRATTLE_TEST_BWRAP")
+    def test_probe_cannot_credit_a_preloaded_module_of_the_same_name(self):
+        (self.root / "json.py").write_text("def dumps(n): return 'wrong'\n")
+        self.cases["cases"] = [{"module": "json", "function": "dumps", "args": [1], "expected": "1"}]
+        self.plan.write_text(json.dumps(self.cases))
+        with patch.object(runner, "BWRAP", Path(os.environ["OPENRATTLE_TEST_BWRAP"])):
+            self.stage()
+            self.review(self.session())
+        self.assertIn("VerificationFailed", self.log[-1])
+        self.unchanged()
+
     @unittest.skipUnless(os.environ.get("OPENRATTLE_TEST_BWRAP"), "set a trusted OPENRATTLE_TEST_BWRAP")
     def test_external_function_checks_in_real_sandbox_can_override_local_success(self):
         (self.root / "test_public.py").write_text("import unittest, app\nclass Case(unittest.TestCase):\n"
