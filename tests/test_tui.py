@@ -1,5 +1,6 @@
 """Drive the full-screen front end with terminal keys, real commands and a local model fixture."""
 import curses
+import json
 import os
 import select
 import signal
@@ -11,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from openrattle_cli import terminal
+from openrattle_cli import parallel, runner, terminal
 from openrattle_cli.policy import GATE, ROOT
 from openrattle_cli.provider import envelope, function_call
 from openrattle_cli.tui import Screen, wrap
@@ -42,6 +43,8 @@ class Window:
 
     def get_wch(self):
         key = next(self.keys)
+        if key is KeyboardInterrupt:
+            raise KeyboardInterrupt
         if key is None:
             raise curses.error('timeout')
         if key == curses.KEY_RESIZE:
@@ -162,6 +165,58 @@ class TerminalTests(unittest.TestCase):
             finally:
                 if process.poll() is None:
                     process.kill()
+
+    @unittest.skipUnless(GATE.is_file(), 'build //:gate for native sessions')
+    def test_parallel_approvals_and_interruptions_match_across_workspace_clients(self):
+        for mode in ('ask', 'python-change', 'stage-python'):
+            for client in ('tui', 'plain', 'once', 'pipe'):
+                for answer in ('yes', 'no', ' yes ', 'deny test', 'interrupt') if client != 'pipe' else ('yes',):
+                    with self.subTest(mode=mode, client=client, answer=answer):
+                        self.review_case(mode, client, answer)
+
+    def review_case(self, mode, client, answer):
+        path = self.root / 'app.py'
+        path.write_text('value = 0\n')
+        (self.root / 'lib.py').write_text('other = 2\n')
+        pair = [function_call(p, 'read', json.dumps({'path': p})) for p in ('app.py', 'lib.py')]
+        edit = function_call('e', 'edit', '{"path":"app.py","old":"0","new":"1"}')
+        replies = [envelope('', pair), envelope('', [edit]), envelope('', [function_call('t', 'test', '{}')]),
+                   envelope('done', [])]
+        args = ['openrattle', '--workspace', str(self.root), '--parallel-reads', '--budget', '5']
+        task = 'fix' if mode == 'ask' else f'/{mode} fix'
+        interactive = client in ('tui', 'plain')
+        args += ['--' + client] if interactive else ['--' + mode, 'fix']
+        approved = client != 'pipe' and answer in ('yes', 'deny test')
+        tested = approved and answer == 'yes'
+        interrupted = answer == 'interrupt'
+        answers = ['yes', 'no' if answer == 'deny test' else 'yes'] if approved else [answer]
+        keys = [KeyboardInterrupt] if interrupted else list('\n'.join(answers) + '\n')
+        win = Window([*task, '\n', *keys, *'/quit\n'])
+        lines = [KeyboardInterrupt] if interrupted else answers
+        lines = [task, *lines, '/quit', '/quit'] if interactive else [*lines, EOFError]
+        report = '.\n' + '-' * 70 + '\nRan 1 test in 0.001s\n\nOK\n'
+        with tempfile.TemporaryDirectory() as state, patch.dict(os.environ, XDG_STATE_HOME=state, TERM='xterm'), \
+                patch('sys.stdin.isatty', return_value=client != 'pipe'), patch('sys.stdout.isatty', return_value=True), \
+                patch('curses.wrapper', side_effect=lambda fn: fn(win)), patch('sys.stdout.write'), \
+                patch('sys.argv', args), patch('builtins.input', side_effect=lines) as stdin, \
+                patch.object(terminal.Provider, '__call__', side_effect=replies) as ask, \
+                patch.object(parallel, 'ordered', wraps=parallel.ordered) as groups, \
+                patch.object(runner, 'BWRAP', Path('/usr/bin/true')), patch.object(runner, 'sandbox', return_value=(0, report)) as run:
+            status = terminal.main()
+            data = json.loads(next(Path(state).rglob('journal.json')).read_bytes())['requests'][-1]
+            self.assertEqual(path.read_text(), 'value = 1\n' if approved and mode != 'stage-python' else 'value = 0\n')
+            self.assertEqual(any(Path(state).rglob('candidate.json')), approved and mode == 'stage-python')
+            self.assertEqual(run.call_count, int(tested))
+            self.assertEqual(groups.call_count, 1)
+            self.assertEqual(ask.call_count, 2 + approved + tested)
+            if client in ('pipe', 'tui'):
+                stdin.assert_not_called()
+            end = 'answered' if tested else 'interrupted' if interrupted else 'declined'
+            self.assertEqual(data['end']['outcome'], end)
+            events = [call['events'][-1] for call in data['calls']]
+            expected = ['completed', 'completed' if tested else 'declined'] if approved else ['cancelled' if interrupted else 'declined']
+            self.assertEqual(events, ['read-only', 'read-only', *expected])
+            self.assertEqual(status, 0 if interactive or tested else 130 if interrupted else 1)
 
     @unittest.skipUnless(GATE.is_file(), 'build //:gate for native sessions')
     def test_auto_tui_runs_real_review_and_commands_once_and_plain_remains_available(self):
