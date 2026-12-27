@@ -58,9 +58,10 @@ class Session:
         elif journal.pending:
             self.decision = ("Blocked", "unknown outcome; use /recover")
         elif self.decision[0] in ("CandidateReady", "VerificationFailed"):
-            self.decision = self.evidence.assess(self.workspace)
+            self.decision = self.evidence.assess(self.checked_workspace)
         verdict, reason = self.decision
-        return f"{self.last}\nPython change · {verdict} · {reason}"
+        kind = "Private candidate" if self.checked_workspace.python_scope == "stage-python" else "Python change"
+        return f"{self.last}\n{kind} · {verdict} · {reason}"
 
     def clear(self):
         self.history.clear()
@@ -119,7 +120,22 @@ class Session:
             self.tell(f"{name}: file or isolation operation failed.")
             return "Operation failed. Check the visible path and tool availability.", None
 
+    def stage(self, prompt):
+        from .candidate import Candidate
+
+        original = self.workspace
+        candidate = Candidate(original)
+        candidate.begin()
+        self.clear()
+        self.workspace = candidate
+        try:
+            return self.turn(prompt, python_change=True)
+        finally:
+            self.clear()
+            self.workspace = original
+
     def turn(self, prompt, *, python_change=False):
+        self.checked_workspace = self.workspace
         self.python_change = python_change
         self.evidence = ChangeEvidence()
         self.decision = None
@@ -139,7 +155,7 @@ class Session:
                 self.decision = ("Blocked", "recovery required")
                 return "Blocked"
             return "paused"
-        journal.begin("python-change" if python_change else "chat", prompt, self.budget)
+        journal.begin(self.workspace.python_scope if python_change else "chat", prompt, self.budget)
         try:
             if python_change and not test_tools_installed():
                 outcome = "unavailable"
@@ -187,6 +203,8 @@ class Session:
         if self.python_change:
             system += ("\nPython change request: edit only .py files. Request the test tool after the last edit. "
                        "Describe any missing or failed checks. The user decides whether to accept the change.")
+            if self.workspace.python_scope == "stage-python":
+                system += " Edits and tests use a private candidate. No files in the project will be written."
         if self.state.notes:
             system += "\nUser's project notes:\n" + "\n".join(self.state.notes)
         messages = [{"role": "system", "content": system}, *self.history,

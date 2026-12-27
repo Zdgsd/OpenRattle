@@ -18,6 +18,7 @@ SCHEMA = "openrattle/journal-v1"
 WINDOW_NS = 300 * 10**9
 PHASE = {"reserved": 1, "started": 2, "result": 3}
 OBLIGATIONS = ["reviewed-python-diff", "current-unittest", "exit-zero", "positive-test-count"]
+PYTHON_SCOPES = ("python-change", "stage-python")
 ORDER = ["proposal", "approved", "reserved", "started", "result", "completed"]
 PREFIXES = [ORDER[:i] for i in range(1, len(ORDER) + 1)]
 PREFIXES += [ORDER[:i] + ["cancelled"] for i in (1, 2, 3)]
@@ -72,7 +73,7 @@ def check_entry(request, op):
         require(isinstance(target.get("path"), str) and {"before", "after"} <= target.keys()
                 and target["before"] != target["after"] and all(target[k] is None or is_digest(target[k])
                 for k in ("before", "after")), "invalid journal edit")
-        if request["scope"] == "python-change":
+        if request["scope"] in PYTHON_SCOPES:
             require(op["tool"] == "edit" and is_digest(target.get("candidate")) and is_digest(target.get("snapshot")),
                     "invalid Python change snapshot")
         if "result" in op:
@@ -108,8 +109,8 @@ class Journal:
                 require(isinstance(request, dict) and isinstance(request.get("calls"), list)
                         and request.keys() == {"id", "workspace", "scope", "objective", "budget", "requires",
                                                "calls", "omitted", "end"} and len(request["calls"]) <= 128
-                        and natural(request["omitted"]) and request["scope"] in ("chat", "python-change", "edit", "undo", "test")
-                        and request["requires"] == (OBLIGATIONS if request["scope"] == "python-change" else [])
+                        and natural(request["omitted"]) and request["scope"] in ("chat", *PYTHON_SCOPES, "edit", "undo", "test")
+                        and request["requires"] == (OBLIGATIONS if request["scope"] in PYTHON_SCOPES else [])
                         and (request["end"] is None or isinstance(request["end"], dict)), "invalid journal request")
                 for call in request["calls"]:
                     check_entry(request, call)
@@ -128,7 +129,7 @@ class Journal:
             require(end.keys() == {"outcome", "decision", "reason", "tokens", "output", "observed"}
                     and end["decision"] in (None, "Blocked", "CandidateReady", "VerificationFailed", "VerificationIncomplete"),
                     "invalid journal decision")
-            if request["scope"] != "python-change":
+            if request["scope"] not in PYTHON_SCOPES:
                 continue
             if end["outcome"] != "answered":
                 require(end["decision"] == "Blocked", "unanswered change must be blocked")
@@ -173,7 +174,7 @@ class Journal:
             raise RuntimeError("A request is already active.")
         self.active = {"id": secrets.token_hex(16), "workspace": self.key, "scope": scope,
                        "objective": digest(prompt) if prompt is not None else None, "budget": budget,
-                       "requires": OBLIGATIONS if scope == "python-change" else [],
+                       "requires": OBLIGATIONS if scope in PYTHON_SCOPES else [],
                        "calls": [], "omitted": 0, "end": None}
         self.requests.append(self.active)
         del self.requests[:-16]
@@ -200,10 +201,10 @@ class Journal:
                       "arguments": digest(arguments), "events": ["run" if verdict == "run" else "refused-" + verdict]})
         return calls[-1]
 
-    def edit_target(self, change):
+    def edit_target(self, change, workspace=None):
         target = {"path": change.path, "before": fingerprint(change.before), "after": fingerprint(change.after)}
-        if self.active and self.active["scope"] == "python-change":
-            files = sources(self.work, allow_empty=True)
+        if self.active and self.active["scope"] in PYTHON_SCOPES:
+            files = sources(workspace or self.work, allow_empty=True)
             target["snapshot"] = snapshot_id(files)
             files[change.path] = change.after
             target["candidate"] = snapshot_id(files)
@@ -297,7 +298,7 @@ class Journal:
             lines.append(str(end["reason"]))
         if request["omitted"]:
             lines.append(f"{request['omitted']} earlier attempts omitted · incomplete history.")
-        elif request["scope"] == "python-change" and end.get("outcome") == "answered":
+        elif request["scope"] in PYTHON_SCOPES and end.get("outcome") == "answered":
             self.work.policy.run([replay_check(request)])
             lines.append("Historical decision replayed from recorded observations.")
         for op in request["calls"]:
@@ -320,23 +321,31 @@ class Journal:
             raise Refused("Recovery requires the original, idle workspace.")
         target = op["target"]
         observed = None
+
+        def observe():
+            if self.requests[-1]["scope"] == "stage-python":
+                from .candidate import Candidate
+                return fingerprint(Candidate(self.work).load(target["path"]))
+            return fingerprint(self.work.load(target["path"]))
+
         if op["tool"] == "test":
             finding = "discarded"
             message = "Interrupted test · discard the unknown result. A new test needs fresh approval."
         else:
             path = target["path"]
-            observed = fingerprint(self.work.load(path))
+            observed = observe()
             if observed == target["before"]:
                 finding = "observed-before"
             elif observed == target["after"]:
                 finding = "observed-after"
             else:
                 raise Refused(f"{path} differs from both reviewed versions. Inspect it manually; recovery remains blocked.")
-            message = f"Interrupted {op['tool']} · {path} · {finding}. No change will be applied."
+            scope = "private candidate · " if self.requests[-1]["scope"] == "stage-python" else ""
+            message = f"Interrupted {op['tool']} · {scope}{path} · {finding}. No change will be applied."
         self.work.tell(message)
         if not self.work.confirm("Acknowledge this observation and close the interrupted operation?"):
             return "Recovery declined. Operation still unresolved."
-        if op["tool"] != "test" and fingerprint(self.work.load(target["path"])) != observed:
+        if op["tool"] != "test" and observe() != observed:
             raise Refused("File changed during recovery. Inspect it again.")
         op["events"].append(finding)
         self.save()

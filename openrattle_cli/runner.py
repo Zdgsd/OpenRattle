@@ -123,6 +123,10 @@ def test_tools_installed():
     return BWRAP.is_file() and Path("/usr/bin/prlimit").is_file()
 
 
+def recipe_id():
+    return digest([sandbox_argv("<snapshot>"), SECONDS, LIMIT])
+
+
 def run_tests(workspace):
     if not test_tools_installed():
         raise Refused("Tests unavailable: install Bubblewrap and util-linux. No host execution fallback.")
@@ -132,7 +136,7 @@ def run_tests(workspace):
 
     def target():
         # Bind the complete isolation recipe, normalizing only the private copy's location.
-        return {"snapshot": snapshot, "recipe": digest([sandbox_argv("<snapshot>"), SECONDS, LIMIT])}
+        return {"snapshot": snapshot, "recipe": recipe_id()}
 
     with journal.operation("test", target()) as ticket:
         workspace.tell(f"Test /work · {len(files)} Python files · snapshot {snapshot[:16]}\n"

@@ -10,7 +10,8 @@ from .workspace import Refused
 
 MAX_DRAFT = 16384
 COMMANDS = ("/help", "/changes", "/undo", "/journal", "/recover", "/check", "/status", "/tools", "/guard", "/remember", "/memory",
-            "/forget", "/ponytail", "/skill", "/skills", "/use", "/drop", "/python-change", "/clear", "/quit")
+            "/forget", "/ponytail", "/skill", "/skills", "/use", "/drop", "/python-change", "/stage-python",
+            "/candidate", "/discard-candidate", "/clear", "/quit")
 WORDMARK = (
     ("█▀▀█ █▀▀█ █▀▀ █▀▀▄", "█▀▀█ █▀▀█ ▀█▀ ▀█▀ █   █▀▀"),
     ("█  █ █▄▄█ █▀▀ █  █", "█▄▄▀ █▄▄█  █   █  █   █▀▀"),
@@ -114,7 +115,7 @@ class Screen:
         # Review only the current proposal, never earlier model or tool output.
         entries = self.entries
         if review:
-            entries = [entries[-1]] if entries and review.startswith(("Apply ", "Run ", "Acknowledge ")) else []
+            entries = [entries[-1]] if entries and review.startswith(("Apply ", "Run ", "Acknowledge ", "Discard ")) else []
         lines = []
         for message in entries:
             diff = message.startswith(("Edit ", "Create ", "Remove "))

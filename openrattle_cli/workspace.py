@@ -35,6 +35,16 @@ def parts(path):
     return fields
 
 
+def writable(path):
+    *folders, name = parts(path)
+    leaf = name.casefold()
+    if (any(folder.casefold() in READ_ONLY_DIRS for folder in folders)
+            or leaf in READ_ONLY_FILES or leaf.endswith(".antt")
+            or (folders and folders[-1].casefold() == "tools" and leaf == "check-specs.sh")):
+        raise Refused("This verification file is read-only. Leave it unchanged and explain the constraint.")
+    return folders, name
+
+
 @dataclass(frozen=True)
 class File:
     text: str
@@ -87,7 +97,9 @@ def snapshot(parent, name):
 
 
 class Workspace:
-    def __init__(self, root, policy, tell, confirm: Callable[[str], bool]):
+    python_scope = "python-change"
+
+    def __init__(self, root, policy, tell, confirm: Callable[[str], bool], *, journal=None):
         self.root = root
         self.identity = root.stat()
         self.policy = policy
@@ -96,7 +108,9 @@ class Workspace:
         self.seen = {}
         self.undo_stack = []
         self.stale = set()
-        if policy is not None:
+        if journal is not None:
+            self.journal = journal
+        elif policy is not None:
             from .journal import Journal
             self.journal = Journal(self)
 
@@ -197,7 +211,7 @@ class Workspace:
         self._review(change)
         self.undo_stack.append(change)
         del self.undo_stack[:-32]
-        return "Applied the reviewed change."
+        return "Staged the reviewed change privately." if self.python_scope == "stage-python" else "Applied the reviewed change."
 
     def undo(self):
         if not self.undo_stack:
@@ -219,12 +233,7 @@ class Workspace:
     def _apply(self, change, tool):
         # Creation, replacement and undo all pass here. Ordinary diff approval
         # cannot grant permission to rewrite the verification inputs.
-        *folders, name = parts(change.path)
-        leaf = name.casefold()
-        if (any(folder.casefold() in READ_ONLY_DIRS for folder in folders)
-                or leaf in READ_ONLY_FILES or leaf.endswith(".antt")
-                or (folders and folders[-1].casefold() == "tools" and leaf == "check-specs.sh")):
-            raise Refused("This verification file is read-only. Leave it unchanged and explain the constraint.")
+        folders, name = writable(change.path)
         if self.load(change.path) != change.before:
             self._conflict(change, False)
         journal = self.journal
