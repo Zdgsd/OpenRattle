@@ -120,6 +120,15 @@ class Session:
         self.complete_usage = True
         start = time.monotonic()
         outcome = "interrupted"
+        journal = self.workspace.journal
+        if journal.pending:
+            self.clear()
+            self.last = "Paused · unknown outcome. Inspect /journal and use /recover before continuing."
+            if python_change:
+                self.decision = ("Blocked", "recovery required")
+                return "Blocked"
+            return "paused"
+        journal.begin("python-change" if python_change else "chat", prompt, self.budget)
         try:
             if python_change and not test_tools_installed():
                 outcome = "unavailable"
@@ -139,7 +148,7 @@ class Session:
         except UnknownEdit:
             self.clear()
             outcome = "paused"
-            self.tell("Edit outcome unknown. Stopped the batch. Inspect the files before retrying.")
+            self.tell("Edit outcome unknown. Stopped the batch. Inspect the files and /journal before retrying.")
             if python_change:
                 self.decision = ("Blocked", "edit outcome unknown")
                 return "Blocked"
@@ -157,6 +166,9 @@ class Session:
             self.last = (f"{outcome} · {count(self.requests, 'model request')} · {tools} · "
                          f"{count(self.edits, 'edit')} · {count(self.checks, 'test run')} · {usage} · "
                          f"{time.monotonic()-start:.1f}s")
+            known = self.complete_usage and self.requests
+            journal.end(outcome, self.decision, self.tokens if known else None,
+                        self.output_tokens if known and self.complete_output else None)
 
     def _turn(self, prompt):
         self.workspace.stale.clear()
@@ -213,15 +225,17 @@ class Session:
             messages.append(reply | {"tool_calls": wire})
             observations = []
             effects = self.edits + self.checks
-            for call, verdict in zip(wire, verdicts, strict=True):
+            for raw_call, call, verdict in zip(calls, wire, verdicts, strict=True):
                 if verdict == "cut":
                     break
                 if remaining is not None:
                     remaining -= 1
                 self.attempts += 1
+                fn = call["function"]
+                self.workspace.journal.attempt(fn["name"], raw_call["id"], fn["arguments"], verdict)
                 if verdict == "run":
                     try:
-                        result, observation = self.tool(call["function"])
+                        result, observation = self.tool(fn)
                     except Declined as exc:
                         self.tell(exc)
                         return "declined"

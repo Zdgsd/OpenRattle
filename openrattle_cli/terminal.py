@@ -15,6 +15,7 @@ from .workspace import Refused, Workspace
 
 HELP = """Enter a coding request, or use a local command:
   /changes    Review edits    /undo     Reverse the latest edit
+  /journal    Last request    /recover  Inspect an interrupted operation
   /python-change TASK         Require a reviewed Python edit and current unittest results
   /check      Replay cases    /status   Last request, usage and time
   /tools      List workspace tools and test prerequisites
@@ -64,6 +65,11 @@ def command(session, line, screen=None):
         tell(HELP)
     elif cmd == "/status":
         tell(session.status())
+    elif cmd == "/journal":
+        tell(w.journal.summary())
+    elif cmd == "/recover":
+        session.clear()
+        tell(w.journal.recover())
     elif cmd == "/python-change":
         if not arg:
             raise Refused("Use /python-change TASK to request a Python edit and test run.")
@@ -189,6 +195,8 @@ def workspace_session(args, root, state, provider, verify, screen=None):
         show(f"OpenRattle · {root}\n{provider.model} at {provider.host} · {limit}")
         show("Use a disposable project. Visible files, results and saved notes can go to the model.\n"
              "Edits and tests require review. /help for commands · Ctrl-C to interrupt.")
+    if session.workspace.journal.pending:
+        show(session.workspace.journal.summary())
     if args.ask is not None or args.python_change is not None:
         change = args.python_change is not None
         result = session.turn(args.python_change if change else args.ask, python_change=change)

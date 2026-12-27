@@ -96,6 +96,9 @@ class Workspace:
         self.seen = {}
         self.undo_stack = []
         self.stale = set()
+        if policy is not None:
+            from .journal import Journal
+            self.journal = Journal(self)
 
     @contextmanager
     def directory(self, names):
@@ -200,7 +203,7 @@ class Workspace:
         if not self.undo_stack:
             raise Refused("No session edits to undo.")
         change = self.undo_stack[-1]
-        self._review(Change(change.path, change.after, change.before))
+        self._apply(Change(change.path, change.after, change.before), "undo")
         self.undo_stack.pop()
 
     def _conflict(self, change, approved):
@@ -211,6 +214,9 @@ class Workspace:
         raise Refused("File changed. Read it again and prepare a new proposal.")
 
     def _review(self, change):
+        self._apply(change, "edit")
+
+    def _apply(self, change, tool):
         # Creation, replacement and undo all pass here. Ordinary diff approval
         # cannot grant permission to rewrite the verification inputs.
         *folders, name = parts(change.path)
@@ -221,20 +227,30 @@ class Workspace:
             raise Refused("This verification file is read-only. Leave it unchanged and explain the constraint.")
         if self.load(change.path) != change.before:
             self._conflict(change, False)
-        self.tell(change.preview())
-        if not self.confirm("Apply this exact change?"):
-            self.policy.may_apply(False, True)
-            raise Declined("Change declined. Request stopped.")
-        with self.directory(folders) as parent:
-            try:
-                current = snapshot(parent, name)
-            except Refused:
-                self._conflict(change, True)
-            if current != change.before:
-                self._conflict(change, True)
-            if not self.policy.may_apply(True, True):
-                raise Refused("Change refused.")
-            self._commit(parent, name, change)
+        journal = self.journal
+        target = journal.edit_target(change)
+        with journal.operation(tool, target) as ticket:
+            self.tell(change.preview())
+            if not journal.approve(ticket, "Apply this exact change?"):
+                self.policy.may_apply(False, True)
+                raise Declined("Change declined. Request stopped.")
+            with self.directory(folders) as parent:
+                try:
+                    current = snapshot(parent, name)
+                except Refused:
+                    self._conflict(change, True)
+                if current != change.before:
+                    self._conflict(change, True)
+                if not self.policy.may_apply(True, True):
+                    raise Refused("Change refused.")
+                journal.start(ticket, journal.edit_target(change))
+                try:
+                    self._commit(parent, name, change)
+                except Refused:
+                    journal.result(ticket, {"outcome": "conflict"})
+                    raise
+                os.fsync(parent)
+                journal.result(ticket, {"outcome": "applied"})
         self.seen.pop(change.path, None)
         self.tell(f"Applied: {change.path}")
 

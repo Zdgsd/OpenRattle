@@ -1,7 +1,6 @@
 """Offline workspace controls for reviewed execution and restart recovery."""
 import itertools
 import json
-import os
 import subprocess
 import sys
 import tempfile

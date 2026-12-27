@@ -806,10 +806,11 @@ class ChangeTests(Fixture):
             self.assertEqual(session.turn("fix again", python_change=True), "VerificationIncomplete")
 
 
+@unittest.skipUnless(GATE.is_file(), "build //:gate for reviewed test execution")
 class TestRunner(Fixture):
     def setUp(self):
         super().setUp()
-        self.workspace = Workspace(self.root, None, self.log.append, lambda _: True)
+        self.workspace = Workspace(self.root, Policy(self.state, self.log.append), self.log.append, lambda _: True)
         self.test_file = self.root / "test_fixture.py"
         self.test_file.write_text("import unittest\n")
 

@@ -50,7 +50,7 @@ def snapshot_id(files):
     return digest.hexdigest()
 
 
-def sources(workspace):
+def sources(workspace, *, allow_empty=False):
     """Collect exactly the visible Python sources the test interpreter will see."""
     files, folders, size, visited = {}, ["."], 0, 0
     while folders:
@@ -70,14 +70,14 @@ def sources(workspace):
                 if size > 4 * 1024 * 1024 or len(files) >= 512:
                     raise Refused("Test snapshot limit is 512 files and 4 MiB.")
                 files[relative] = file
-    if not files:
+    if not files and not allow_empty:
         raise Refused("No Python sources found.")
     return files
 
 
-def sandbox(folder):
+def sandbox_argv(folder):
     # No bind of the host work tree, home directory, /etc or the host network.
-    argv = [BWRAP, "--unshare-all",
+    return [str(BWRAP), "--unshare-all",
             "--die-with-parent", "--new-session", "--clearenv", "--setenv", "PATH", "/usr/bin",
             "--ro-bind", "/usr/bin", "/usr/bin", "--ro-bind", "/usr/lib", "/usr/lib",
             "--ro-bind", "/usr/lib64", "/usr/lib64", "--symlink", "usr/lib", "/lib",
@@ -85,7 +85,10 @@ def sandbox(folder):
             "--ro-bind", folder, "/work", "--chdir", "/work", "--remount-ro", "/",
             "--cap-drop", "ALL", "--", "/usr/bin/prlimit", "--cpu=8", "--as=536870912",
             "--fsize=1048576", "--nofile=64", "--nproc=16", "--core=0", "--", *RECIPE]
-    with subprocess.Popen(argv, env={}, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+
+
+def sandbox(folder):
+    with subprocess.Popen(sandbox_argv(folder), env={}, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, start_new_session=True) as proc:
         try:
             assert proc.stdout is not None  # PIPE above
@@ -124,18 +127,31 @@ def run_tests(workspace):
         raise Refused("Tests unavailable: install Bubblewrap and util-linux. No host execution fallback.")
     files = sources(workspace)
     digest = snapshot_id(files)
-    workspace.tell(f"Test /work · {len(files)} Python files · snapshot {digest[:16]}\n"
-                   f"{' '.join(RECIPE)}\nRead-only copy, isolated network. Output goes to the model.")
-    if not workspace.confirm("Run this project's Python code in Bubblewrap?"):
-        raise Declined("Test declined. Request stopped.")
-    if sources(workspace) != files:
-        raise Refused("Snapshot changed. Request fresh test approval.")
-    with tempfile.TemporaryDirectory() as tmp:
-        for name, file in files.items():
-            target = Path(tmp) / name
-            target.parent.mkdir(exist_ok=True, parents=True)
-            target.write_bytes(file.text.encode("utf-8"))
-        code, output = sandbox(tmp)
+    journal = workspace.journal
+
+    def target():
+        # Bind the complete isolation recipe, normalizing only the private copy's location.
+        return {"snapshot": digest, "argv": sandbox_argv("<snapshot>"), "timeout": SECONDS, "limit": LIMIT}
+
+    with journal.operation("test", target()) as ticket:
+        workspace.tell(f"Test /work · {len(files)} Python files · snapshot {digest[:16]}\n"
+                       f"{' '.join(RECIPE)}\nRead-only copy, isolated network. Output goes to the model.")
+        if not journal.approve(ticket, "Run this project's Python code in Bubblewrap?"):
+            raise Declined("Test declined. Request stopped.")
+        if sources(workspace) != files:
+            raise Refused("Snapshot changed. Request fresh test approval.")
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, file in files.items():
+                path = Path(tmp) / name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_bytes(file.text.encode("utf-8"))
+            journal.start(ticket, target())
+            try:
+                code, output = sandbox(tmp)
+            except (Refused, OSError, KeyboardInterrupt):
+                journal.result(ticket, {"outcome": "no-report"})
+                raise
+            receipt = TestReceipt(digest, code, clean_count(output))
+            journal.result(ticket, {"code": code, "tests": receipt.tests})
     workspace.tell(f"Test process exited {code}.\n{output}")
-    receipt = TestReceipt(digest, code, clean_count(output))
     return receipt, f"Test process exit {code}. Inspect output for discovery and failures:\n{output}"

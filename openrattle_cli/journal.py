@@ -1,0 +1,257 @@
+"""Private, sequential execution records. A saved proposal never confers authority."""
+import hashlib
+import json
+import secrets
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass
+
+from benchmark.replay import require
+
+from .policy import TOOLS
+from .runner import file_id, snapshot_id, sources
+from .state import MAX_BYTES, read_private, save_private
+from .workspace import Refused, parts
+
+SCHEMA = "openrattle/journal-v1"
+WINDOW_NS = 300 * 10**9
+PHASE = {"reserved": 1, "started": 2, "result": 3}
+OBLIGATIONS = ["reviewed-python-diff", "current-unittest", "exit-zero", "positive-test-count"]
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
+
+
+def fingerprint(file):
+    return file_id(file).hex() if file else None
+
+
+def clock():
+    return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+
+
+@dataclass(frozen=True)
+class Ticket:
+    identity: str
+    permit: str
+    expires: int
+
+
+class Journal:
+    def __init__(self, workspace):
+        self.work = workspace
+        self.path = workspace.policy.state.directory / "journal.json"
+        stat = workspace.identity
+        self.key = digest([str(workspace.root), stat.st_dev, stat.st_ino])
+        self.requests: list[dict] = []
+        self.active: dict | None = None
+        self.ticket: Ticket | None = None
+        self.failed = False
+        data = read_private(self.path)
+        if data is not None:
+            require(set(data) == {"schema", "requests", "checksum"} and data["schema"] == SCHEMA
+                    and isinstance(data["requests"], list) and 1 <= len(data["requests"]) <= 16
+                    and digest(data["requests"]) == data["checksum"], "invalid execution journal")
+            self.requests = data["requests"]
+            for request in self.requests:
+                require(isinstance(request, dict) and isinstance(request.get("calls"), list)
+                        and request.keys() == {"id", "workspace", "scope", "objective", "budget", "requires",
+                                               "calls", "omitted", "end"}, "invalid journal request")
+                for call in request["calls"]:
+                    require(isinstance(call, dict) and isinstance(call.get("events"), list) and call["events"]
+                            and isinstance(call.get("id"), str) and isinstance(call.get("tool"), str),
+                            "invalid journal entry")
+                    if call["events"][-1] in ("started", "unknown"):
+                        require(call is self.pending and call["tool"] in ("edit", "test", "undo")
+                                and isinstance(call.get("target"), dict), "invalid pending operation")
+
+    @property
+    def pending(self):
+        if self.requests and self.requests[-1]["calls"]:
+            last = self.requests[-1]["calls"][-1]
+            if last["events"][-1] in ("started", "unknown"):
+                return last
+        return None
+
+    def save(self):
+        # An interrupted rename or failed fsync requires a reload. Never let a
+        # later finally block overwrite the last durable state in that case.
+        if self.failed:
+            raise RuntimeError("Execution journal unavailable. Restart OpenRattle.")
+        self.failed = True
+        while len(json.dumps(self.requests)) > MAX_BYTES - 256:
+            if len(self.requests) > 1:
+                self.requests.pop(0)
+            else:
+                request = self.requests[0]
+                require(len(request["calls"]) > 1, "execution record too large")
+                request["calls"].pop(0)
+                request["omitted"] += 1
+        try:
+            save_private(self.path, {"schema": SCHEMA, "requests": self.requests, "checksum": digest(self.requests)})
+        except OSError as exc:
+            raise RuntimeError("Cannot save execution journal. Inspect the files and restart OpenRattle.") from exc
+        self.failed = False
+
+    def begin(self, scope, prompt=None, budget=None):
+        if self.pending:
+            raise Refused("Unresolved operation. Inspect /journal and use /recover before continuing.")
+        if self.active is not None:
+            raise RuntimeError("A request is already active.")
+        self.active = {"id": secrets.token_hex(16), "workspace": self.key, "scope": scope,
+                       "objective": digest(prompt) if prompt is not None else None, "budget": budget,
+                       "requires": OBLIGATIONS if scope == "python-change" else [],
+                       "calls": [], "omitted": 0, "end": None}
+        self.requests.append(self.active)
+        del self.requests[:-16]
+        self.save()
+
+    def end(self, outcome, decision=None, tokens=None, output=None):
+        if self.active is None or self.failed:
+            return
+        self.active["end"] = {"outcome": outcome, "decision": decision[0] if decision else None,
+                              "reason": decision[1] if decision else None, "tokens": tokens, "output": output}
+        self.active = None
+        self.save()
+
+    def attempt(self, tool, provider, arguments, verdict):
+        if self.active is None or self.pending or self.ticket:
+            raise RuntimeError("Cannot register another operation.")
+        calls = self.active["calls"]
+        if len(calls) == 128:
+            calls.pop(0)
+            self.active["omitted"] += 1
+        calls.append({"id": secrets.token_hex(16), "tool": tool if tool in (*TOOLS, "undo") else "unknown",
+                      "provider": digest(provider) if provider is not None else None,
+                      "arguments": digest(arguments), "events": ["run" if verdict == "run" else "refused-" + verdict]})
+
+    def edit_target(self, change):
+        target = {"path": change.path, "before": fingerprint(change.before), "after": fingerprint(change.after)}
+        if self.active and self.active["scope"] == "python-change":
+            files = sources(self.work, allow_empty=True)
+            target["snapshot"] = snapshot_id(files)
+            files[change.path] = change.after
+            target["candidate"] = snapshot_id(files)
+        return target
+
+    def _binding(self, target, expires):
+        request = self.requests[-1]
+        op = request["calls"][-1]
+        return digest([self.key, request["id"], request["scope"], op["id"], op["tool"], op["arguments"], target, expires])
+
+    @contextmanager
+    def operation(self, tool, target):
+        local = self.active is None
+        if local:
+            self.begin(tool)
+            self.attempt(tool, None, target, "run")
+        op = self.requests[-1]["calls"][-1]
+        if op["tool"] != tool or op["events"] != ["run"] or self.ticket:
+            raise RuntimeError("Operation does not match the admitted tool.")
+        expires = clock() + WINDOW_NS
+        ticket = Ticket(op["id"], self._binding(target, expires), expires)
+        op.update(events=["proposal"], target=target, permit=ticket.permit, expires=expires)
+        self.ticket = ticket
+        try:
+            self.save()
+            yield ticket
+            if op["events"][-1] != "completed":
+                raise RuntimeError("Missing execution result.")
+        finally:
+            self.ticket = None
+            if not self.failed:
+                last = op["events"][-1]
+                if last in ("proposal", "approved", "reserved", "started"):
+                    op["events"].append("unknown" if last == "started" else "cancelled")
+                    self.save()
+                if local:
+                    self.end(op["events"][-1])
+
+    def approve(self, ticket, question):
+        op = self.requests[-1]["calls"][-1]
+        if self.ticket is not ticket or op["events"] != ["proposal"]:
+            raise RuntimeError("No matching proposal.")
+        approved = self.work.confirm(question)
+        op["events"].append("approved" if approved else "declined")
+        self.save()
+        return approved
+
+    def _advance(self, ticket, action, target=None):
+        op = self.requests[-1]["calls"][-1]
+        phase = PHASE.get(op["events"][-1], 0)
+        same = (self.ticket is ticket and op["id"] == ticket.identity and op["permit"] == ticket.permit
+                and (action != 1 or self._binding(target, ticket.expires) == ticket.permit))
+        if not self.work.policy.may_advance(phase, action, same, clock() < ticket.expires):
+            if action == 1 and phase == 1:
+                raise Refused("Approval expired or inputs changed. Request fresh review.")
+            raise RuntimeError("Mismatched or out-of-order execution result.")
+        return op
+
+    def start(self, ticket, target):
+        op = self.requests[-1]["calls"][-1]
+        if self.ticket is not ticket or op["events"][-1] != "approved":
+            raise RuntimeError("Missing approval for this execution.")
+        op["events"].append("reserved")
+        self.save()
+        self._advance(ticket, 1, target)
+        op["events"].append("started")
+        self.save()
+        if clock() >= ticket.expires:
+            self.result(ticket, {"outcome": "expired"})
+            raise Refused("Approval expired. Request fresh review.")
+
+    def result(self, ticket, observation):
+        op = self._advance(ticket, 2)
+        op["result"] = observation
+        op["events"].append("result")
+        self.save()
+        self._advance(ticket, 3)
+        op["events"].append("completed")
+        self.save()
+
+    def summary(self):
+        if not self.requests:
+            return "No journal entries."
+        request = self.requests[-1]
+        end = request["end"] or {}
+        label = end.get("decision") or end.get("outcome") or "interrupted"
+        lines = [f"Last request · historical only · {request['scope']} · {label} · {end.get('reason') or ''}"]
+        if request["omitted"]:
+            lines.append(f"{request['omitted']} earlier attempts omitted.")
+        for op in request["calls"]:
+            lines.append(f"{op['id'][:12]} · {op['tool']} · {' → '.join(op['events'])}")
+        if self.pending:
+            lines.append("Unknown outcome. Use /recover before continuing.")
+        return "\n".join(lines)
+
+    def recover(self):
+        op = self.pending
+        if not op:
+            return "No unresolved operation."
+        if self.ticket or self.active or self.requests[-1]["workspace"] != self.key:
+            raise Refused("Recovery requires the original, idle workspace.")
+        target = op["target"]
+        observed = None
+        if op["tool"] == "test":
+            finding = "discarded"
+            message = "Interrupted test · discard the unknown result. A new test needs fresh approval."
+        else:
+            path = target["path"]
+            parts(path)
+            observed = fingerprint(self.work.load(path))
+            if observed == target["before"]:
+                finding = "observed-before"
+            elif observed == target["after"]:
+                finding = "observed-after"
+            else:
+                raise Refused(f"{path} differs from both reviewed versions. Inspect it manually; recovery remains blocked.")
+            message = f"Interrupted {op['tool']} · {path} · {finding}. No change will be applied."
+        self.work.tell(message)
+        if not self.work.confirm("Acknowledge this observation and close the interrupted operation?"):
+            return "Recovery declined. Operation still unresolved."
+        if op["tool"] != "test" and fingerprint(self.work.load(target["path"])) != observed:
+            raise Refused("File changed during recovery. Inspect it again.")
+        op["events"].append(finding)
+        self.save()
+        return "Recorded the observation. No action replayed. Start a fresh request."
