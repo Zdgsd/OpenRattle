@@ -350,6 +350,19 @@ class AgentTests(Fixture):
         self.assertFalse(self.workspace.seen)
         self.assertNotIn("Private fixture", (self.folder / "journal.json").read_text())
 
+    def test_page_hint_only_for_missing_full_read_and_no_fake_limit(self):
+        edit = response(call("edit", path="source.txt", old="Private", new="Other"))
+        self.assertEqual(self.session([edit, ANSWER]).turn("try"), "answered")
+        self.assertEqual(self.requests[-1][-1]["content"], "Read this file before editing it.")
+        self.assertEqual(self.session([edit, ANSWER], None, read_pages=True).turn("try"), "answered")
+        hint = self.requests[-1][-1]["content"]
+        self.assertIn("Omit offset and limit", hint)
+        self.assertNotIn("attempts", hint)
+        invalid = response(call("edit", path="source.txt", old="missing", new="Other"))
+        self.assertEqual(self.session([READ, invalid, ANSWER], read_pages=True).turn("try"), "answered")
+        self.assertNotIn("Omit offset", self.requests[-1][-1]["content"])
+        self.assertEqual(self.path.read_text(), "Private fixture\n")
+
     def test_request_summary_and_recovery_keep_undo_without_replaying_edits(self):
         edit = response(call("edit", path="a", old="", new="kept"))
         session = self.session([edit, {}, ANSWER])

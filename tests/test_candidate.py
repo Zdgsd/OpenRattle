@@ -57,9 +57,9 @@ class CandidateTests(unittest.TestCase):
         installed.start()
         self.addCleanup(installed.stop)
 
-    def session(self, *replies, approve=lambda _: True):
+    def session(self, *replies, approve=lambda _: True, budget=24, **options):
         policy = Policy(Project(self.state), self.log.append)
-        return Session(Workspace(self.root, policy, policy.tell, approve), Mock(side_effect=list(replies)), 24)
+        return Session(Workspace(self.root, policy, policy.tell, approve), Mock(side_effect=list(replies)), budget, **options)
 
     def unchanged(self):
         self.assertEqual(self.file.read_text(), BASE)
@@ -453,6 +453,38 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(work.search(".", "value", mode="definition"), "app.py:1: def value():")
         self.assertFalse(work.seen)
         self.unchanged()
+
+    def page_retry(self, repeated):
+        page = call("read", path="app.py", offset=1, limit=2)
+        other = call("read", path="helper.py")
+        (self.root / "helper.py").write_text("from app import value\n")
+        steps = [call("search", path=".", text="value"), page, call("search", path=".", text="value", mode="reference"),
+                 call("list", path="."), other, other, EDIT]
+        if repeated:
+            steps.extend([page, EDIT])
+        session = self.session(*steps, READ, EDIT, TEST, ANSWER, budget=12, read_pages=True, repo_search="python")
+        with patch.object(runner, "sandbox", return_value=PASS):
+            verdict = session.stage("change value")
+        self.unchanged()
+        self.assertEqual((session.edits, session.checks), (1, 1))
+        results = [m["content"] for m in session.provider.call_args.args[0] if m["role"] == "tool"]
+        self.assertIn("Omit offset and limit", results[6])
+        self.assertIn("5 tool attempts left after this call", results[6])
+        self.assertIn("final answer", results[6])
+        return session, verdict
+
+    def test_repeating_a_page_still_blocks_after_passing_on_the_last_attempt(self):
+        session, verdict = self.page_retry(True)
+        self.assertEqual((verdict, session.decision), ("Blocked", ("Blocked", "budget")))
+        self.assertEqual((session.attempts, session.requests), (12, 12))
+        self.assertIsNone(session.accepted)
+        with self.assertRaisesRegex(Refused, "CandidateReady"):
+            self.review(session)
+
+    def test_full_read_after_first_refusal_leaves_room_for_verification(self):
+        session, verdict = self.page_retry(False)
+        self.assertEqual((verdict, session.attempts, session.requests), ("CandidateReady", 10, 11))
+        self.assertIsNone(session.accepted)
 
     def test_overlay_reads_search_listing_test_and_review_survive_restart(self):
         session = self.session(READ, EDIT, CREATE, READ, call("list", path="."),
