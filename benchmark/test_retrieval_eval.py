@@ -9,6 +9,7 @@ from unittest.mock import patch
 from openrattle_cli import runner
 from openrattle_cli.policy import GATE
 from openrattle_cli.provider import envelope, function_call
+from openrattle_cli.review import check_value
 
 
 def call(name, **args):
@@ -60,8 +61,15 @@ class RetrievalTests(unittest.TestCase):
     def test_frozen_mutations_and_reference_checks(self):
         for task in self.lab.TASKS:
             self.lab.qualify(task)
+            self.assertTrue(all(check_value([x]) and check_value(y) for x, y in task.cases), task.name)
         self.assertEqual(len(self.lab.schedule()), 36)
         self.assertEqual(self.lab.schedule(), self.lab.schedule())
+
+    def test_nested_list_examples_reach_review_and_promotion(self):
+        task = self.lab.TASKS[-1]
+        row = self.lab.attempt(task, "python", 1, self.lab.scripted(task, "python"))
+        self.assertEqual(row["audit"], ["pass", "pass"])
+        self.assertTrue(row["accepted"] and row["passed"])
 
     def test_same_request_three_schemas_and_no_private_cases(self):
         first = []

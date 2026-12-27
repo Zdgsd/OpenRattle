@@ -107,9 +107,9 @@ class LocalModel:
             raise RuntimeError("model identity unavailable during calibration") from exc
         raise RuntimeError("weights or server changed during calibration")
 
-    def __call__(self, messages, seed):
+    def __call__(self, messages, seed, *, tools=TOOLS):
         self.check()
-        payload = {**DECODE, "seed": seed, "model": MODEL, "tools": TOOLS, "messages": messages, "stream": False}
+        payload = {**DECODE, "seed": seed, "model": MODEL, "tools": tools, "messages": messages, "stream": False}
         key = os.environ.get("OPENRATTLE_KEY")
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         try:
