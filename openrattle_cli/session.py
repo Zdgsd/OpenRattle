@@ -42,9 +42,40 @@ def transcript(calls, round_number):
         }}
 
 
+class ReadContext:
+    """Retire only successful observations. Wire IDs can repeat across batches."""
+
+    def __init__(self):
+        self.latest = {}
+        self.retired = {}
+        self.delivered = 0
+
+    def record(self, index, observation, attempt):
+        if observation:
+            name, args, text = observation
+            if len(text) < 256:
+                return
+            key = name, args["path"], tuple(sorted(args.items())), text
+            if key in self.latest:
+                self.retired[self.latest[key]] = "Identical output repeated later in this request."
+            self.latest[key] = index
+        elif attempt["tool"] == "edit" and attempt.get("result") == {"outcome": "applied"}:
+            for key in list(self.latest):
+                if key[:2] == ("read", attempt["target"]["path"]):
+                    self.retired[self.latest.pop(key)] = "Pre-edit read omitted. Read again for current content."
+
+    def compact(self, messages):
+        # Send each result verbatim at least once, including mixed batches.
+        old = [i for i in self.retired if i < self.delivered]
+        for i in old:
+            messages[i] = messages[i] | {"content": self.retired.pop(i)}
+        self.delivered = len(messages)
+        return len(old)
+
+
 class Session:
     def __init__(self, workspace, provider, budget, *, ponytail=False, read_pages=False, repo_search=None,
-                 reserve_verification=False):
+                 reserve_verification=False, compact_context=False):
         self.workspace = workspace
         self.policy = workspace.policy
         self.state = self.policy.state
@@ -54,6 +85,7 @@ class Session:
         self.read_pages = read_pages
         self.repo_search = repo_search
         self.reserve_verification = reserve_verification
+        self.compact_context = compact_context
         self.history = []
         self.last = "No requests yet."
         self.accepted: tuple[Path, dict] | None = None
@@ -202,6 +234,7 @@ class Session:
         self.repair = Repair() if getattr(self.workspace, "repair", False) else None
         self.decision = None
         self.edits = self.checks = self.attempts = self.requests = 0
+        self.compacted = 0
         self.tokens = 0
         self.output_tokens = 0
         self.provider_seconds = 0.0
@@ -316,9 +349,18 @@ class Session:
                     {"role": "user", "content": prompt}]
         previous, streak, longest = None, 0, 0
         refused_rounds = 0
+        context = ReadContext() if self.compact_context else None
         while remaining is None or remaining > 0:
             if self.reserve and remaining <= 4:
                 messages[0] = {"role": "system", "content": system + "\n" + self.verification_hint(remaining)}
+            if context:
+                self.compacted += context.compact(messages)
+                if self.python_change and not (self.reserve and remaining <= 4):
+                    receipt = self.evidence.receipt
+                    hint = ""
+                    if self.evidence.changed() and receipt and receipt.code == 0 and receipt.tests:
+                        hint = "\nIf the requested work is complete, report the test result now. Further edits require a new test."
+                    messages[0] = {"role": "system", "content": system + hint}
             self.requests += 1
             started = time.perf_counter()
             try:
@@ -391,6 +433,8 @@ class Session:
                     if verdict in ("duplicate", "empty_id"):
                         result += ". This call was skipped. Check existing results and use a fresh ID only for missing work."
                 observations.append(observation)
+                if context:
+                    context.record(len(messages), observation, attempt)
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
 
             if remaining == 0:
