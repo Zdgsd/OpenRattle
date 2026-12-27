@@ -39,7 +39,7 @@ def transcript(calls, round_number):
 
 
 class Session:
-    def __init__(self, workspace, provider, budget, *, ponytail=False, read_pages=False):
+    def __init__(self, workspace, provider, budget, *, ponytail=False, read_pages=False, repo_search=None):
         self.workspace = workspace
         self.policy = workspace.policy
         self.state = self.policy.state
@@ -47,6 +47,7 @@ class Session:
         self.provider, self.budget = provider, budget
         self.ponytail = ponytail
         self.read_pages = read_pages
+        self.repo_search = repo_search
         self.history = []
         self.last = "No requests yet."
         self.accepted: tuple[Path, dict] | None = None
@@ -85,7 +86,7 @@ class Session:
         if name == "test":
             self.evidence.testing()
         try:
-            args = arguments(fn, read_pages=self.read_pages)
+            args = arguments(fn, read_pages=self.read_pages, repo_search=self.repo_search)
         except (ValueError, RecursionError):
             attempt["events"] = ["invalid"]
             return "Invalid arguments. Follow the tool schema.", None
@@ -114,6 +115,8 @@ class Session:
             else:
                 raise Refused("Unknown tool.")
             detail = " · " + text.partition("\n")[0] if name == "read" and len(args) > 1 else ""
+            if name == "search" and "mode" in args:
+                detail = " · " + args["mode"]
             self.tell(f"{name.capitalize()} · {path}{detail}")
             attempt["events"] = ["read-only"]
             # The streak comparison uses the previous round only. A changed

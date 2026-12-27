@@ -6,12 +6,12 @@ import sys
 from pathlib import Path
 
 from .policy import ROOT, Policy, model_checker
-from .provider import PAGE_SCHEMAS, SCHEMAS, Astra, Provider
+from .provider import Astra, Provider, descriptions
 from .runner import test_tools_installed
 from .session import Session, count
 from .skills import BUILTINS
 from .state import SKILL, project, valid_text
-from .workspace import Refused, Workspace
+from .workspace import SEARCH_MODES, Refused, Workspace
 
 HELP = """Enter a coding request, or use a local command:
   /changes    Review edits    /undo     Reverse the latest edit
@@ -107,11 +107,11 @@ def command(session, line, screen=None):
             session.last = rollback(w)
         tell(session.status())
     elif cmd == "/tools":
-        schemas = PAGE_SCHEMAS if session.read_pages else SCHEMAS
-        descriptions = {name: text for name, (text, _) in schemas.items()}
+        schemas = descriptions(session.read_pages, session.repo_search)
+        tools = {name: text for name, (text, _) in schemas.items()}
         if not test_tools_installed():
-            descriptions["test"] = "unavailable · Bubblewrap and util-linux required."
-        tell("\n".join(f"{name} · {text}" for name, text in descriptions.items()))
+            tools["test"] = "unavailable · Bubblewrap and util-linux required."
+        tell("\n".join(f"{name} · {text}" for name, text in tools.items()))
     elif cmd == "/check":
         policy.check(state.early)
         if policy.verify:
@@ -218,7 +218,7 @@ def workspace_session(args, root, state, provider, verify, screen=None):
     show, approve = (screen.tell, screen.confirm) if screen else (tell, confirm)
     policy = Policy(state, show, verify=verify)
     session = Session(Workspace(root, policy, show, approve), provider, args.budget, ponytail=args.ponytail,
-                      read_pages=args.read_pages)
+                      read_pages=args.read_pages, repo_search=args.repo_search)
     risk = "No tool count cap. Provider charges can accumulate. Ctrl-C to interrupt."
     if screen:
         screen.welcome = (f"{provider.model} · {provider.host}", str(root), report(policy))
@@ -290,6 +290,8 @@ def main():
     parser.add_argument("--model", help="model ID for a direct endpoint")
     parser.add_argument("--ponytail", action="store_true", help="use compact Ponytail coding guidance")
     parser.add_argument("--read-pages", action="store_true", help="allow bounded line ranges on the read tool")
+    parser.add_argument("--repo-search", choices=SEARCH_MODES,
+                        help="enable filename globs (files) or globs plus Python name lookup (python)")
     parser.add_argument("--budget", type=tool_budget, default=os.environ.get("OPENRATTLE_BUDGET", argparse.SUPPRESS),
                         help="positive tool count or unlimited (interactive: unlimited; one-shot and pipes: 24)")
     args = parser.parse_args()
@@ -329,11 +331,12 @@ def main():
             if ROOT.is_relative_to(root) or root.is_relative_to(ROOT):
                 raise ValueError("choose a --workspace separate from the running OpenRattle installation")
             if args.astra:
-                provider = Astra(read_pages=args.read_pages)
+                provider = Astra(read_pages=args.read_pages, repo_search=args.repo_search)
             else:
                 url = args.url or os.environ.get("OPENRATTLE_URL", "http://127.0.0.1:8080")
                 model = args.model or os.environ.get("OPENRATTLE_MODEL", "qwen4-35b")
-                provider = Provider(url, model, os.environ.get("OPENRATTLE_KEY", ""), read_pages=args.read_pages)
+                provider = Provider(url, model, os.environ.get("OPENRATTLE_KEY", ""), read_pages=args.read_pages,
+                                    repo_search=args.repo_search)
             if use_tui:
                 import curses
                 from .tui import Screen
