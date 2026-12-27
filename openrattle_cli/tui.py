@@ -116,7 +116,7 @@ class Screen:
         # Review only the current proposal, never earlier model or tool output.
         entries = self.entries
         if review:
-            entries = [entries[-1]] if entries and review.startswith(("Apply ", "Run ", "Acknowledge ", "Discard ")) else []
+            entries = [entries[-1]] if entries and review.startswith(("Apply ", "Run ", "Restore ", "Acknowledge ", "Discard ")) else []
         lines = []
         for message in entries:
             diff = message.startswith(("Edit ", "Create ", "Remove "))
