@@ -50,6 +50,11 @@ def execution_check(phase, action, same, live):
     return f"advance {phase} {action} {int(same)} {int(live)}", "allow" if allowed else "deny"
 
 
+def promotion_check(ready, passed, current, approved):
+    bits = (ready, passed, current, approved)
+    return "promote " + " ".join(str(int(b)) for b in bits), "allow" if all(bits) else "deny"
+
+
 def guard_checks(state, early):
     # Exercise each real name and the refusal paths even on an empty project.
     n = len(TOOLS)
@@ -61,6 +66,8 @@ def guard_checks(state, early):
         yield execution_check(phase, action, same, live)
     for bits in product((False, True), repeat=3):
         yield evidence_check(*bits)
+    for bits in product((False, True), repeat=4):
+        yield promotion_check(*bits)
     for approved in (0, 1):
         for current in (0, 1):
             yield f"apply {approved} {current}", "allow" if approved and current else "deny"
@@ -136,6 +143,9 @@ class Policy:
 
     def may_advance(self, phase, action, same, live):
         return self.run([execution_check(phase, action, same, live)]) == ["allow"]
+
+    def may_promote(self, ready, passed, current, approved):
+        return self.run([promotion_check(ready, passed, current, approved)]) == ["allow"]
 
     def batch(self, calls, budget):
         if not 1 <= len(calls) <= MAX_BATCH or not 1 <= budget <= MAX_BATCH:

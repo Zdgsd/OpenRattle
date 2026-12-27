@@ -54,6 +54,15 @@ pub fn supports_change(current: bool, success: bool, exercised: bool) -> bool
     if current { if success { exercised } else { false } } else { false }
 }
 
+/// A separate check and an explicit human decision are both required for
+/// promotion. The caller must bind both verdicts to the reviewed candidate.
+#[total]
+pub fn may_promote(ready: bool, passed: bool, current: bool, approved: bool) -> bool
+    ensures { result ≡ cond ready (cond passed (cond current approved false) false) false }
+{
+    ready && passed && current && approved
+}
+
 /// The only selectable intervention is one round earlier on an unchanged
 /// read-only streak. Neither selection can stop an ordinary double-check.
 #[total]

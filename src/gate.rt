@@ -58,6 +58,17 @@ fn main() -> ExitCode {
         let op = fields.next().unwrap_or("");
         let a = fields.next().unwrap_or("");
         let b = fields.next().unwrap_or("");
+        if op == "promote" {
+            let current = bit(fields.next().unwrap_or(""));
+            let approved = bit(fields.next().unwrap_or(""));
+            if fields.next().is_some() { return ExitCode::FAILURE; }
+            if tool_loop::may_promote(bit(a), bit(b), current, approved) {
+                println!("allow");
+            } else {
+                println!("deny");
+            }
+            continue;
+        }
         if op == "advance" {
             let same = bit(fields.next().unwrap_or(""));
             let live = bit(fields.next().unwrap_or(""));
