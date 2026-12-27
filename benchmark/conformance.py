@@ -12,7 +12,9 @@ import tempfile
 import time
 from pathlib import Path
 
-from benchmark.replay import require, unique_fields
+from benchmark.replay import Step, pilot, require, unique_fields
+from openrattle_cli.policy import TOOLS, guard_checks
+from openrattle_cli.state import Project
 
 HERE = Path(__file__).resolve().parent / "conformance"
 SOURCE = HERE.parents[1] / "src"
@@ -78,7 +80,8 @@ def observations(inputs, output):
         match = re.fullmatch(r"([0-3]) ([0-9]) ([0-9]{1,4}) (Reset|Cut|Empty|Duplicate|Unknown|Run|Done|Missing)", line)
         if not match or (match[4] == "Reset") != (len(case) == 1):
             raise ValueError(f"invalid probe observation at {case}")
-        rows[case] = ((int(match[1]), int(match[2]), int(match[3])), match[4])
+        observed = ((int(match[1]), int(match[2]), int(match[3])), match[4])
+        require(rows.setdefault(case, observed) == observed, f"inconsistent repeat at {case}")
     return rows
 
 
@@ -92,6 +95,37 @@ def transitions(rows):
         replies = table.setdefault(before, {})
         require(replies.setdefault(case[-1], observed) == observed, f"inconsistent observation at {case}")
     return table
+
+
+def dispatch_cells(budget, steps):
+    """Classify proposal prefixes only. No grades, execution or cost data enter the comparison."""
+    cells, pending, unknown = set(), set(), set()
+    for i, (new_batch, key, registered) in enumerate(steps):
+        if new_batch:
+            pending.clear()
+            unknown.clear()
+        status = "empty" if not key else "pending" if key in pending else "unknown-only" if key in unknown else "fresh"
+        cells.add((min(2, budget - i), status, registered))
+        if i == budget:
+            break
+        if key:
+            (pending if registered else unknown).add(key)
+    return cells
+
+
+def existing_coverage():
+    _, runs = pilot()
+    historical = set()
+    for run in runs.values():
+        if run is not None:
+            historical.update(dispatch_cells(run.witness.budget, run.witness.steps))
+    with tempfile.TemporaryDirectory() as tmp:
+        commands = [cmd.split() for cmd, _ in guard_checks(Project(Path(tmp)), False)]
+    batches = [int(cmd[1]) for cmd in commands if cmd[0] == "batch"]
+    require(len(batches) == 1, "expected one startup batch in an empty project")
+    calls = [cmd for cmd in commands if cmd[0] == "call"]
+    startup = dispatch_cells(batches[0], [Step(i == 0, int(k), name in TOOLS) for i, (_, k, name) in enumerate(calls)])
+    return {"pilot_prefixes": len(historical), "startup": len(startup), "union": len(historical | startup)}
 
 
 def conditions(rows):
@@ -108,7 +142,11 @@ def conditions(rows):
                 case = before + op
                 require((rows[case][1] == "Cut") == (room == 0), "wrong cutoff")
                 cases.append(case)
-    require(len(set(cases)) == 24, "missing dispatch conditions")
+    cells = set()
+    for case in cases:
+        steps = [Step(i == 0, OPS.index(op) % 3, op < "g") for i, op in enumerate(case[1:])]
+        cells.update(dispatch_cells(int(case[0]), steps))
+    require(len(set(cases)) == len(cells) == 24, "missing dispatch conditions")
     return cases
 
 
@@ -210,7 +248,8 @@ def run(blood, source, kit, engine):
     return {"engine": engine, "target": report["target"], "compiler": report["compiler_hash"],
             "states": counts, "edges": sum(map(len, table.values())), "depth": [1, 2, 3, 4],
             "histories": sum(len(k) <= 5 for k in rows), "seed": SEED, "long_histories": sum(len(k) == 33 for k in rows),
-            "conditions": len(cases), "witnesses": cases, "caught": list(MUTANTS), "seconds": round(time.monotonic()-start, 2)}
+            "conditions": len(cases), "existing_conditions": existing_coverage(), "witnesses": cases,
+            "caught": list(MUTANTS), "seconds": round(time.monotonic() - start, 2)}
 
 
 def main():
