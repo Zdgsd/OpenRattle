@@ -38,9 +38,47 @@ tests skip. These are offline controls; the live workspace baseline remains open
 
 Use **Qwythos-35B** (`qwythos-35b`) for all live benchmarks. The separate
 [research REPL launcher](run.py) sets that model in both arms, rejects any other
-`OPENRATTLE_MODEL` value and requires a new `--out` directory. Its unrestricted
+`OPENRATTLE_MODEL` value and requires a new `--out` directory. Before launching,
+it checks a local llama.cpp server (`http://127.0.0.1:PORT` or `http://localhost:PORT`)
+for matching `/props` alias and weight filename. This catches stale aliases;
+it cannot authenticate the weights. Pin the actual digest before a study. Its unrestricted
 shell, shared working tree and original grading commands remain limited to
 disposable research environments. The controls above never invoke that shell.
+
+## Ponytail input cost
+
+**Offline control, December 27, 2026.** A scripted workspace session reads a
+Python function, fixes the missing upper bound, reads it again and answers.
+The [control](skill_tokens.py) checks the final bytes and readback. The four
+requests include all five tool schemas and the growing history. Only the system
+instructions vary. Counts use the pinned **Qwythos-27B-v1 tokenizer and chat
+template** below, with no inference, cache discount or completion tokens.
+
+| Instructions | Input tokens by request | Sum | Change vs stock |
+|---|---|---:|---:|
+| Stock, bundled ECC prompts idle | 766, 820, 899, 957 | 3,442 | — |
+| Stock + compact `--ponytail` | 805, 859, 938, 996 | 3,598 | +4.5% |
+| Stock + upstream Ponytail v5.4.0 body | 1,470, 1,524, 1,603, 1,661 | 6,258 | +81.8% |
+
+The compact prompt adds 39 tokens per request. It avoids 665 of the full
+skill's 704 extra tokens per request (94.5%), or 42.5% of the full transcript
+input. Against stock it costs 156 extra input tokens here. The edits are fixed
+by design. This cannot measure coding quality, behavior, billing or live savings.
+See the [quality gate](../docs/DEVELOPMENT-PLAN.md#ponytail-and-code-quality).
+
+From the checkout with `//:gate`, `curl` and `uv`, fetch only the public text
+assets. The command checks all three SHA-256 digests before rendering.
+
+```sh
+d=$(mktemp -d)
+hf=https://huggingface.co/empero-ai/Qwythos-27B-v1
+rev=7c72a9c714cf66281cb222c4aa0aef368d84c94f
+curl -fsSL "$hf/resolve/$rev/tokenizer.json" -o "$d/tokenizer.json"
+curl -fsSL "$hf/raw/$rev/chat_template.jinja" -o "$d/template.jinja"
+curl -fsSL https://raw.githubusercontent.com/DietrichGebert/ponytail/4b36f09c2754e7663f93afe1ee8b79b684e59356/skills/ponytail/SKILL.md -o "$d/SKILL.md"
+uv run --no-project --isolated --with tokenizers==0.22.1 --with jinja2==3.1.6 \
+  python -m benchmark.skill_tokens "$d/tokenizer.json" "$d/template.jinja" "$d/SKILL.md"
+```
 
 ## What the pilot measured
 

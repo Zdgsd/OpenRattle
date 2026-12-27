@@ -14,7 +14,7 @@ Usage:
 Environment:
     OPENRATTLE_KEY    the model endpoint key (required)
     OPENRATTLE_MODEL  must be qwythos-35b if set
-    OPENRATTLE_URL    the endpoint (default http://127.0.0.1:8080)
+    OPENRATTLE_URL    local llama.cpp endpoint (default http://127.0.0.1:8080)
 
 The harness never combines the two arms into one number: every record keeps
 its arm, and the summary is per arm. Raw traces stay under --out so a run is
@@ -22,8 +22,10 @@ reproducible from its own files.
 """
 import argparse
 import glob
+import http.client
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -31,6 +33,27 @@ import time
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPL = os.path.join(REPO, "bazel-bin", "repl")
 MODEL = "qwythos-35b"
+
+
+def check_model(base):
+    """Catch a stale server alias before launching the REPL. This does not attest weights."""
+    match = re.fullmatch(r"http://(127\.0\.0\.1|localhost):([0-9]{1,5})", base)
+    if not match or not 0 < int(match[2]) < 65536:
+        raise ValueError("use a local llama.cpp endpoint: http://127.0.0.1:PORT")
+    conn = http.client.HTTPConnection(match[1], int(match[2]), timeout=5)
+    try:
+        conn.request("GET", "/props")
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError("cannot check llama.cpp model metadata")
+        meta = json.loads(response.read(524288))
+    finally:
+        conn.close()
+    if not isinstance(meta, dict) or meta.get("model_alias") != MODEL:
+        raise ValueError(f"expected server alias {MODEL}")
+    path = meta.get("model_path")
+    if not isinstance(path, str) or not re.search(r"(?:^|[-_.])qwythos[-_]35b(?:$|[-_.])", os.path.basename(path), re.I):
+        raise ValueError(f"server weights do not identify {MODEL}; verify the model before benchmarking")
 
 
 def load_tasks(family):
@@ -163,6 +186,11 @@ def main():
         tasks = filter_ids(tasks, args.task)
     if not tasks:
         print("no tasks matched", file=sys.stderr)
+        return 2
+    try:
+        check_model(base)
+    except (ValueError, OSError, http.client.HTTPException, RecursionError) as exc:
+        print(f"benchmark stopped: {exc}", file=sys.stderr)
         return 2
     try:
         os.makedirs(args.out, mode=0o700)

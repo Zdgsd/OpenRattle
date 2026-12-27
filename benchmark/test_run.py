@@ -12,12 +12,15 @@ from benchmark import run
 
 
 class BenchmarkConfigTest(unittest.TestCase):
-    def launch(self, out, **env):
+    def launch(self, out, *, filename="qwythos-35b.gguf", **env):
         argv = ["run.py", "--task", "reg-create-and-verify", "--reps", "1", "--out", str(out)]
         with patch.dict(os.environ, {"OPENRATTLE_KEY": "fixture", **env}, clear=True), \
                 patch("sys.argv", argv), patch.object(run, "REPL", __file__), \
-                patch.object(run.subprocess, "run") as spawn, \
+                patch.object(run.subprocess, "run") as spawn, patch("http.client.HTTPConnection") as http, \
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            response = http.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps({"model_alias": "qwythos-35b", "model_path": filename}).encode()
             spawn.return_value.stdout = "fixture"
             code = run.main()
             return code, spawn.call_args_list
@@ -36,6 +39,26 @@ class BenchmarkConfigTest(unittest.TestCase):
             out = Path(tmp) / "new"
             self.assertEqual(self.launch(out, OPENRATTLE_MODEL="gpt-6.3-astra"), (2, []))
             self.assertFalse(out.exists())
+
+    def test_alias_alone_cannot_authorize_different_weights(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "new"
+            for filename in ["/models/qwen4-35b-a3b-unc-q4km.gguf", "", "/qwythos-35b/other.gguf"]:
+                with self.subTest(filename=filename):
+                    self.assertEqual(self.launch(out, filename=filename), (2, []))
+                    self.assertFalse(out.exists())
+
+    def test_research_preflight_does_not_forward_credentials_or_follow_redirects(self):
+        with patch("http.client.HTTPConnection") as http:
+            for base in ("https://example.org", "http://localhost:0", "http://127.0.0.1:8080/key"):
+                with self.assertRaises(ValueError):
+                    run.check_model(base)
+            http.assert_not_called()
+            http.return_value.getresponse.return_value.status = 302
+            with self.assertRaisesRegex(ValueError, "metadata"):
+                run.check_model("http://localhost:8080")
+            http.return_value.request.assert_called_once_with("GET", "/props")
+            http.return_value.close.assert_called_once()
 
     def test_never_overwrite_a_previous_run(self):
         with tempfile.TemporaryDirectory() as tmp:
