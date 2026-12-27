@@ -31,10 +31,10 @@ Build on the existing [workspace agent](WORKSPACE.md), [`Loop::attempt`](../src/
 
 ### M0 — Isolate attempts and establish a workspace baseline
 
-**First change:** turn [`reg-create-and-verify`](../benchmark/tasks/reg-create-and-verify.json) into a grader regression fixture outside the frozen pilot. A pre-existing marker plus a plausible answer must fail. A recorded creation followed by a read of the expected bytes in that attempt must pass. Repeat in reverse order to detect shared state.
+**First control implemented:** the [offline workspace fixture](../benchmark/README.md#m0-workspace-grader-control) adapts [`reg-create-and-verify`](../benchmark/tasks/reg-create-and-verify.json) outside the frozen pilot. A pre-existing marker plus a plausible answer fails. A fresh creation, matching read and correct answer pass in either run order.
 
 - Give every attempt a pinned source snapshot, private temporary directory, project memory and build state. Keep the grader and hidden tests outside the writable workspace. A Git worktree alone shares repository metadata and host resources.
-- Freeze tasks, graders, model and decoding settings, permissions, budgets, sample size, primary outcome and stopping rule. Randomize paired execution order. Capture usage per response and retain artifacts for independent regrading.
+- Use Qwythos-35B (`qwythos-35b`) for live benchmarks. Freeze tasks, graders, model revision and decoding settings, permissions, budgets, sample size, primary outcome and stopping rule. Randomize paired execution order. Capture usage per response and retain artifacts for independent regrading.
 - Establish the baseline on the current workspace agent. Keep the [pilot](../benchmark/README.md) and [B1 follow-up](RESEARCH.md#five-repetition-follow-up) frozen. B1 stopped at 23/30 controlled versus 24/30 conventional majority successes. Neither study measures workspace coding success.
 
 - [ ] **M0 acceptance:** Two clean runs reproduce the grader controls in either order. Missing actions, no-op patches and stale artifacts cannot earn credit. Timeouts count as failures to finish; missing usage stays unknown. Publish the baseline manifest and per-task outcomes.

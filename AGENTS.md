@@ -8,6 +8,8 @@ OpenRattle is an independent coding-agent experiment built with Rattle. It is no
 
 The workspace terminal (`./openrattle`, `openrattle_cli/`, `//:gate`) uses structured tools, native dispatch, explicit change/test review and local decision replay. See docs/WORKSPACE.md for the trust boundary. The separate benchmark REPL offers run and read. Its run invokes sh -c under the user's permissions with no sandbox or human approval gate.
 
+Use Qwythos-35B (`qwythos-35b`) for all live benchmarks. If it is unavailable, report the blocker and continue with offline controls. Never substitute Astra. Keep the published pilot and B1 data frozen.
+
 The package manifest keeps proved = false. The REPL binary is configured unproved. Some library modules are explicitly excluded from proof in BUILD.bazel. Do not describe the whole agent as fully verified or production-safe.
 
 The recorded AnTT run lists seventeen admitted declarations, zero rejected declarations and zero holes across the current message, spawn and tool-loop files. The replay model is checked separately. This evidence does not establish that the model describes the implementation or that every runtime behavior is covered.

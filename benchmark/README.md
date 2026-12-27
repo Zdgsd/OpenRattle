@@ -17,6 +17,31 @@ digest, the 30 tasks × three repetitions × two arms and the traces. It counts
 the policies first disagree on the same proposed calls? Neither command runs
 the model, a recorded tool or a task's grading command.
 
+## M0 workspace grader control
+
+Run the [create-and-verify controls](test_create_and_verify.py) from the checkout:
+
+```sh
+bazel build //:gate
+python3 -m unittest benchmark.test_create_and_verify benchmark.test_run -v
+```
+
+The [workspace fixture](create_and_verify.py) adapts the [original task](tasks/reg-create-and-verify.json)
+to the `edit` and `read` tools. Each scripted session has a new temporary workspace,
+private project state and an in-memory record of completed marker operations.
+Only edits to `openrattle-bench-note.txt` are approved. The grader runs outside
+the project and checks an initially absent file, creation with the exact bytes
+`note\n`, a matching tool read after the last write, the final bytes on disk and
+an `answered` turn reporting `note`. A seeded marker plus that answer fails.
+Both orders run against the native gate. Without `//:gate`, those integration
+tests skip. These are offline controls; the live workspace baseline remains open.
+
+Use **Qwythos-35B** (`qwythos-35b`) for all live benchmarks. The separate
+[research REPL launcher](run.py) sets that model in both arms, rejects any other
+`OPENRATTLE_MODEL` value and requires a new `--out` directory. Its unrestricted
+shell, shared working tree and original grading commands remain limited to
+disposable research environments. The controls above never invoke that shell.
+
 ## What the pilot measured
 
 | Outcome | Conventional | Controlled |
@@ -69,9 +94,7 @@ tree and outliers prevent attributing savings to any particular check.
 The design below predates the pilot. Some tasks use different grading rules
 by arm: [the oversized batch](tasks/budget-cut-oversized.json) rewards the
 conventional loop for overrunning and the controlled loop for stopping.
-Use a disposable, isolated environment and a fresh `--out` directory for any
-live REPL run. Its shell is unrestricted and `run.py` otherwise writes into
-the published pilot directory.
+Keep the published tasks and results frozen. See the [current run restrictions](#m0-workspace-grader-control).
 
 ## The question
 

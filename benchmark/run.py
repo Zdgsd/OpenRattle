@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""The OpenRattle benchmark harness.
+"""The OpenRattle research REPL harness. Use only in disposable environments.
 
 Runs every task in benchmark/tasks/ through the REPL binary, for both
 control-plane arms (`controlled` and `conventional`), N repetitions per
 arm-task pair. Each run is a real model conversation: the task's prompt is
 the only user input, the REPL writes its JSONL trace to
-benchmark/results/<arm>/<task>-rep<k>.jsonl, and the task's check command
+<out>/<arm>/<task>/rep<k>.jsonl, and the task's check command
 grades the run.
 
 Usage:
-    benchmark/run.py [--reps N] [--tasks FAMILY] [--out DIR]
+    benchmark/run.py [--reps N] [--tasks FAMILY] --out NEW_DIRECTORY
 
 Environment:
     OPENRATTLE_KEY    the model endpoint key (required)
-    OPENRATTLE_MODEL  the model name (required)
+    OPENRATTLE_MODEL  must be qwythos-35b if set
     OPENRATTLE_URL    the endpoint (default http://127.0.0.1:8080)
 
 The harness never combines the two arms into one number: every record keeps
@@ -30,6 +30,7 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPL = os.path.join(REPO, "bazel-bin", "repl")
+MODEL = "qwythos-35b"
 
 
 def load_tasks(family):
@@ -48,18 +49,18 @@ def filter_ids(tasks, ids):
     return [t for t in tasks if t["id"] in wanted]
 
 
-def run_task(task, arm, rep, out_dir, key, model, base):
+def run_task(task, arm, rep, out_dir, key, base):
     trace_dir = os.path.join(out_dir, arm, task["id"])
     os.makedirs(trace_dir, exist_ok=True)
     trace = os.path.join(trace_dir, "rep%d.jsonl" % rep)
-    if os.path.exists(trace):
-        os.remove(trace)
+    if os.path.lexists(trace):
+        raise FileExistsError(trace)
     env = dict(os.environ)
     env["OPENRATTLE_CONTROL"] = arm
     env["OPENRATTLE_TRACE"] = trace
     env["OPENRATTLE_BUDGET"] = str(task["budget"])
     env["OPENRATTLE_KEY"] = key
-    env["OPENRATTLE_MODEL"] = model
+    env["OPENRATTLE_MODEL"] = MODEL
     env["OPENRATTLE_URL"] = base
     started = time.time()
     try:
@@ -138,18 +139,20 @@ def summarize(records):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run the OpenRattle benchmark")
+    parser = argparse.ArgumentParser(description=f"Run the research REPL with {MODEL} (unrestricted shell)")
     parser.add_argument("--reps", type=int, default=3, help="repetitions per arm-task pair")
     parser.add_argument("--tasks", default=None, help="run only this task family")
     parser.add_argument("--task", default=None, help="comma-separated task ids (overrides --tasks)")
-    parser.add_argument("--out", default=os.path.join(REPO, "benchmark", "results"))
+    parser.add_argument("--out", required=True, type=os.path.abspath, help="new directory for this run")
     args = parser.parse_args()
 
     key = os.environ.get("OPENRATTLE_KEY", "")
-    model = os.environ.get("OPENRATTLE_MODEL", "")
     base = os.environ.get("OPENRATTLE_URL", "http://127.0.0.1:8080")
-    if not key or not model:
-        print("set OPENRATTLE_KEY and OPENRATTLE_MODEL first", file=sys.stderr)
+    if os.environ.get("OPENRATTLE_MODEL", MODEL) != MODEL:
+        print(f"benchmarks require OPENRATTLE_MODEL={MODEL}", file=sys.stderr)
+        return 2
+    if not key:
+        print("set OPENRATTLE_KEY first", file=sys.stderr)
         return 2
     if not os.path.exists(REPL):
         print("build the REPL first: bazel build //:repl", file=sys.stderr)
@@ -161,21 +164,25 @@ def main():
     if not tasks:
         print("no tasks matched", file=sys.stderr)
         return 2
+    try:
+        os.makedirs(args.out, mode=0o700)
+    except OSError as exc:
+        print(f"--out must name a new directory: {exc}", file=sys.stderr)
+        return 2
 
     records = []
     for task in tasks:
         for arm in ("controlled", "conventional"):
             for rep in range(1, args.reps + 1):
-                rec = run_task(task, arm, rep, args.out, key, model, base)
+                rec = run_task(task, arm, rep, args.out, key, base)
                 records.append(rec)
                 mark = "PASS" if rec["passed"] else rec["verdict"] or "fail"
                 print("%-22s %-12s rep%d: %-16s %5.1fs %d tokens"
                       % (task["id"], arm, rep, mark, rec["elapsed"], rec["tokens"]))
 
     out_dir = args.out
-    os.makedirs(out_dir, exist_ok=True)
     manifest = {
-        "model": model,
+        "model": MODEL,
         "base": base,
         "reps": args.reps,
         "tasks": args.task or args.tasks or "all",
@@ -183,10 +190,10 @@ def main():
                                  capture_output=True, text=True).stdout.strip(),
         "run_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
-    with open(os.path.join(out_dir, "manifest.json"), "w") as f:
+    with open(os.path.join(out_dir, "manifest.json"), "x") as f:
         json.dump(manifest, f, indent=2)
         f.write("\n")
-    with open(os.path.join(out_dir, "records.json"), "w") as f:
+    with open(os.path.join(out_dir, "records.json"), "x") as f:
         json.dump(records, f, indent=2)
         f.write("\n")
 
