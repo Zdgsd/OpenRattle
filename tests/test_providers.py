@@ -51,7 +51,7 @@ class ProviderTests(unittest.TestCase):
         self.registration.chmod(0o600)
 
     def test_messages_groups_tool_results_and_preserves_cache_usage(self):
-        api = provider.Provider(self.url + "/v1/messages", "fixture", "example")
+        api = provider.Provider(self.url + "/v1/messages", "fixture", "example", read_pages=True)
         blocks = [{"type": "tool_use", "name": "read", "id": k, "input": {"path": k}} for k in ("a", "b")]
         first = {"type": "message", "role": "assistant", "stop_reason": "tool_use", "content": blocks,
                  "usage": {"input_tokens": 20, "output_tokens": 10, "cache_read_input_tokens": 5,
@@ -90,6 +90,24 @@ class ProviderTests(unittest.TestCase):
         path, auth, body = self.sent[0]
         self.assertEqual((path, auth, body["model"]), ("/v1/chat/completions", "Bearer example", "vendor/model"))
         self.assertNotIn("x-api-key", self.headers[0])
+        read = next(t["function"] for t in body["tools"] if t["function"]["name"] == "read")
+        self.assertEqual(read["parameters"]["properties"], {"path": {"type": "string"}})
+
+    @unittest.skipUnless(GATE.is_file(), "build //:gate for the end-to-end session")
+    def test_read_pages_are_opt_in_for_both_schema_and_execution(self):
+        (self.work / "sample.py").write_text("first\nsecond\nthird\n")
+        env = {"PATH": "/usr/bin:/bin", "XDG_STATE_HOME": str(self.folder), "OPENRATTLE_URL": self.url}
+        for flags in ([], ["--read-pages"]):
+            read = provider.function_call("r", "read", '{"path":"sample.py","offset":2,"limit":1}')
+            self.replies.extend([provider.envelope("", [read]), provider.envelope("done", [])])
+            result = subprocess.run([ROOT / "openrattle", "--ask", "inspect", *flags], env=env, cwd=self.work,
+                                    text=True, capture_output=True, timeout=12)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            body = self.sent[-1][2]
+            spec = next(t["function"] for t in body["tools"] if t["function"]["name"] == "read")
+            self.assertEqual("offset" in spec["parameters"]["properties"], bool(flags))
+            self.assertEqual(body["messages"][-1]["content"], "Lines 2-2 of 3:\nsecond\n" if flags else
+                             "Invalid arguments. Follow the tool schema.")
 
     @unittest.skipUnless(GATE.is_file(), "build //:gate for the end-to-end session")
     def test_local_model_defaults_to_qwen4_and_respects_explicit_choices(self):
@@ -110,7 +128,7 @@ class ProviderTests(unittest.TestCase):
             self.assertIsNone(provider.messages_reply(final | {"usage": usage})["usage"])
 
     def test_responses_translates_function_calls_and_results(self):
-        api = provider.Provider(self.url + "/v1/responses", "fixture", "example")
+        api = provider.Provider(self.url + "/v1/responses", "fixture", "example", read_pages=True)
         usage = {"input_tokens": 11, "output_tokens": 2, "total_tokens": 13}
         action = {"type": "function_call", "id": "item1", "call_id": "ref1", "name": "read",
                   "arguments": '{"path":"sample.py"}', "status": "completed"}

@@ -49,14 +49,14 @@ class Fixture(unittest.TestCase):
         self.state = Project(self.folder)
         self.log, self.requests = [], []
 
-    def session(self, replies, budget: int | None = 12):
+    def session(self, replies, budget: int | None = 12, *, read_pages=False):
         source = iter(replies)
 
         def provider(messages):
             self.requests.append(list(messages))
             return next(source)
 
-        return Session(self.workspace, provider, budget)
+        return Session(self.workspace, provider, budget, read_pages=read_pages)
 
 
 class BoundaryTests(Fixture):
@@ -81,10 +81,10 @@ class BoundaryTests(Fixture):
         for extra in ({"offset": 0}, {"limit": -1}, {"offset": False}, {"limit": None}, {"offset": "4"},
                       {"limit": 1.0}, {"limit": 201}, {"offset": 65537}, {"offset": 1, "more": "yes"}):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
-                arguments({"name": "read", "arguments": json.dumps({"path": "source.txt", **extra})})
+                arguments({"name": "read", "arguments": json.dumps({"path": "source.txt", **extra})}, read_pages=True)
         with self.assertRaises(ValueError):
-            arguments(call("list", path=".", limit=1)["function"])
-        self.assertEqual(arguments(call(path="a", offset=1)["function"]), {"path": "a", "offset": 1})
+            arguments(call("list", path=".", limit=1)["function"], read_pages=True)
+        self.assertEqual(arguments(call(path="a", offset=1)["function"], read_pages=True), {"path": "a", "offset": 1})
 
     def test_literal_search_is_bounded_and_does_not_authorize_edits(self):
         folder = self.root / "pkg"
@@ -239,12 +239,12 @@ class AgentTests(Fixture):
     def test_pages_spend_budget_and_distinct_ranges_do_not_trigger_a_false_pause(self):
         first = response(call(path="source.txt", limit=1))
         other = response(call(path="source.txt", limit=2))
-        session = self.session([first, first, other, other, ANSWER])
+        session = self.session([first, first, other, other, ANSWER], read_pages=True)
         self.assertEqual(session.turn("read"), "answered")
         self.assertEqual(self.requests[1][-1]["content"], "Lines 1-1 of 1:\nPrivate fixture\n")
         self.assertEqual(self.state.answered, {2})
-        self.assertEqual(self.session([first] * 4).turn("read"), "paused")
-        self.assertEqual(self.session([other, ANSWER], 1).turn("read"), "budget")
+        self.assertEqual(self.session([first] * 4, read_pages=True).turn("read"), "paused")
+        self.assertEqual(self.session([other, ANSWER], 1, read_pages=True).turn("read"), "budget")
         self.assertFalse(self.workspace.seen)
         self.assertNotIn("Private fixture", (self.folder / "journal.json").read_text())
 
