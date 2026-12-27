@@ -494,3 +494,42 @@ else:
         for work in (session.workspace, self.session().workspace):
             with self.assertRaises(RuntimeError):
                 work.journal.result(ticket, result)
+
+    def test_gate_io_failure_reporting_a_test_stops_before_any_more_requests(self):
+        for action in (2, 3):
+            session = self.session(EDIT, TEST, ANSWER)
+            advance = session.policy.may_advance
+
+            def fault(phase, step, same, live):
+                if session.edits and step == action:
+                    raise OSError("gate unavailable")
+                return advance(phase, step, same, live)
+
+            with self.subTest(action=action), patch.object(session.policy, "may_advance", side_effect=fault), \
+                    patch.object(runner, "sandbox", return_value=(0, ONE_TEST)):
+                with self.assertRaisesRegex(RuntimeError, "gate"):
+                    session.turn("fix", python_change=True)
+                self.assertEqual(session.requests, 2)
+                self.assertIn("Blocked", session.status())
+                self.assertNotIn("edit-test", session.state.skills)
+                restored = self.session()
+                self.assertEqual(bool(restored.workspace.journal.pending), action == 2)
+                command(restored, "/recover")
+            self.file.unlink()
+
+    def test_cli_recovery_is_offline_and_piped_yes_cannot_clear_uncertainty(self):
+        from openrattle_cli.state import project
+
+        env = {"XDG_STATE_HOME": str(self.base / "state"), "PATH": "/usr/bin:/bin"}
+        with patch.dict(os.environ, env), project(self.root) as state:
+            work = Workspace(self.root, Policy(state, self.log.append), self.log.append, lambda _: True)
+            with patch.object(work, "_commit", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                work.edit("app.py", "", "pass")
+        for args, status, message in ((["--check"], 1, "/recover"), (["--ask", "check"], 1, "unknown outcome"),
+                                      (["--plain"], 0, "Recovery declined"), (["--check"], 1, "/recover")):
+            proc = subprocess.run([ROOT / "openrattle", *args], cwd=self.root, env=env, text=True,
+                                  input="/recover\nyes\n/quit\n", capture_output=True, timeout=10)
+            self.assertEqual(proc.returncode, status, proc.stderr)
+            self.assertIn(message, proc.stdout)
+            self.assertNotIn("Model request", proc.stdout)
+        self.assertFalse(self.file.exists())
