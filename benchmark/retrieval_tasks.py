@@ -26,6 +26,15 @@ class Task(NamedTuple):
     broken: str = ""
     cases: tuple = ()  # Two target examples followed by previously passing examples.
 
+    def files(self):
+        return sources()
+
+    def body_end(self, lines):
+        return lines.index("", self.line)
+
+    def adapter(self):
+        return f"from openrattle_cli.{Path(self.path).stem} import {self.name} as check\n"
+
     @property
     def kind(self):
         return "edit" if self.cases else "lookup"
@@ -73,12 +82,12 @@ def sources():
 
 
 def fixture(task):
-    files = sources().copy()
+    files = task.files().copy()
     if task.cases:
         source = files[task.path]
         require(source.count(task.correct) == 1, "ambiguous mutation")
         files[task.path] = source.replace(task.correct, task.broken)
-        files["api.py"] = f"from openrattle_cli.{Path(task.path).stem} import {task.name} as check\n"
+        files["api.py"] = task.adapter()
         if task.name == "check_value":
             # The private review format itself rejects deeply nested lists, floats and objects.
             files["api.py"] = ("import json\nfrom openrattle_cli.review import check_value\n\n"
@@ -97,8 +106,8 @@ def populate(root, files):
 
 
 def in_scope(task, source):
-    lines = sources()[task.path].split("\n")
-    end = lines.index("", task.line)
+    lines = task.files()[task.path].split("\n")
+    end = task.body_end(lines)
     prefix, suffix = "\n".join(lines[:task.line]) + "\n", "\n".join(lines[end:])
     body = source.removeprefix(prefix).removesuffix(suffix)
     return (source == prefix + body + suffix and body.endswith("\n") and body.strip() != ""
@@ -124,7 +133,7 @@ def audit(task, source):
 
 
 def qualify(task):
-    original = sources()[task.path]
+    original = task.files()[task.path]
     marker = ".may_repair(" if task.name == "may_repair" else f"def {task.name}("
     require(marker in original.split("\n")[task.line - 1], "wrong source location")
     if task.cases:
