@@ -34,6 +34,17 @@ pub fn may_apply(approved: bool, unchanged: bool) -> bool
     if approved { unchanged } else { false }
 }
 
+/// Reserved -> start, started -> result, result -> completion. Approval
+/// expires for starting an effect; it must never prevent recording its result.
+#[total]
+pub fn may_advance(phase: usize, action: usize, same: bool, live: bool) -> bool
+    ensures { result ≡ cond same (cond (eqb phase action) (cond (eqb phase 1) live (cond (eqb phase 2) true (eqb phase 3))) false) false }
+{
+    if same && phase == action {
+        if phase == 1 { live } else { phase == 2 || phase == 3 }
+    } else { false }
+}
+
 /// Eligibility for review under the local Python check. The caller binds the
 /// reviewed edits to the tested snapshot and classifies discovery and exit.
 #[total]

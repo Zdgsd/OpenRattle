@@ -45,6 +45,11 @@ def evidence_check(current, success, exercised):
     return f"evidence {int(current)} {int(success)} {int(exercised)}", verdict
 
 
+def execution_check(phase, action, same, live):
+    allowed = same and phase == action and (phase in (2, 3) or (phase == 1 and live))
+    return f"advance {phase} {action} {int(same)} {int(live)}", "allow" if allowed else "deny"
+
+
 def guard_checks(state, early):
     # Exercise each real name and the refusal paths even on an empty project.
     n = len(TOOLS)
@@ -52,6 +57,8 @@ def guard_checks(state, early):
     steps.extend([Step(False, 0, True), Step(False, 1, True), Step(False, n + 1, False), Step(False, n + 2, True)])
     yield from dispatch(n + 3, steps, (*TOOLS, "edit", "read", "unknown", "test"))
     yield from replay_cases(state.cases)
+    for phase, action, same, live in product(range(5), range(5), (False, True), (False, True)):
+        yield execution_check(phase, action, same, live)
     for bits in product((False, True), repeat=3):
         yield evidence_check(*bits)
     for approved in (0, 1):
@@ -126,6 +133,9 @@ class Policy:
 
     def evidence(self, current, success, exercised):
         return self.run([evidence_check(current, success, exercised)])[0]
+
+    def may_advance(self, phase, action, same, live):
+        return self.run([execution_check(phase, action, same, live)]) == ["allow"]
 
     def batch(self, calls, budget):
         if not 1 <= len(calls) <= MAX_BATCH or not 1 <= budget <= MAX_BATCH:
