@@ -169,6 +169,19 @@ class EvidenceTests(unittest.TestCase):
         lab.run_blood(Path(os.environ["BLOOD_BIN"]), Path(os.environ["BLOOD_SOURCE"]),
                       os.environ.get("BLOOD_ENGINE", "vm"), "evidence.blood", tests)
 
+    def test_native_repair_matrix_matches_blood(self):
+        rows = list(itertools.product(range(4), range(2), range(2)))
+        inputs = "".join(f"repair {n} {fresh} {room}\n" for n, fresh, room in rows)
+        proc = subprocess.run([GATE], input=inputs, capture_output=True, text=True, check=True, timeout=5)
+        tests = {}
+        for (n, fresh, room), result in zip(rows, proc.stdout.splitlines(), strict=True):
+            self.assertIn(result, ("allow", "deny"))
+            name = f"repair {n} {fresh} {room}"
+            args = f"{n}, {str(bool(fresh)).lower()}, {str(bool(room)).lower()}"
+            tests[name] = f'test "{name}" {{ assert repair({args}) == {str(result == "allow").lower()} }}'
+        lab.run_blood(Path(os.environ["BLOOD_BIN"]), Path(os.environ["BLOOD_SOURCE"]),
+                      os.environ.get("BLOOD_ENGINE", "vm"), "evidence.blood", tests)
+
     def observe_review(self, events):
         def call(name, **args):
             return envelope("", [function_call("same", name, json.dumps(args))])
