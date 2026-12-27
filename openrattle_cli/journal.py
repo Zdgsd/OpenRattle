@@ -112,13 +112,22 @@ class Ticket:
 
 def review_check(request, requests):
     end = request["end"]
-    require(request["scope"] == "review-python" and end["outcome"] == "promoted"
-            and not request["omitted"] and len(request["calls"]) == 2, "missing approval or independent check")
-    grade, promote = request["calls"]
-    require(grade["tool"] == "grade" and promote["tool"] == "promote" and grade["events"] == promote["events"] == ORDER
-            and grade["target"] == promote["target"] and grade["result"] == {"code": 0, "matched": True}
-            and promote["result"] == {"snapshot": grade["target"]["snapshot"]}, "inconsistent promotion receipt")
+    promoted = len(request["calls"]) == 2
+    expected = ("promoted", "Accepted") if promoted else ("failed", "VerificationFailed")
+    require(request["scope"] == "review-python" and not request["omitted"]
+            and (end["outcome"], end["decision"]) == expected and len(request["calls"]) in (1, 2),
+            "missing approval or independent check")
+    grade = request["calls"][0]
+    require(grade["tool"] == "grade" and grade["events"] == ORDER and grade["result"].get("matched") is promoted,
+            "inconsistent independent check")
     target = grade["target"]
+    current = approved = False
+    if promoted:
+        promote = request["calls"][1]
+        approved = promote["events"] == ORDER
+        current = promote.get("target") == target and promote.get("result") == {"snapshot": target["snapshot"]}
+        require(grade["result"]["code"] == 0 and promote["tool"] == "promote" and approved and current,
+                "inconsistent promotion receipt")
     stage = next((r for r in requests if r["id"] == target["request"]), None)
     if stage is None:
         return None  # The older staging request can expire before the review.
@@ -131,8 +140,7 @@ def review_check(request, requests):
     tests = [op["target"] for op in stage["calls"] if op["tool"] == "test" and "result" in op]
     require(edits and edits[0]["snapshot"] == target["base"] and tests and tests[-1]["recipe"] == target["local_recipe"],
             "wrong base or local test recipe")
-    return promotion_check(stage["end"]["decision"] == "CandidateReady", grade["result"]["matched"],
-                           promote["result"]["snapshot"] == target["snapshot"], "approved" in promote["events"])
+    return promotion_check(stage["end"]["decision"] == "CandidateReady", grade["result"]["matched"], current, approved)
 
 
 class Journal:
@@ -177,7 +185,8 @@ class Journal:
             require(end.keys() == {"outcome", "decision", "reason", "tokens", "output", "observed"}
                     and end["decision"] in (None, "Blocked", "CandidateReady", "VerificationFailed", "VerificationIncomplete", "Accepted"),
                     "invalid journal decision")
-            if end["decision"] == "Accepted":
+            if end["decision"] == "Accepted" or (request["scope"] == "review-python" and (
+                    end["outcome"] == "failed" or end["decision"] == "VerificationFailed")):
                 check = review_check(request, self.requests)
                 if check:
                     checks.append(check)
@@ -353,13 +362,13 @@ class Journal:
             lines.append(str(end["reason"]))
         if request["omitted"]:
             lines.append(f"{request['omitted']} earlier attempts omitted · incomplete history.")
-        elif end.get("decision") == "Accepted":
+        elif request["scope"] == "review-python" and end.get("decision") in ("Accepted", "VerificationFailed"):
             check = review_check(request, self.requests)
             if check:
                 self.work.policy.run([check])
-                lines.append("Historical promotion replayed from recorded observations.")
+                lines.append("Historical review replayed from recorded observations.")
             else:
-                lines.append("Staging history missing. Cannot replay promotion.")
+                lines.append("Staging history missing. Cannot replay review.")
         elif request["scope"] in PYTHON_SCOPES and end.get("outcome") == "answered":
             self.work.policy.run([replay_check(request)])
             lines.append("Historical decision replayed from recorded observations.")
