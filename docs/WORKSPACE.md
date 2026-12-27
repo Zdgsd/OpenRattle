@@ -112,6 +112,18 @@ Writes proceed one file at a time in path order. After interruption, use `/recov
 
 **Private storage:** `candidate.json` holds original and proposed file contents and modes, up to 512 paths and 512 KiB total including JSON overhead. Keep it private. Only one checkpoint fits per project. `/discard-candidate` requires confirmation and removes this rollback source without touching the project. Journal eviction can also remove the evidence required for review or rollback. After promotion or rollback, start a fresh stage before promoting again.
 
+### Repair a failing Python test
+
+With a fresh build, put **one failing regression test and at least one passing test** in the project's discoverable `unittest` suite. Run `/repair-python Fix the upper bound in bounds.py` in either interactive interface. Review the original test request first. The model receives the public failure report only after the original run qualifies. Errors, skips, ambiguous reports, multiple failures or a clean original suite stop the request before inference.
+
+The writer works on a new [private candidate](#stage-and-review-python-changes). The usual test paths are read-only in this mode. The original run, reads, edits, refusals and candidate tests share the same tool budget. For example, launch with `--budget 12` to limit the entire turn to 12 tool attempts. An uncapped turn still permits at most two repairs following the first tested change. Several edits can precede one test. Each test must end its batch so the model can see the result before proposing another change.
+
+On a new, current assertion failure, the controller names the failing checks, the original target, the snapshot and remaining attempts. A repeated failed snapshot, changed count, unavailable result, exhausted repair allowance or insufficient budget to edit, test and request an answer stops the loop. A pass must cover the original test count. The model can also finish early. Check `/status` for the actual decision. If a later attempt lost a partial fix, `/status` can show the earlier diff and outstanding failures for this turn. `/candidate` holds the **latest** reviewed versions. The earlier diff is a session reference only; it cannot be promoted from that display.
+
+After a pass, further edits stop the request. A repeat test on the unchanged candidate needs fresh approval and uses a remaining check within the four-run limit (original, solve and two follow-ups). A failed, declined or incomplete recheck invalidates the earlier pass.
+
+This feedback uses the names and counts reported by the project. They can be misleading; equal counts alone cannot establish test identity. Finish with `/review-python` using a separate plan that checks the original target, previously working cases and additional examples. Keep those inputs out of the request and project. No repair automatically grants acceptance or restarts an interrupted request.
+
 ### Execution journal and recovery
 
 `/journal` shows the latest recorded request, shortened local operation IDs, phases, edited paths and test observations. The label is **historical**. On opening a project and on `/check`, OpenRattle reconstructs the decision for each retained, complete, answered Python change and checks it with the native gate. Replay uses recorded facts without reading project files, running tests or contacting a provider. A truncated history is marked incomplete. Use `/status` in the original session to check current evidence.
@@ -139,6 +151,7 @@ The Python workspace checks names relative to the project root. It cannot recogn
 | `/changes` · `/undo` | Show the last 32 applied session edits or review reversing the latest. Undo refuses to overwrite new edits. This is an in-memory stack, separate from Git. |
 | `/python-change TASK` | Request reviewed `.py` edits followed by a test run. See [Python change checks](#python-change-checks). |
 | `/stage-python TASK` · `/candidate` | Stage privately or show the saved diff and its eligibility. [Staging guide](#stage-and-review-python-changes). |
+| `/repair-python TASK` | [Reproduce one failure](#repair-a-failing-python-test) and allow up to two targeted repairs on a new private candidate. |
 | `/review-python /absolute/path` | Run developer-supplied checks and separately review the whole diff for promotion. |
 | `/rollback-candidate` · `/discard-candidate` | Review restoring promoted files or removing the private checkpoint. |
 | `/journal` · `/recover` | Inspect the latest request or acknowledge an unknown outcome in the original project. [Recovery procedure](#execution-journal-and-recovery). |

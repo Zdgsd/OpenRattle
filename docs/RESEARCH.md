@@ -250,3 +250,41 @@ sha256sum bazel-bin/gate
 ```
 
 All three targets built; native tests reported `17 passed, 0 failed`. The two focused controls and all 60 selected workspace tests passed. Gate SHA-256: `a71320183e678d953a370f3bcf974af75509bf93736e07cda17da630a8d13459`. The proof-enabled library includes the four-bit [promotion contract](TOOL-LOOP-TRANSITIONS.md#workspace-entry-point). The Blood comparison covers final decisions on labeled events. Neither checks the filesystem, durability, adequacy of the supplied examples or honesty of project output. No new AnTT model covers these operations.
+
+### Bounded repair verification
+
+The [M3 protocol and all 12 live outcomes](../benchmark/REPAIR.md) concern the implementation at `3ac3181`. On three partial fixes, ordinary feedback recovered 6/6 trials and targeted feedback recovered 4/6. Both arms preserved the target and restored previous behavior in every audit. Two targeted turns stopped without acceptance. The [subsequent recheck control](../tests/test_repair.py) exercises one possible cause offline. The original trial records do not identify the final tool. The reminder remains opt-in.
+
+| Reproducer | Observed before | After |
+|---|---|---|
+| [Repair rule and workspace](../tests/test_repair.py) | At `5a2e2fe` the build reported `nothing named may_repair is in scope` and the gate exited 1 on the matrix. | 18 native tests passed. All 16 inputs matched Python and both Blood engines. `35b90cb` failed the Blood test with exit 2 before `0c060e2` added the rule. |
+| Recovery under a shared budget | The terminal lacked `/repair-python`. The first implementation retained failure names in one journal stop reason. | 13 repair tests passed, including the real sandbox, independent review, lost progress, bounded retries, a repeat, reduced discovery, denial, interruption, budget and batch stops. Stop reasons omit failure names. |
+| Confirmation after a pass | `89ed00d` stopped before the sixth approval (`5 != 6`). | At `968bec9` a fresh check can use a spare slot. A failed or denied confirmation invalidates the pass. The four-run cap still applies. |
+| [Repair comparison](../benchmark/test_repair_eval.py) | `34a3f05` lacked the evaluator. `ab3ad3e` showed `KeyError: 'last_attempt'` in a blocked trial. | Six controls passed. At `4397465`, both scripted arms recovered 6/6 again and offline regrading matched. No second live series ran. |
+
+Reproduction uses the [December 27 environment](#december-27-workspace-and-benchmark-controls), [Blood v0.0.23 toolchain](../benchmark/conformance/#reproduce), Linux x86-64, Python 3.10, Bazel 9.3.1, Rattle `3237c1496bb7566637d2bacf51c67d8c984d4e56`, rattle-json `822aff6317a58f81bd6dc81baa26409734e2dd48` and the preview compiler. Use a private scratch directory `d` and the compiler and checker paths above. The Blood native command also used Clang 18 via `BLOOD_CC`. The VM comparison ran as part of benchmark discovery.
+
+```sh
+export USE_BAZEL_VERSION=9.3.1
+bazel --batch test --repo_env=CC=/usr/bin/gcc --lockfile_mode=off --jobs=3 --noshow_progress //:agent //:gate //:repl //:tool_loop_test --test_output=all --nocache_test_results
+bazel --batch aquery --repo_env=CC=/usr/bin/gcc --lockfile_mode=off --jobs=3 --noshow_progress 'mnemonic("Rattle.*", //:agent)' --output=commands > "$d/commands.txt"
+python3 -B -m unittest discover -s tests -p test_repair.py
+python3 -B -m unittest benchmark.test_repair_eval -v
+BLOOD_ENGINE=native python3 -B -m unittest benchmark.test_evidence -v
+EVIDENCE_OUT="$d/antt.json" bash tools/check-specs.sh
+python3 -B benchmark/replay.py --check-antt --check-rattle "$RATTLE_KIT"
+./openrattle --demo
+python3 -B tools/package-agent.py "$d/openrattle-agent.tar.gz"
+export COVERAGE_FILE="$d/workspace.coverage"
+uv run --no-project --isolated --python /usr/bin/python3 --with coverage==7.10.7 coverage run --source=openrattle_cli -m unittest discover -s tests
+uv run --offline --no-project --isolated --python /usr/bin/python3 --with coverage==7.10.7 coverage report --fail-under=80
+export COVERAGE_FILE="$d/benchmark.coverage"
+BLOOD_ENGINE=vm uv run --offline --no-project --isolated --python /usr/bin/python3 --with coverage==7.10.7 coverage run --source=benchmark --omit='benchmark/test_*.py,benchmark/analyze.py' -m unittest discover -s benchmark -p 'test_*.py'
+uv run --offline --no-project --isolated --python /usr/bin/python3 --with coverage==7.10.7 coverage report --fail-under=80
+uv run --offline --no-project --isolated --with ruff==0.14.10 ruff check openrattle_cli tests benchmark
+uv run --offline --no-project --isolated --with tokenizers==0.22.1 --with jinja2==3.1.6 --with pyright==1.1.408 pyright --pythonversion 3.10 openrattle_cli tests benchmark
+```
+
+The proof-enabled library and both unproved binaries built. The resulting gate SHA-256 was `488eef517a8ca2cfb542eff98dd1d74f7985af6749dda9360e38261a2955b14e`. With the [temporary compiler action procedure](#python-change-evidence), the unchanged `contracts` and `theorem` actions exited 0. In separate body-only mutations, raising the two-repair limit to three, dropping freshness or dropping room each gave `contracts` exit 0 and `theorem` exit 1 at `tool_loop-may_repair-returns`. Dropping each of the four promotion inputs in turn gave the same exits at `tool_loop-may_promote-returns`. These checks cover the predicates only. AnTT admitted 17 core and 244 separate replay declarations with zero holes or rejections; both invalid controls exited 1. Native replay matched 234 examples. The AnTT files and `proved = false` are unchanged.
+
+The workspace suite passed 134 tests at 93% statement coverage (repair 94%); the benchmark suite passed 80 at 82% (repair evaluator 88%). Ruff passed and Pyright reported zero errors or warnings. Both demos ended `Final banner: Welcome, Jo!`. All 453 package digests matched. In a disposable extraction with the trusted Bubblewrap binary added, a scripted loopback provider and pseudo-terminal reproduced the clamp regression, repaired it, read the file and requested a fresh confirmation. Six approvals and nine replies yielded `CandidateReady` with the project unchanged. A restart, separate grading and promotion approvals yielded `Accepted`, `/journal` replayed, and `--check` exited 0. A second restart and approved rollback restored the original bytes. No further model requests occurred during review or rollback. This local test leaves the installed preview unchanged.

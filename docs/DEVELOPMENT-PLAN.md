@@ -109,11 +109,13 @@ Build on the existing [workspace agent](WORKSPACE.md), [`Loop::attempt`](../src/
 
 ### M3 — Repair failures while preserving progress
 
+**Completed for three seeded Python fixtures:** [`/repair-python`](WORKSPACE.md#repair-a-failing-python-test) qualifies one original failure and uses the staged candidate, up to two repairs and a separate developer review. [The same-budget comparison](../benchmark/REPAIR.md) found two false rejections with targeted feedback. Keep it opt-in. Testing real repository patches, restoring the best partial candidate across sessions and the read-only RETRACE comparison remain open.
+
 - Reproduce a bug when feasible. Qualify and freeze a regression test against the original state. Run it on the candidate alongside previously passing tests, then run relevant broader checks. Keep search-visible feedback separate from held-out grading.
 - Start with one solve and up to two targeted repairs under a shared budget. Require new evidence or a distinct hypothesis for each repair. Preserve the successful parts of an earlier candidate. Escalate with the blocker, remaining obligations and best supported patch when progress stops.
 - Summarize observed facts, failed hypotheses, file revisions, checks and remaining budget. Compare ordinary repair with [RETRACE-style review](https://arxiv.org/abs/2608.08950): reconstruct intent without the patch, infer behavior without the issue or its restatements, then reconcile discrepancies. Give the reviewer read-only access.
 
-- [ ] **M3 acceptance:** Demonstrate recovery from a patch that fixes the target and breaks existing behavior. Recheck both obligations on the final candidate. Report repairs, lost fixes, false acceptances, false rejections and cost against the same-budget baseline. Use [Repair-the-Repair](https://arxiv.org/abs/2612.41320) where supported.
+- [x] **M3 acceptance:** [Twelve paired-arm trials](../benchmark/REPAIR.md#observed-results) started from patches that fixed the target and broke previously working behavior. The audit rechecked both obligations. Ordinary feedback recovered 6/6 and targeted feedback 4/6. [Repairs, lost fixes, false acceptances, false rejections and cost](../benchmark/m3-qwen4-35b/summary.json) · [records](../benchmark/m3-qwen4-35b/records.jsonl). The current test recipe cannot run the SWE-bench environments used in [Repair-the-Repair](https://arxiv.org/abs/2612.41320).
 
 ### M4 — Improve retrieval, planning and context efficiency
 

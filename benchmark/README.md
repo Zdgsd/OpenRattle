@@ -1,6 +1,6 @@
 # OpenRattle benchmarks: workspace calibration and the frozen REPL pilot
 
-[M0: Qwen4 35B workspace results](m0-qwen4-35b/) · [M1: offline Rattle and Blood comparison](conformance/)
+[M0: Qwen4 35B workspace results](m0-qwen4-35b/) · [M1: offline Rattle and Blood comparison](conformance/) · [M2: staged review](../docs/RESEARCH.md#staged-python-review) · [M3: repair comparison](REPAIR.md)
 
 The [run manifest](results/manifest.json) records `qwythos-35b` on `7b60807` at
 2026-12-23 16:12:59 UTC. This compared two modes of the research REPL. The

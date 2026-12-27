@@ -115,6 +115,7 @@ Build coding-agent features on top of the policy and execution boundary:
 - [x] Diff preview before approval.
 - [x] [Report Python change readiness separately from a model answer](docs/WORKSPACE.md#python-change-checks). Require current local evidence and invalidate it on a later edit or unsuccessful retry. Retained complete Python change decisions can be replayed offline.
 - [x] [Review a staged Python diff against separate function checks](docs/WORKSPACE.md#stage-and-review-python-changes). Require fresh human approval for promotion and rollback. Acceptance covers only the reviewed examples.
+- [x] [Reproduce a failing Python test and allow two attempts to repair a tested change](docs/WORKSPACE.md#repair-a-failing-python-test). Public failure feedback stays separate from developer grading. Broader project workflows remain open.
 - [ ] Atomic writes, backup or rollback behavior, and conflict detection.
 - [ ] Explicit test/build command execution.
 - [ ] Git diff and status summaries.
@@ -155,6 +156,8 @@ The UI may remain partly or entirely outside the verified core. It must never di
 **Status: pilot recorded; offline decision replay implemented.** The separate [five-repetition follow-up](docs/RESEARCH.md#five-repetition-follow-up) did not confirm a task-level benefit. See [the pilot analysis](benchmark/REPLAY.md) and [next experiments](docs/RESEARCH.md). A controlled estimate of cost per successful change remains open.
 
 M0 completed the [grader controls](benchmark/README.md#m0-workspace-grader-control) and [Qwen4 35B workspace calibration](benchmark/m0-qwen4-35b/). All three arms passed 6/6 small Python attempts. Compact Ponytail cost 20.88% more tokens per pass than stock. The broader quality comparison remains open.
+
+In the [M3 comparison](benchmark/REPAIR.md), ordinary feedback recovered 6/6 seeded partial fixes. Targeted feedback recovered 4/6 with two false rejections and 48.69% higher token use per recovery. All final patches passed the independent audit. The reminder stays opt-in. The follow-up change to reviewed repeat tests has offline coverage only.
 
 A lower error rate is a claim that needs an evaluation, not a slogan.
 

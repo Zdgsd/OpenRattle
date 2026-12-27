@@ -1,5 +1,9 @@
 # M3: recovery from a known partial fix
 
+**December 27, 2026.** Ordinary feedback recovered **6/6** trials. With the targeted reminder, **4/6** recovered. Every final patch passed the independent audit. Two targeted turns stopped before acceptance. Keep the reminder opt-in.
+
+[Pre-run protocol at `34a3f05`](https://github.com/Zdgsd/OpenRattle/blob/34a3f05/benchmark/REPAIR.md) · [run revision](https://github.com/Zdgsd/OpenRattle/tree/3ac3181f312c23bc04379fb849a42f11c2e4719f) · [manifest](m3-qwen4-35b/manifest.json) · [12 trials](m3-qwen4-35b/records.jsonl) · [summary](m3-qwen4-35b/summary.json)
+
 ## Protocol before inference
 
 **Question:** With the same failed patch and public test output, does naming the behavior to preserve help the next repair? This calibration borrows the two obligations from [Repair-the-Repair](https://arxiv.org/abs/2612.41320). Its SWE-bench environments require project dependencies and commands outside the workspace's standard-library recipe. Use three small, deterministic Python fixtures here. Keep the M0, pilot and B1 records unchanged.
@@ -19,3 +23,48 @@ Both arms run the same staged repair controller. Only the `solution.py` replacem
 Use the [M0 model and draft pins](qwen4-35b.json), alias and mount checks, request settings, seed 20261227 plus repetition (1 or 2), 120-second turn deadline, and private state per trial. In task order and then repetition order, shuffle the two arms with `Random(20261227).sample`. Stop after 12 trials, with no replacements or tuning. Abort on deployment drift. No hosted calls. Scripted controls use reference repairs and have unknown usage.
 
 **Primary outcome:** fraction of all trials reaching `Accepted` and passing the full audit. Report final target preservation, regression repair, loss of the target during a checked repair, number of post-seed checks, false acceptance (accepted but fails audit) and false rejection (passes audit without acceptance). Audit the last candidate even on an incomplete turn. Count errors as unsuccessful checks; show inconclusive audit results separately. Count timeouts as failures to finish. Record every live response's usage, sum all tokens per arm and divide by recoveries, keeping missing usage or zero denominators undefined. Record elapsed turn time including local tools and excluding independent grading. Prices are unknown. These small public cases cannot establish a general coding advantage.
+
+## Observed results
+
+| Six trials per arm | Ordinary | Targeted |
+|---|---:|---:|
+| Accepted and passed audit | 6 | 4 |
+| Preserved target / restored previous behavior | 6 / 6 | 6 / 6 |
+| Post-seed checks / lost fixes | 6 / 0 | 6 / 0 |
+| False acceptances / false rejections | 0 / 0 | 0 / 2 |
+| Timeouts / inconclusive audits | 0 / 0 | 0 / 0 |
+| Tool attempts / live responses | 50 / 32 | 50 / 30 |
+| Input + output tokens | 46,608 + 1,762 | 46,552 + 1,396 |
+| Total tokens / tokens per recovery | 48,370 / 8,061.67 | 47,948 / 11,987 |
+| Median turn | 3.796 s | 2.969 s |
+
+Both repetitions of `clamp` and `chunks` recovered in both arms. Both targeted `unique` trials ended `Blocked` after 11 of 12 tool attempts. Each had checked the final source once after the scripted patch. One produced exactly the same code as the ordinary arm. All 62 responses had complete usage and zero cached tokens. The targeted arm spent **48.69% more tokens per recovery**. Token prices were unavailable.
+
+The difference in recovery was −33.3 percentage points. As a descriptive check after the run, enumerate all 27 ordered draws of three tasks with replacement, keeping both arms and repetitions together. The nearest-rank 95% intervals for targeted minus ordinary span −100 to 0 percentage points and −0.984 to +0.837 seconds for median time. The cost-ratio interval is undefined: the all-`unique` draw has zero targeted recoveries. With only three tasks, the result depends heavily on that single task. No general speed, quality or cost improvement follows.
+
+### Follow-up on the two stops
+
+The original records omit the last tool and reason. An [offline regression test](../tests/test_repair.py) reproduced a possible cause: reading and requesting a second test after a pass stopped the turn before asking for a new approval. The test cannot identify which final tool the live model requested. `968bec9` permits a fresh approved confirmation within the existing four-run limit; failure or refusal blocks readiness. New benchmark records include the last tool, phase and blocked reason. The 12 live trials remain unchanged. The update has scripted coverage only.
+
+## Reproduce
+
+Run the saved grades with the [recorded checkout](https://github.com/Zdgsd/OpenRattle/tree/3ac3181f312c23bc04379fb849a42f11c2e4719f), using the [M0 toolchain and build](m0-qwen4-35b/#reproduction-and-checks). Set `RUN` to the absolute path of **this branch's** `benchmark/m3-qwen4-35b` directory, `BWRAP` to the trusted absolute Bubblewrap executable and `d` to a new private directory outside the checkout. A changed implementation or executable digest causes a refusal.
+
+```sh
+OPENRATTLE_TEST_BWRAP="$BWRAP" python3 -B -m unittest benchmark.test_repair_eval -v
+python3 -B -m benchmark.repair_eval --bwrap "$BWRAP" --out "$d/controls"
+python3 -B -m benchmark.repair_eval --bwrap "$BWRAP" --regrade "$d/controls"
+python3 -B -m benchmark.repair_eval --bwrap "$BWRAP" --regrade "$RUN"
+```
+
+The first two scripted arms each recovered 6/6. Offline regrading reproduced all 12 live grades, including both false rejections, in the running checkout and separately from the recorded Python sources with the same gate. Regrading reruns isolated behavioral probes; the recorded controller decision, timing and usage remain trusted observations. The summary SHA-256 is `a8d02447f884702ac14689365c2126ef5b83ef0ec996f3a1f23c31600eb54f1d`.
+
+The one live run used the [pinned M0 local deployment](README.md#run-or-regrade). The local file digests matched the main and draft pins. The server's `-m` and `-md` arguments, read-only `/models` mount and both host/container device and inode pairs matched. The requested ID was `qwen4-35b`, the separately checked legacy routing alias was `qwythos-35b`, and the server reported `b13597-cbaade73f`. With that setup, the command was:
+
+```sh
+OPENRATTLE_MODEL=qwen4-35b OPENRATTLE_URL=http://127.0.0.1:8080 \
+  python3 -B -m benchmark.repair_eval --bwrap "$BWRAP" --live --out "$d/live" \
+  --weights "$WEIGHTS" --draft "$DRAFT" --server-dir /models --server-alias qwythos-35b
+```
+
+The fixed first patch removes variation in the starting state. This excludes first-solve quality, project-scale repairs, the original 67 Repair-the-Repair states and a separate read-only RETRACE reviewer. Test names and project output are untrusted. The host checks examples only; a child could imitate the expected output. No ordinary workspace approval was automated.
