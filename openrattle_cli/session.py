@@ -288,6 +288,9 @@ class Session:
             return outcome
         finally:
             if outcome == "interrupted":
+                if self.parallel_reads:
+                    # Delivery can stop after caching the group, before the provider sees it.
+                    self.clear()
                 self.complete_usage = False
                 if python_change or self.evidence.reviewed:
                     self.decision = ("Blocked", outcome)
