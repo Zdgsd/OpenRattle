@@ -724,6 +724,39 @@ class ChangeTests(Fixture):
         self.assertEqual(self.session([self.edit]).turn("fix", python_change=True), "Blocked")
         self.assertFalse((self.root / "app.py").exists())
 
+    def test_unknown_edit_outcome_stops_batch_and_clears_prior_success(self):
+        batch = response(call("edit", path="more.py", old="", new="pass"), call("test", "again"))
+        session = self.session([self.edit, self.test, batch, ANSWER])
+        commit = self.workspace._commit
+
+        def write(parent, name, change):
+            if name == "more.py":
+                raise OSError("write outcome unavailable")
+            return commit(parent, name, change)
+
+        with patch.object(self.workspace, "_commit", side_effect=write), \
+                patch.object(runner, "sandbox", return_value=(0, ONE_TEST)) as run:
+            self.assertEqual(session.turn("fix", python_change=True), "Blocked")
+        run.assert_called_once()
+        self.assertEqual(session.requests, 3)
+        self.assertIn("unknown", session.status())
+        self.assertFalse(session.history)
+        self.assertNotIn("edit-test", self.state.skills)
+
+    def test_interrupted_final_assessment_does_not_publish_readiness(self):
+        session = self.session([self.edit, self.test, ANSWER])
+        with patch.object(runner, "sandbox", return_value=(0, ONE_TEST)), \
+                patch.object(self.policy, "evidence", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            session.turn("fix", python_change=True)
+        self.assertIn("Blocked", session.status())
+        self.assertNotIn("CandidateReady", session.status())
+        self.assertNotIn("edit-test", self.state.skills)
+
+    def test_ordinary_non_python_edit_keeps_plain_answer_status(self):
+        session = self.session([response(call("edit", path="more.txt", old="", new="ok")), ANSWER])
+        self.assertEqual(session.turn("add prose"), "answered")
+        self.assertNotIn("Python change", session.status())
+
     def test_one_shot_change_requires_evidence_for_exit_zero(self):
         argv = ["openrattle", "--workspace", str(self.root), "--python-change", "fix"]
         with patch.dict(os.environ, {"XDG_STATE_HOME": str(self.folder / "state")}, clear=True), \
