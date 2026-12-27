@@ -699,6 +699,31 @@ class ChangeTests(Fixture):
             self.assertEqual(reverted.turn("fix", python_change=True), "VerificationIncomplete")
             self.assertNotIn("edit-test", self.state.skills)
 
+    def test_mode_change_or_unreadable_input_invalidates_evidence(self):
+        with patch.object(runner, "sandbox", return_value=(0, ONE_TEST)):
+            session = self.session([self.edit, self.test, ANSWER])
+            self.assertEqual(session.turn("fix", python_change=True), "CandidateReady")
+            (self.root / "app.py").chmod(0o700)
+            self.assertIn("VerificationIncomplete", session.status())
+            other = response(call("edit", path="more.py", old="", new="pass"))
+            session = self.session([other, self.test, ANSWER])
+            self.assertEqual(session.turn("fix", python_change=True), "CandidateReady")
+            self.tests.write_bytes(b"\0")
+            self.assertIn("cannot recheck", session.status())
+
+    def test_mixed_turn_and_unconfirmed_second_request_do_not_inherit_a_pass(self):
+        other = response(call("edit", path="extra.txt", old="", new="note"))
+        malformed = response(call("test", extra="not allowed"))
+        with patch.object(runner, "sandbox", return_value=(0, ONE_TEST)) as run:
+            session = self.session([self.edit, other, self.test, ANSWER])
+            self.assertEqual(session.turn("edit both"), "answered")
+            self.assertIn("outside the Python", session.status())
+            second = response(call("edit", path="next.py", old="", new="pass"))
+            session = self.session([second, self.test, malformed, ANSWER])
+            self.assertEqual(session.turn("fix", python_change=True), "VerificationIncomplete")
+            self.assertEqual(run.call_count, 2)
+            self.assertNotIn("edit-test", self.state.skills)
+
     def test_interrupted_or_refused_retry_cannot_reuse_earlier_test(self):
         for i, exc in enumerate([KeyboardInterrupt(), Refused("Test stopped: time limit."), OSError()]):
             edit = response(call("edit", path=f"file{i}.py", old="", new="pass"))
