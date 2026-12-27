@@ -99,6 +99,7 @@ class TerminalTests(unittest.TestCase):
                 self.assertIn('⡠⠴⠒⢲', art[0][2])
                 self.assertIn('⠈⠁', art[-1][2])
                 divider = [(y, x) for y, x, s in cells if s == '│']
+                self.assertEqual(len(divider), len(art))
                 self.assertEqual(divider, [(y, divider[0][1]) for y, _, _ in art])
                 self.assertTrue(all(x + len(s) < divider[0][1] for _, x, s in art))
                 self.assertTrue(any(art[0][0] <= y <= art[-1][0] and x > divider[0][1] and 'coding agent' in s
@@ -107,6 +108,22 @@ class TerminalTests(unittest.TestCase):
                 self.assertGreater(next(y for y, _, s in cells if 'Ask about' in s), art[-1][0])
                 for text in ('disposable project', 'model', 'Local checks passed', 'New session'):
                     self.assertIn(text, self.window.frames[-1])
+
+    def test_wing_leaves_the_prompt_in_place_as_completions_change(self):
+        ui = self.screen([], width=80, height=24)
+        self.attach(ui)
+        ui.draw()
+        welcome = self.window.frames[-1]
+        self.assertIn('█▀', welcome)
+        self.assertIn('Ctrl-X N', welcome)
+        prompt = next(i for i, row in enumerate(welcome.splitlines()) if 'Ask about' in row)
+        for text, options in [('/', ('/settings', '/diff', '/models', '/tasks', '/about')), ('/di', ('/diff',))]:
+            ui.draw(text, len(text), choices=options)
+            self.assertIn('›' + text, self.window.frames[-1].splitlines()[prompt])
+        ui.set_option('hints', False)
+        ui.draw()
+        self.assertNotIn('Ctrl-X N', self.window.frames[-1])
+        self.assertIn('disposable project', self.window.frames[-1])
 
     def test_wing_adapts_to_small_windows_and_stays_out_of_review(self):
         ui = self.screen([], width=48, height=12)
