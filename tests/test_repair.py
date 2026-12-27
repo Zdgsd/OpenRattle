@@ -63,9 +63,10 @@ class RepairTests(unittest.TestCase):
         installed.start()
         self.addCleanup(installed.stop)
 
-    def session(self, *replies, budget: int | None = 12, confirm=lambda _: True):
+    def session(self, *replies, budget: int | None = 12, confirm=lambda _: True, reserve_verification=False):
         policy = Policy(Project(self.base), self.log.append)
-        return Session(Workspace(self.root, policy, policy.tell, confirm), Mock(side_effect=list(replies)), budget)
+        return Session(Workspace(self.root, policy, policy.tell, confirm), Mock(side_effect=list(replies)), budget,
+                       reserve_verification=reserve_verification)
 
     def repair(self, session):
         command(session, "/repair-python " + TASK)
@@ -144,6 +145,33 @@ class RepairTests(unittest.TestCase):
         session.provider.assert_not_called()
         self.assertIn("1/1 tool", session.status())
         self.assertIn("Blocked", session.status())
+
+    def test_reserve_counts_the_baseline_and_requires_another_edit_after_failure(self):
+        session = self.session(READ, BREAK, TEST, call("list", path="."), ANSWER, budget=8, reserve_verification=True)
+        with patch.object(runner, "sandbox", side_effect=[failed("upper"), failed("lower")]):
+            self.repair(session)
+        self.assertIn("verification budget", session.status())
+        self.assertEqual((session.attempts, session.requests, session.checks), (5, 4, 2))
+        self.assertIn("read with path only", session.provider.call_args.args[0][0]["content"])
+        retry = self.session(READ, FIX, TEST, ANSWER, budget=7, reserve_verification=True)
+        with patch.object(runner, "sandbox", side_effect=[failed("upper"), failed("lower"), PASS]):
+            command(retry, RETRY)
+        self.assertEqual((retry.attempts, retry.requests, retry.edits, retry.checks), (6, 4, 2, 3))
+        self.assertIn("CandidateReady", retry.status())
+        self.assertEqual(self.file.read_text(), SOURCE)
+
+    def test_reserve_does_not_start_a_repair_prefix_that_cannot_leave_an_answer(self):
+        path = self.lost_partial()
+        raw = path.read_bytes()
+        approve = Mock(return_value=True)
+        session = self.session(budget=3, confirm=approve, reserve_verification=True)
+        with patch.object(runner, "sandbox") as run:
+            command(session, RETRY)
+        self.assertIn("Blocked", session.status())
+        self.assertEqual((session.attempts, session.requests), (0, 0))
+        self.assertEqual(path.read_bytes(), raw)
+        approve.assert_not_called()
+        run.assert_not_called()
 
     def test_read_and_recheck_after_a_pass_needs_a_new_approval_and_new_result(self):
         for repeat, expected in ((PASS, "CandidateReady"), (failed("lower"), "Blocked"), (None, "Blocked")):

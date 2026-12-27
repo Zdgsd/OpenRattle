@@ -182,6 +182,19 @@ class EvidenceTests(unittest.TestCase):
         lab.run_blood(Path(os.environ["BLOOD_BIN"]), Path(os.environ["BLOOD_SOURCE"]),
                       os.environ.get("BLOOD_ENGINE", "vm"), "evidence.blood", tests)
 
+    def test_native_reserve_matrix_matches_blood(self):
+        rows = list(itertools.product(range(5), range(3), range(4)))
+        inputs = "".join(f"reserve {left} {phase} {action}\n" for left, phase, action in rows)
+        proc = subprocess.run([GATE], input=inputs, capture_output=True, text=True, check=True, timeout=5)
+        tests = {}
+        for (left, phase, action), result in zip(rows, proc.stdout.splitlines(), strict=True):
+            self.assertIn(result, ("allow", "deny"))
+            name = f"reserve {left} {phase} {action}"
+            args = f"{left}, {phase}, {action}"
+            tests[name] = f'test "{name}" {{ assert room({args}) == {str(result == "allow").lower()} }}'
+        lab.run_blood(Path(os.environ["BLOOD_BIN"]), Path(os.environ["BLOOD_SOURCE"]),
+                      os.environ.get("BLOOD_ENGINE", "vm"), "evidence.blood", tests)
+
     def observe_review(self, events):
         def call(name, **args):
             return envelope("", [function_call("same", name, json.dumps(args))])

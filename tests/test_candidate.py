@@ -486,6 +486,130 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual((verdict, session.attempts, session.requests), ("CandidateReady", 10, 11))
         self.assertIsNone(session.accepted)
 
+    def test_native_reserve_matrix_and_invalid_commands(self):
+        # Minimum attempts left after: exploration, full Python read, edit, test.
+        minimum = ((4, 3, 2, 4), (2, 2, 2, 1), (1, 1, 2, 1))
+        rows = list(itertools.product(range(5), range(3), range(4)))
+        lines = "".join(f"reserve {n} {phase} {action}\n" for n, phase, action in rows)
+        proc = subprocess.run([GATE], input=lines, capture_output=True, text=True, timeout=5)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.splitlines(), ["allow" if n >= minimum[p][a] else "deny" for n, p, a in rows])
+        for fields in ("2 1", "2 1 3 extra", "4 3 0", "3 0 4", "-1 0 1"):
+            proc = subprocess.run([GATE], input=f"reserve {fields}\n", capture_output=True, text=True, timeout=5)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertNotIn("allow", proc.stdout)
+
+    def test_reserve_guides_a_full_read_after_refusal_then_edit_test_and_answer(self):
+        page = call("read", path="app.py", offset=1, limit=2)
+        approvals = Mock(return_value=True)
+        session = self.session(budget=6, reserve_verification=True, read_pages=True, approve=approvals)
+        prompts = []
+        replies = iter([page, EDIT, READ, EDIT, TEST, ANSWER])
+
+        def respond(messages):
+            prompts.append(messages[0]["content"])
+            return next(replies)
+
+        session.provider.side_effect = respond
+        with patch.object(runner, "sandbox", return_value=PASS):
+            self.assertEqual(session.stage("change value"), "CandidateReady")
+        self.assertEqual((session.attempts, session.requests, approvals.call_count), (5, 6, 2))
+        for n, step in zip((4, 3, 2, 1), ("read with path only", "edit", "test", "final answer"), strict=True):
+            prompt = prompts[-n].splitlines()[-1]
+            self.assertIn(f"{n} tool attempt", prompt)
+            self.assertIn(step, prompt)
+        self.assertNotIn("attempts left", prompts[0])
+        self.assertIsNone(session.accepted)
+        self.assertEqual(self.session().workspace.journal.check(), 1)
+        self.unchanged()
+
+    def test_reserve_stops_before_using_the_full_read_or_edit_slot_for_exploration(self):
+        for budget, request in [(4, call("read", path="app.py", limit=1)), (4, call("read", path="notes.txt")),
+                                (4, call("search", path=".", text="value")), (4, TEST), (3, READ), (2, CREATE)]:
+            approve = Mock(return_value=True)
+            session = self.session(request, ANSWER, budget=budget, read_pages=True, reserve_verification=True, approve=approve)
+            with self.subTest(request=request), patch.object(runner, "sandbox") as run:
+                self.assertEqual(session.stage("fix"), "Blocked")
+                self.assertIn("verification budget", session.status())
+                self.assertEqual((session.requests, session.attempts), (1, 1))
+                self.assertEqual(session.workspace.journal.requests[-1]["calls"][0]["events"], ["refused"])
+                approve.assert_not_called()
+                run.assert_not_called()
+                self.assertFalse(self.path.exists())
+        self.unchanged()
+
+    def test_reserve_rechecks_each_batch_member_and_charges_identity_refusals(self):
+        batch = envelope("", [function_call("a", "read", '{"path":"app.py"}'),
+                              function_call("b", "edit", json.dumps(dict(path="app.py", old="0", new="1"))),
+                              function_call("b", "test", "{}"), function_call("c", "test", "{}"),
+                              function_call("d", "test", "{}")])
+        approve = Mock(return_value=True)
+        session = self.session(batch, ANSWER, budget=4, reserve_verification=True, approve=approve)
+        with patch.object(runner, "sandbox") as run:
+            self.assertEqual(session.stage("fix"), "Blocked")
+        self.assertEqual((session.requests, session.attempts, session.edits, session.checks), (1, 4, 1, 0))
+        self.assertEqual([op["events"][-1] for op in session.workspace.journal.requests[-1]["calls"]],
+                         ["read-only", "completed", "refused-duplicate", "refused"])
+        approve.assert_called_once()
+        run.assert_not_called()
+        self.assertEqual(self.session().workspace.journal.check(), 0)
+        self.unchanged()
+
+    def test_reserve_keeps_a_test_after_every_edit_and_stops_the_batch_on_conflict(self):
+        batch = envelope("", [function_call("a", "list", '{"path":"."}'), function_call("b", "test", "{}")])
+        session = self.session(READ, EDIT, TEST, CREATE, batch, ANSWER, budget=6, reserve_verification=True)
+        with patch.object(runner, "sandbox", return_value=PASS) as run:
+            self.assertEqual(session.stage("fix"), "Blocked")
+        self.assertEqual((session.attempts, session.requests, session.edits), (5, 5, 2))
+        run.assert_called_once()
+        self.assertIsNone(session.evidence.receipt)
+        self.assertIn("verification budget", session.status())
+        self.unchanged()
+
+    def test_reserve_allows_a_checked_read_but_no_late_edit_or_final_slot_tool(self):
+        for extra in ([CREATE], [READ, TEST]):
+            approve = Mock(return_value=True)
+            session = self.session(READ, EDIT, TEST, *extra, ANSWER, budget=5, reserve_verification=True, approve=approve)
+            with self.subTest(extra=extra), patch.object(runner, "sandbox", return_value=PASS) as run:
+                self.assertEqual(session.stage("fix"), "Blocked")
+                self.assertEqual((session.attempts, session.edits, approve.call_count), (3 + len(extra), 1, 2))
+                run.assert_called_once()
+                self.assertIn("verification budget", session.status())
+                with self.assertRaisesRegex(Refused, "CandidateReady"):
+                    self.review(session)
+                command(self.session(), "/discard-candidate")
+        self.unchanged()
+
+    def test_reserve_leaves_chat_unlimited_and_default_python_requests_alone(self):
+        for change, budget in ((True, None), (False, 4)):
+            prompts = []
+            for enabled in (False, True):
+                session = self.session(call("list", path="."), ANSWER, budget=budget, reserve_verification=enabled)
+                outcome = session.turn("look", python_change=change)
+                self.assertEqual(outcome, "VerificationIncomplete" if change else "answered")
+                prompts.append(session.provider.call_args.args[0])
+            self.assertEqual(prompts[0], prompts[1])
+        session = self.session(call("list", path="."), ANSWER, budget=4)
+        self.assertEqual(session.stage("look"), "VerificationIncomplete")
+        self.assertNotIn("attempts left", session.provider.call_args.args[0][0]["content"])
+
+    def test_reserve_cli_direct_change_needs_room_for_test_and_answer(self):
+        argv = ["openrattle", "--workspace", str(self.root), "--reserve-verification", "--python-change", "add lib"]
+        with patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state)}, clear=True), \
+                patch("openrattle_cli.terminal.Provider") as provider, redirect_stdout(io.StringIO()) as output, \
+                patch("openrattle_cli.terminal.confirm", return_value=True) as approve, \
+                patch.object(runner, "sandbox", return_value=PASS):
+            provider.return_value.side_effect = [CREATE, CREATE, TEST, ANSWER]
+            with patch("sys.argv", [*argv, "--budget", "2"]):
+                self.assertEqual(main(), 1)
+                approve.assert_not_called()
+                self.unchanged()
+            with patch("sys.argv", [*argv, "--budget", "3"]):
+                self.assertEqual(main(), 0)
+                self.assertEqual(approve.call_count, 2)
+                self.assertEqual(self.new.read_text(), "value = 1\n")
+        self.assertIn("CandidateReady", output.getvalue())
+
     def test_overlay_reads_search_listing_test_and_review_survive_restart(self):
         session = self.session(READ, EDIT, CREATE, READ, call("list", path="."),
                                call("search", path=".", text="value = 1"), TEST, ANSWER)
