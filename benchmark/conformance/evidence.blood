@@ -18,6 +18,43 @@ priv fn permits(phase: u64, action: u64, same: bool, live: bool) -> bool {
     false
 }
 
+priv fn promote(ready: bool, matched: bool, current: bool, approved: bool) -> bool {
+    if !current || !approved { return false }
+    ready && matched
+}
+
+@derive(Copy)
+priv enum Review { Edit, Pass, Fail, Empty, External, Match, Mismatch, Deny, Approve, Lost }
+
+// Each edit supersedes both checks. Approval permits a write; a lost
+// result leaves that write unresolved even when the files look correct.
+priv fn accepted(events: Vec<Review>) -> bool {
+    let edited = false
+    let ready = false
+    let matched = false
+    let approved = false
+    for event in events {
+        match event {
+            Review.Edit => {
+                edited = true
+                ready = false
+                matched = false
+                approved = false
+            }
+            Review.Pass => { ready = edited; matched = false; approved = false }
+            Review.Match => { matched = ready; approved = false }
+            Review.Approve => { approved = matched }
+            Review.Fail => { ready = false }
+            Review.Empty => { ready = false }
+            Review.Mismatch => return false,
+            Review.External => return false,
+            Review.Deny => return false,
+            Review.Lost => return false,
+        }
+    }
+    promote(ready, matched, true, approved)
+}
+
 priv fn outcome(events: Vec<Event>) -> Finding {
     let edited = false
     let drift = false
