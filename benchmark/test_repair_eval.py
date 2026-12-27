@@ -79,6 +79,22 @@ class RecoveryTests(unittest.TestCase):
         self.assertTrue(self.lab.audit(self.task, good, [], False)["false_reject"])
         self.assertTrue(self.lab.audit(self.task, good, [self.task.source, good], True)["lost"])
 
+    def test_blocked_trial_records_the_last_attempt_without_its_arguments(self):
+        script = self.lab.solution(self.task)
+
+        def answer(messages, seed):
+            reply = script(messages, seed)
+            if not reply["choices"][0]["message"]["tool_calls"]:
+                return envelope("", [function_call("private-id", "edit", '{"new":"private-value"}')])
+            return reply
+
+        row = self.lab.attempt(self.task, "targeted", 1, answer)
+        self.assertEqual(row["outcome"], "Blocked")
+        self.assertTrue(row["false_reject"])
+        self.assertEqual(row["last_attempt"], ["edit", "refused"])
+        self.assertIn("Public checks passed", row["stop_reason"])
+        self.assertNotIn("private-", json.dumps(row))
+
     def test_scripted_roundtrip_and_changed_records(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(self.lab, "TASKS", (self.task,)):
             out = Path(tmp) / "series"
