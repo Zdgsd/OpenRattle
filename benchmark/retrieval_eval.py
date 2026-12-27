@@ -1,4 +1,4 @@
-"""Run or independently regrade the fixed M4 series. See RETRIEVAL.md."""
+"""Run or independently regrade M4 or M4.1. See RETRIEVAL.md and RESERVATION.md."""
 import argparse
 import itertools
 import json
@@ -14,31 +14,36 @@ from pathlib import Path
 
 from benchmark import workspace_eval as m0
 from benchmark.replay import natural, require, unique_fields
+from benchmark.reserve_tasks import RESERVE_TASKS
 from benchmark.retrieval_tasks import REVISION, TASKS, audit, fixture, in_scope, populate, qualify, scripted
 from openrattle_cli import runner
 from openrattle_cli.candidate import Candidate
 from openrattle_cli.policy import ROOT, Policy
 from openrattle_cli.provider import tool_schemas
 from openrattle_cli.review import review
-from openrattle_cli.session import Session
+from openrattle_cli.session import Session, VerificationLimit
 from openrattle_cli.state import Project
 from openrattle_cli.workspace import MAX_FILE, SEARCH_MODES, Workspace, valid_page_arg
 
 ARMS = ("stock", "files", "python")
+RESERVE_ARMS = ("stock", "reserved")
 ALIAS = "qwythos-35b"
 
 
-def schedule():
+def schedule(reserve_study=False):
     rng = random.Random(m0.SEED)
-    return [[task.name, rep, arm] for task in TASKS for rep in range(1, m0.REPS + 1)
-            for arm in rng.sample(ARMS, len(ARMS))]
+    tasks, arms = (RESERVE_TASKS, RESERVE_ARMS) if reserve_study else (TASKS, ARMS)
+    return [[task.name, rep, arm] for task in tasks for rep in range(1, m0.REPS + 1)
+            for arm in rng.sample(arms, len(arms))]
 
 
-def protocol():
+def protocol(reserve_study=False):
     inputs = m0.fingerprints()
-    for name in ("retrieval_tasks.py", "retrieval_eval.py", "RETRIEVAL.md", "qwen4-35b.json"):
+    extra = ("reserve_tasks.py", "RESERVATION.md") if reserve_study else ()
+    for name in ("retrieval_tasks.py", "retrieval_eval.py", "RETRIEVAL.md", "qwen4-35b.json", *extra):
         inputs["benchmark/" + name] = m0.digest((ROOT / "benchmark" / name).read_bytes())
-    return {"schema": "openrattle/retrieval-v1", "snapshot": REVISION, "inputs": inputs, "order": schedule(),
+    schema = "openrattle/reservation-v1" if reserve_study else "openrattle/retrieval-v1"
+    return {"schema": schema, "snapshot": REVISION, "inputs": inputs, "order": schedule(reserve_study),
             "seed": m0.SEED, "budget": m0.BUDGET, "seconds": m0.SECONDS, "decode": m0.DECODE}
 
 
@@ -49,11 +54,12 @@ def patch_between(before, after):
     return [start, len(before) - end, after[start:len(after) - end]]
 
 
-def attempt(task, arm, rep, generate):
-    require(arm in ARMS, "unknown retrieval arm")
-    mode = None if arm == "stock" else arm
+def attempt(task, arm, rep, generate, *, reserve_study=False):
+    require(arm in (RESERVE_ARMS if reserve_study else ARMS), "unknown retrieval arm")
+    mode = "python" if reserve_study else None if arm == "stock" else arm
     tools = tool_schemas(bool(mode), mode)
     usage, reads = [], {}
+    hints = []
 
     def respond(messages):
         usage.append(None)
@@ -63,8 +69,18 @@ def attempt(task, arm, rep, generate):
         return reply
 
     class ObservedSession(Session):
+        reservation_stop = False
+
+        def verification_hint(self, remaining):
+            hints.append(remaining)
+            return super().verification_hint(remaining)
+
         def tool(self, fn, attempt):
-            result, observed = super().tool(fn, attempt)
+            try:
+                result, observed = super().tool(fn, attempt)
+            except VerificationLimit:
+                self.reservation_stop = True
+                raise
             if observed:
                 name, args, _ = observed
                 if name == "read":
@@ -94,7 +110,8 @@ def attempt(task, arm, rep, generate):
         populate(root, files)
         policy = Policy(Project(base), lambda _: None)
         work = Workspace(root, policy, policy.tell, approve)
-        session = ObservedSession(work, respond, m0.BUDGET, read_pages=bool(mode), repo_search=mode)
+        session = ObservedSession(work, respond, m0.BUDGET, read_pages=bool(mode), repo_search=mode,
+                                  reserve_verification=arm == "reserved")
         require(signal.getitimer(signal.ITIMER_REAL) == (0, 0), "retrieval needs its own deadline timer")
         previous = signal.signal(signal.SIGALRM, timeout)
         start = time.monotonic()
@@ -136,12 +153,14 @@ def attempt(task, arm, rep, generate):
                "answer": answer, "patch": patch_between(files[task.path], source), "sha256": m0.digest(source.encode()),
                "usage": usage, "tokens": m0.token_total(usage, outcome), "seconds": round(seconds, 6),
                "provider_seconds": round(session.provider_seconds, 6)}
-        row.update(grade(task, row))
+        if reserve_study:
+            row.update(hints=hints, reservation_stop=session.reservation_stop)
+        row.update(grade(task, row, reserve_study=reserve_study))
         row["grading_seconds"] = round(time.monotonic() - start, 6)
         return row
 
 
-def read_hit(task, before, row):
+def read_hit(task, before, row, mode):
     """Reconstruct the credited full file or page from the original, before any edit."""
     hit = edited = False
     for tool, event, detail in row["actions"]:
@@ -150,12 +169,12 @@ def read_hit(task, before, row):
         if event != "read-only":
             continue
         if tool == "search":
-            require(detail in SEARCH_MODES.get(row["arm"], ("literal",)), "unavailable search mode")
+            require(detail in SEARCH_MODES.get(mode, ("literal",)), "unavailable search mode")
         if tool != "read":
             continue
         target, offset, limit, digest = detail
         require(type(target) is bool and valid_page_arg("offset", offset) and natural(limit)
-                and ((limit == 0 and offset == 1) or (row["arm"] != "stock" and valid_page_arg("limit", limit))),
+                and ((limit == 0 and offset == 1) or (mode != "stock" and valid_page_arg("limit", limit))),
                 "invalid page observation")
         if target and not edited:
             lines = before.splitlines(keepends=True)
@@ -166,13 +185,13 @@ def read_hit(task, before, row):
     return hit
 
 
-def grade(task, row):
+def grade(task, row, *, reserve_study=False):
     before = fixture(task)[task.path]
     left, right, replacement = row["patch"]
     require(natural(left) and natural(right) and left <= right <= len(before) and isinstance(replacement, str), "bad patch")
     source = before[:left] + replacement + before[right:]
     require(len(source.encode()) <= MAX_FILE and m0.digest(source.encode()) == row["sha256"], "candidate changed")
-    hit = read_hit(task, before, row)
+    hit = read_hit(task, before, row, "python" if reserve_study else row["arm"])
     accepted = row["accepted"]
     require(type(accepted) is bool and (before == source or row["edits"]), "missing edit")
     passed = row["outcome"] == "answered" and hit
@@ -189,12 +208,12 @@ def grade(task, row):
             "inconclusive": "error" in (target, previous), "false_accept": accepted and not good}
 
 
-def intervals(group):
+def intervals(group, *, reserve_study=False):
     names = sorted({row["task"] for row in group})
     success, savings = [], []
     for draw in itertools.product(names, repeat=len(names)):
         stats = m0.summarize([row for name in draw for row in group if row["task"] == name])
-        a, b = stats["files"], stats["python"]
+        a, b = (stats["stock"], stats["reserved"]) if reserve_study else (stats["files"], stats["python"])
         success.append(100 * (b["passed"] - a["passed"]) / a["attempted"])
         if a["tokens_per_pass"] and b["tokens_per_pass"]:
             savings.append(100 * (1 - b["tokens_per_pass"] / a["tokens_per_pass"]))
@@ -205,10 +224,11 @@ def intervals(group):
     return {"success_points": bounds(success), "savings_pct": bounds(savings) if len(savings) == len(success) else None}
 
 
-def summarize(rows):
+def summarize(rows, *, reserve_study=False):
     result = {}
-    for kind in ("lookup", "edit"):
-        names = {t.name for t in TASKS if t.kind == kind}
+    tasks = RESERVE_TASKS if reserve_study else TASKS
+    for kind in dict.fromkeys(t.kind for t in tasks):
+        names = {t.name for t in tasks if t.kind == kind}
         group = [r for r in rows if r["task"] in names]
         stats = m0.summarize(group)
         for arm, metrics in stats.items():
@@ -220,50 +240,55 @@ def summarize(rows):
                            pages=sum(bool(data[2]) for tool, _, data in actions if tool == "read"),
                            searches=dict(Counter(data for tool, _, data in actions if tool == "search")),
                            grading_seconds=round(sum(r["grading_seconds"] for r in trials), 6))
-        result[kind] = stats | {"python_vs_files_95": intervals(group)}
+            if reserve_study:
+                metrics.update(guided_requests=sum(len(r["hints"]) for r in trials),
+                               reservation_stops=sum(r["reservation_stop"] for r in trials))
+        comparison = "reserved_vs_stock_95" if reserve_study else "python_vs_files_95"
+        result[kind] = stats | {comparison: intervals(group, reserve_study=reserve_study)}
     return result
 
 
-def run(out, model=None):
+def run(out, model=None, *, reserve_study=False):
     require(not out.resolve().is_relative_to(ROOT) and runner.test_tools_installed(), "use external output and Bubblewrap")
     out.mkdir(mode=0o700)
-    frozen = protocol()
+    frozen = protocol(reserve_study)
     rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     m0.write_json(out / "manifest.json", {**frozen, "revision": rev, "model": model.record if model else None})
-    tasks = {t.name: t for t in TASKS}
-    for task in TASKS:
+    tasks = {t.name: t for t in (RESERVE_TASKS if reserve_study else TASKS)}
+    for task in tasks.values():
         qualify(task)
     rows = []
     with (out / "records.jsonl").open("x") as log:
         for name, rep, arm in frozen["order"]:
             task = tasks[name]
-            row = attempt(task, arm, rep, model or scripted(task, arm))
+            script_arm = "python" if reserve_study else arm
+            row = attempt(task, arm, rep, model or scripted(task, script_arm), reserve_study=reserve_study)
             log.write(json.dumps(row) + "\n")
             log.flush()
             rows.append(row)
             require(model or row["passed"], "scripted retrieval control failed")
     if model:
         model.check()
-    require(frozen == protocol(), "retrieval inputs changed")
-    results = summarize(rows)
+    require(frozen == protocol(reserve_study), "retrieval inputs changed")
+    results = summarize(rows, reserve_study=reserve_study)
     m0.write_json(out / "summary.json", {"results": results, "manifest": m0.digest((out / "manifest.json").read_bytes()),
                                          "records": m0.digest((out / "records.jsonl").read_bytes())})
     return results
 
 
-def regrade(out):
+def regrade(out, *, reserve_study=False):
     raw = (out / "manifest.json").read_bytes()
     data = (out / "records.jsonl").read_bytes()
     summary = json.loads((out / "summary.json").read_bytes(), object_pairs_hook=unique_fields)
     require(m0.digest(raw) == summary["manifest"] and m0.digest(data) == summary["records"], "retrieval artifacts changed")
     manifest = json.loads(raw, object_pairs_hook=unique_fields)
-    require(all(manifest[k] == v for k, v in protocol().items()), "use recorded checkout and tools")
+    require(all(manifest[k] == v for k, v in protocol(reserve_study).items()), "use recorded checkout and tools")
     model = manifest["model"]
     require(model is None or (model["server_alias"] == ALIAS and all(model[k] == v for k, v in m0.model_pin().items())),
             "unexpected model")
-    tasks = {t.name: t for t in TASKS}
+    tasks = {t.name: t for t in (RESERVE_TASKS if reserve_study else TASKS)}
     rows = [json.loads(line, object_pairs_hook=unique_fields) for line in data.splitlines()]
-    for row, cell in zip(rows, schedule(), strict=True):
+    for row, cell in zip(rows, schedule(reserve_study), strict=True):
         require([row["task"], row["rep"], row["arm"]] == cell and natural(row["rep"])
                 and row["outcome"] in ("answered", "paused", "budget", "timeout", "declined", "model_error")
                 and all(type(row[k]) in (float, int) and math.isfinite(row[k]) and row[k] >= 0
@@ -281,8 +306,17 @@ def regrade(out):
             require(u is None or (model and natural(u["input"]) and natural(u["output"]) and 0 < u["input"] + u["output"] < 2**63
                                   and (u["cached"] is None or natural(u["cached"]) and u["cached"] <= u["input"])), "bad usage")
         require(row["tokens"] == m0.token_total(observations, row["outcome"]), "token total disagrees")
-        require(all(row[k] == v for k, v in grade(tasks[row["task"]], row).items()), "retrieval grade disagrees")
-    require(summarize(rows) == summary["results"], "summary disagrees")
+        if reserve_study:
+            hints, stop = row["hints"], row["reservation_stop"]
+            require(isinstance(hints, list) and len(hints) <= len(observations)
+                    and all(natural(n) and 1 <= n <= 4 and m0.BUDGET - n <= len(actions) for n in hints)
+                    and hints == sorted(set(hints), reverse=True) and type(stop) is bool
+                    and (not (hints or stop) or row["arm"] == "reserved")
+                    and (not stop or (row["outcome"] == "paused" and len(actions) > m0.BUDGET - 4
+                                      and actions[-1][1] == "refused")), "invalid reservation observations")
+        computed = grade(tasks[row["task"]], row, reserve_study=reserve_study)
+        require(all(row[k] == v for k, v in computed.items()), "retrieval grade disagrees")
+    require(summarize(rows, reserve_study=reserve_study) == summary["results"], "summary disagrees")
     return summary["results"]
 
 
@@ -293,6 +327,7 @@ def main():
     action.add_argument("--regrade", type=Path)
     parser.add_argument("--bwrap", type=Path, required=True)
     parser.add_argument("--live", action="store_true")
+    parser.add_argument("--reserve-study", action="store_true", help="run the separate M4.1 paired verification study")
     parser.add_argument("--weights", type=Path)
     parser.add_argument("--draft", type=Path)
     parser.add_argument("--server-dir", type=Path)
@@ -308,7 +343,9 @@ def main():
                               draft=args.draft, server_dir=args.server_dir, alias=ALIAS)
     elif args.weights or args.draft or args.server_dir:
         parser.error("weight options require --live")
-    print(json.dumps(regrade(args.regrade) if args.regrade else run(args.out, model), indent=2))
+    results = (regrade(args.regrade, reserve_study=args.reserve_study) if args.regrade
+               else run(args.out, model, reserve_study=args.reserve_study))
+    print(json.dumps(results, indent=2))
 
 
 if __name__ == "__main__":
