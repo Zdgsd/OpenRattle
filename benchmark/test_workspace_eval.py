@@ -74,6 +74,15 @@ class ModelTests(unittest.TestCase):
                 bench.LocalModel("http://localhost:8080", self.weights, self.pin)
             server.assert_not_called()
 
+    def test_per_request_tools_do_not_change_default_calibration(self):
+        with patch.object(bench, "check_model", return_value=self.props), patch.object(bench, "post") as post:
+            model = bench.LocalModel("http://localhost:8080", self.weights, self.pin)
+            post.return_value = envelope("done", []) | {"model": "qwen4-35b"}
+            model([], 1, tools=[{"fixture": True}])
+            self.assertEqual(post.call_args.args[-1]["tools"], [{"fixture": True}])
+            model([], 1)
+            self.assertEqual(post.call_args.args[-1]["tools"], bench.TOOLS)
+
     def test_container_alias_is_explicit_and_both_weights_are_pinned(self):
         base, alias = "http://localhost:8080", "qwythos-35b"
         draft = self.weights.with_name("draft.gguf")
