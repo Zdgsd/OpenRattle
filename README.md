@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="assets/branding/openrattle-icon.svg" width="112" alt="OpenRattle mechanical R icon">
+  <img src="assets/branding/openrattle-icon.svg" width="72" alt="OpenRattle mechanical R icon">
 </p>
 
 <h1 align="center">OpenRattle</h1>
 
-<p align="center"><strong>A coding agent that turns tool mistakes into regression tests.</strong></p>
+<p align="center"><strong>A terminal coding agent that turns tool mistakes into regression tests.</strong></p>
 
-<p align="center">Review each edit. Keep project habits. Replay past decisions before the next session.</p>
+<p align="center">Review each diff before it changes your files. Replay past tool decisions offline.</p>
 
 <p align="center">
   <a href="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml"><img src="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml/badge.svg?branch=main" alt="AnTT specifications CI"></a>
@@ -14,38 +14,59 @@
 </p>
 
 <p align="center">
-  <img src="assets/branding/control-path.svg" alt="OpenRattle control path: model, provider, Rattle state machine, external tool runner" width="100%">
+  <a href="#install-the-linux-preview">Install on Linux</a> ·
+  <a href="#try-the-workspace-agent">Try the offline tour</a> ·
+  <a href="docs/WORKSPACE.md">Workspace guide</a> ·
+  <a href="docs/TERMINAL-CHECKS.md">Checks and limitations</a>
 </p>
 
----
+![OpenRattle’s offline tour in a terminal, with the request prompt, tool budget and local replay status](assets/terminal/tour.png)
 
 ## Install the Linux preview
 
-**Linux x86-64 · glibc · Python 3.10+**. Use a UTF-8 terminal with `curses`. Both installers run the offline demo before switching your user-local command. No root, pip, API key or shell profile changes.
+**Linux x86-64 with AVX2, glibc and Python 3.10+.** Use a UTF-8 terminal with `curses`. The source installer needs internet access and [build tools](docs/WORKSPACE.md#installation-and-upgrades). It checks pinned SHA-256 digests before running Bazel and the [unsigned community Rattle compiler](https://github.com/rattle-foundation/rattle/releases/tag/v0.1.0-preview.2). Proceed only if you trust those downloads.
 
-**Have the offline installer?** Check its SHA-256 against a trusted digest before running it. This single file includes the native Rattle gate, AnTT checker and library. It needs no compiler or network. The installer is currently a local build; no public binary release is available.
-
-```sh
-python3 -I OpenRattle-linux-x86_64.pyz
-```
-
-**Have this source checkout?** Run the following from its root. The installer downloads pinned dependencies, checks Bazel and the [unsigned community Rattle preview compiler](https://github.com/rattle-foundation/rattle/releases/tag/v0.1.0-preview.2) against fixed SHA-256 digests, and builds the gate in a disposable directory. Use this option only if you trust those distributions. It needs AVX2, internet, Git, curl, Bash, GCC/G++, make, patch, unzip and `ld.gold` in `/usr/bin` or `/bin`. Source installs use native replay only by default.
+Clone the repository, install for your user and start the tour. No `sudo`, pip packages or model account required.
 
 ```sh
-./install.py
+git clone https://github.com/Zdgsd/OpenRattle.git &&
+  ./OpenRattle/install.py &&
+  "$HOME/.local/bin/openrattle" --tour
 ```
 
-If your shell cannot find `openrattle`, run `export PATH="$HOME/.local/bin:$PATH"`. Repeat the same install command to update. For an old preview symlink, add `--replace-preview` after the installer name. [Upgrades, rollback and prerequisites](docs/WORKSPACE.md#installation-and-upgrades).
+Already in the checkout? Run `./install.py`. It builds the native gate in a temporary directory and runs the demo before switching `~/.local/bin/openrattle` to the new build. If the command is missing from your shell, run `export PATH="$HOME/.local/bin:$PATH"`. [Upgrades and rollback](docs/WORKSPACE.md#installation-and-upgrades).
+
+<details>
+<summary>Build prerequisites and offline installation</summary>
+
+The source installer looks for Git, curl, Bash, GCC/G++, make, patch, unzip and `ld.gold` in `/usr/bin` or `/bin`. Source installs use native replay only by default.
+
+There is **no public binary release**. If you already have a trusted local bundle, verify its SHA-256 against an independent digest before running `python3 -I OpenRattle-linux-x86_64.pyz`. It contains the native gate, AnTT checker and library and needs no network or compiler.
+
+</details>
 
 ## Try the workspace agent
 
-```sh
-openrattle --tour
-```
+Run `openrattle --tour` to practice in a temporary project. The tour uses scripted replies and the same review controls as a live session. It makes no network requests and removes the project on exit.
 
-Type any request. Review the `Hello` → `Welcome` diff, type `yes`, then try **F4** to inspect the edit. Press **Esc**, then `/undo` to review its reversal. The tour uses scripted replies, real review controls and a temporary project that disappears on exit. `openrattle --doctor` checks your setup offline. `openrattle --demo` runs the non-interactive demonstration.
+1. Ask: **Change the greeting in banner.txt from Hello to Welcome.**
+2. Read the diff. Type `yes` and press **Enter** to apply it, or press **Esc** to decline.
+3. After applying the edit, press **F4** to inspect it. Press **Esc**, then type `/undo` to review the reversal.
 
-**Personalize the terminal:** run `openrattle --settings` or press **F2**. Type a setting name to filter, use **←/→** to change it, or press **Enter** on Theme to preview colors. **Esc** returns to your draft. [Preferences and storage](docs/WORKSPACE.md#terminal-settings).
+<details>
+<summary>See the approval prompt and terminal settings</summary>
+
+![The proposed banner.txt edit replaces Hello, Jo! with Welcome, Jo! and defaults to declining the edit](assets/terminal/review.png)
+
+![Searchable settings during the tour, with theme, color mode, session, diff and mouse controls](assets/terminal/settings.png)
+
+</details>
+
+**Personalize the terminal:** press **F2** and select **Theme** to preview colors. The tour keeps changes for that run only. Use `openrattle --settings` outside the tour to save [display and input preferences](docs/WORKSPACE.md#terminal-settings) without opening a project.
+
+`openrattle --doctor` checks your setup offline. `openrattle --demo` runs the non-interactive demonstration.
+
+### Connect a model
 
 For real work, open a **disposable project** without secrets, separate from the installation. Press **Tab** to choose a connection, or select one at launch:
 
@@ -118,6 +139,8 @@ Already have an agent? [Import a saved Chat Completions response](benchmark/REPL
 OpenRattle is an independent research prototype. It has no official affiliation with Anthropic, Rattle or OpenCode.
 
 ## What the control plane does
+
+![OpenRattle control path: model, provider, Rattle state machine, external tool runner](assets/branding/control-path.svg)
 
 | Responsibility | Rule |
 |---|---|
