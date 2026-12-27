@@ -39,6 +39,19 @@ fn change_evidence_needs_current_success_and_tests() {
 }
 
 #[test]
+fn execution_requires_the_right_phase_identity_and_start_window() {
+    assert!(tool_loop::may_advance(1, 1, true, true));
+    assert!(!tool_loop::may_advance(1, 1, true, false));
+    assert!(!tool_loop::may_advance(2, 1, true, true));
+    assert!(!tool_loop::may_advance(2, 2, false, true));
+    assert!(tool_loop::may_advance(2, 2, true, false));
+    assert!(!tool_loop::may_advance(2, 3, true, true));
+    assert!(tool_loop::may_advance(3, 3, true, false));
+    assert!(!tool_loop::may_advance(0, 0, true, true));
+    assert!(!tool_loop::may_advance(4, 4, true, true));
+}
+
+#[test]
 fn early_pause_preserves_double_checks() {
     assert!(!tool_loop::pause_reads(2, true));
     assert!(tool_loop::pause_reads(3, true));
