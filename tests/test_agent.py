@@ -49,14 +49,14 @@ class Fixture(unittest.TestCase):
         self.state = Project(self.folder)
         self.log, self.requests = [], []
 
-    def session(self, replies, budget: int | None = 12, *, read_pages=False):
+    def session(self, replies, budget: int | None = 12, *, read_pages=False, repo_search=None):
         source = iter(replies)
 
         def provider(messages):
             self.requests.append(list(messages))
             return next(source)
 
-        return Session(self.workspace, provider, budget, read_pages=read_pages)
+        return Session(self.workspace, provider, budget, read_pages=read_pages, repo_search=repo_search)
 
 
 class BoundaryTests(Fixture):
@@ -85,6 +85,19 @@ class BoundaryTests(Fixture):
         with self.assertRaises(ValueError):
             arguments(call("list", path=".", limit=1)["function"], read_pages=True)
         self.assertEqual(arguments(call(path="a", offset=1)["function"], read_pages=True), {"path": "a", "offset": 1})
+
+    def test_search_modes_require_the_right_tool_and_opt_in(self):
+        for setting, name, mode in [(None, "search", "literal"), (None, "search", "glob"),
+                                    ("files", "search", "reference"), ("python", "search", "regex"),
+                                    ("python", "search", None), ("python", "search", ["definition"]),
+                                    ("python", "edit", "reference"), ("python", "read", "glob")]:
+            fn = call(name, path=".", text="app", mode=mode)["function"]
+            with self.subTest(setting=setting, name=name, mode=mode), self.assertRaises(ValueError):
+                arguments(fn, read_pages=True, repo_search=setting)
+        glob = call("search", path=".", text="*.py", mode="glob")["function"]
+        self.assertEqual(arguments(glob, repo_search="files")["mode"], "glob")
+        with self.assertRaises(ValueError):
+            arguments(call(path="source.txt", offset=1)["function"], repo_search="python")
 
     def test_workspace_rejects_invalid_pages_before_loading_any_file(self):
         workspace = Workspace(self.root, None, self.log.append, lambda _: False)
@@ -312,6 +325,18 @@ class AgentTests(Fixture):
         self.assertIn("source.txt:1:", self.requests[1][-1]["content"])
         self.assertEqual(self.state.answered, {2})
         self.assertEqual(self.session([other] * 4).turn("find"), "paused")
+
+    def test_search_modes_spend_budget_and_pause_only_on_identical_rounds(self):
+        first = response(call("search", path=".", text="absent", mode="definition"))
+        other = response(call("search", path=".", text="absent", mode="reference"))
+        session = self.session([first, first, other, other, ANSWER], repo_search="python")
+        self.assertEqual(session.turn("look"), "answered")
+        self.assertEqual(self.state.answered, {2})
+        self.assertEqual(self.session([first] * 4, repo_search="python").turn("look"), "paused")
+        self.assertEqual(self.session([first, ANSWER], 1, repo_search="python").turn("look"), "budget")
+        self.assertNotIn("absent", (self.folder / "journal.json").read_text())
+        command(session, "/tools")
+        self.assertIn("definition", self.log[-1])
 
     def test_pages_spend_budget_and_distinct_ranges_do_not_trigger_a_false_pause(self):
         first = response(call(path="source.txt", limit=1))

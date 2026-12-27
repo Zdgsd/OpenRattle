@@ -51,7 +51,7 @@ class ProviderTests(unittest.TestCase):
         self.registration.chmod(0o600)
 
     def test_messages_groups_tool_results_and_preserves_cache_usage(self):
-        api = provider.Provider(self.url + "/v1/messages", "fixture", "example", read_pages=True)
+        api = provider.Provider(self.url + "/v1/messages", "fixture", "example", read_pages=True, repo_search="files")
         blocks = [{"type": "tool_use", "name": "read", "id": k, "input": {"path": k}} for k in ("a", "b")]
         first = {"type": "message", "role": "assistant", "stop_reason": "tool_use", "content": blocks,
                  "usage": {"input_tokens": 20, "output_tokens": 10, "cache_read_input_tokens": 5,
@@ -78,6 +78,8 @@ class ProviderTests(unittest.TestCase):
         schema = next(t["input_schema"] for t in body["tools"] if t["name"] == "read")
         self.assertEqual(schema["required"], ["path"])
         self.assertEqual(schema["properties"]["limit"], {"type": "integer", "minimum": 1, "maximum": 200})
+        search = next(t["input_schema"] for t in body["tools"] if t["name"] == "search")
+        self.assertEqual(search["properties"]["mode"]["enum"], ["literal", "glob"])
         self.assertGreater(body["max_tokens"], 0)
         for _ in range(4):
             with self.assertRaises(ValueError):
@@ -110,6 +112,26 @@ class ProviderTests(unittest.TestCase):
                              "Invalid arguments. Follow the tool schema.")
 
     @unittest.skipUnless(GATE.is_file(), "build //:gate for the end-to-end session")
+    def test_search_schema_and_execution_match_cli_permissions(self):
+        (self.work / "sample.py").write_text("def sample(): pass\n")
+        env = {"PATH": "/usr/bin:/bin", "XDG_STATE_HOME": str(self.folder), "OPENRATTLE_URL": self.url}
+        for setting in (None, "files", "python"):
+            flags = ["--repo-search", setting] if setting else []
+            calls = [provider.function_call(mode, "search", json.dumps({"path": ".", "text": text, "mode": mode}))
+                     for mode, text in [("glob", "*.py"), ("definition", "sample")]]
+            self.replies.extend([provider.envelope("", calls), provider.envelope("done", [])])
+            result = subprocess.run([ROOT / "openrattle", "--ask", "find", "--read-pages", *flags], env=env,
+                                    cwd=self.work, text=True, capture_output=True, timeout=12)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            body = self.sent[-1][2]
+            spec = next(t["function"] for t in body["tools"] if t["function"]["name"] == "search")
+            self.assertEqual(spec["parameters"]["required"], ["path", "text"])
+            self.assertEqual("mode" in spec["parameters"]["properties"], bool(setting))
+            denied = "Invalid arguments. Follow the tool schema."
+            self.assertEqual(body["messages"][-2]["content"], "sample.py" if setting else denied)
+            self.assertEqual(body["messages"][-1]["content"], "sample.py:1: def sample(): pass" if setting == "python" else denied)
+
+    @unittest.skipUnless(GATE.is_file(), "build //:gate for the end-to-end session")
     def test_local_model_defaults_to_qwen4_and_respects_explicit_choices(self):
         env = {"PATH": "/usr/bin:/bin", "XDG_STATE_HOME": str(self.folder), "OPENRATTLE_URL": self.url}
         for settings, flags, expected in [({}, [], "qwen4-35b"), ({"OPENRATTLE_MODEL": "custom"}, [], "custom"),
@@ -128,7 +150,7 @@ class ProviderTests(unittest.TestCase):
             self.assertIsNone(provider.messages_reply(final | {"usage": usage})["usage"])
 
     def test_responses_translates_function_calls_and_results(self):
-        api = provider.Provider(self.url + "/v1/responses", "fixture", "example", read_pages=True)
+        api = provider.Provider(self.url + "/v1/responses", "fixture", "example", read_pages=True, repo_search="python")
         usage = {"input_tokens": 11, "output_tokens": 2, "total_tokens": 13}
         action = {"type": "function_call", "id": "item1", "call_id": "ref1", "name": "read",
                   "arguments": '{"path":"sample.py"}', "status": "completed"}
@@ -152,6 +174,9 @@ class ProviderTests(unittest.TestCase):
         read = next(t for t in request["tools"] if t["name"] == "read")
         self.assertIs(read["strict"], False)
         self.assertEqual(read["parameters"]["properties"]["offset"]["type"], "integer")
+        search = next(t for t in request["tools"] if t["name"] == "search")
+        self.assertIs(search["strict"], False)
+        self.assertIn("reference", search["parameters"]["properties"]["mode"]["enum"])
         self.assertEqual(request["input"][-2]["call_id"], "ref1")
         self.assertEqual(request["input"][-1], {"type": "function_call_output", "call_id": "ref1", "output": "file data"})
         for _ in range(2):
@@ -185,7 +210,7 @@ class ProviderTests(unittest.TestCase):
                              {"data": {"text": '{"answer":"checked"}'}},
                              {"data": {"text": json.dumps({"calls": calls[1:]})}}])
         env = {"PATH": "/usr/bin:/bin", "XDG_STATE_HOME": str(self.folder), "OPENRATTLE_KEY": "other-fixture"}
-        cmd = [ROOT / "openrattle", "--astra", "--ask", "look"]
+        cmd = [ROOT / "openrattle", "--astra", "--ask", "look", "--repo-search", "python"]
         for code in (0, 1):
             result = subprocess.run(cmd, env=env, cwd=self.work, input="yes\n", text=True,
                                     capture_output=True, timeout=12)
@@ -198,5 +223,6 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(auth, "Basic " + base64.b64encode(b"opencode:local-fixture").decode())
             self.assertEqual(body["model"], {"providerID": "xingchiapi", "id": "gpt-6.3-astra", "variant": "low"})
             self.assertNotIn("fixture", body["prompt"])
+            self.assertIn("definition", body["prompt"])
         self.assertIn("sample = 1", self.sent[1][2]["prompt"])
         self.assertIn("Repeated", self.sent[1][2]["prompt"])
