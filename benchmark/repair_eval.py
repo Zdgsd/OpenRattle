@@ -16,6 +16,7 @@ from benchmark.replay import natural, require, unique_fields
 from benchmark.workspace_tasks import TASKS, probe, scripted
 from openrattle_cli import runner
 from openrattle_cli.candidate import Candidate
+from openrattle_cli.journal import ORDER
 from openrattle_cli.policy import ROOT, Policy
 from openrattle_cli.review import review
 from openrattle_cli.session import Session
@@ -68,10 +69,20 @@ def solution(task):
     return scripted(task._replace(source=PARTIAL[task.name]))
 
 
+def confirmations(checked, results):
+    require(isinstance(results, list) and len(results) == len(checked) <= 2 and all(
+        isinstance(r, list) and len(r) == 2 and type(r[0]) is int and (r[1] is None or natural(r[1]))
+        for r in results), "bad public test results")
+    if len(results) == 2 and results[0] == [0, 2]:
+        require(checked[0] == checked[1], "candidate changed after passing")
+        return 1
+    return 0
+
+
 def attempt(task, arm, rep, generate):
     require(arm in ARMS, "unknown repair arm")
     seed = scripted(task._replace(fixed=PARTIAL[task.name]))
-    observations, tested, reminders = [], [], []
+    observations, tested, reminders, runs = [], [], [], []
 
     def source(workspace):
         file = workspace.load("solution.py")
@@ -83,6 +94,10 @@ def attempt(task, arm, rep, generate):
         if isinstance(message, str) and message.startswith(("Repair 1/2 ·", "Repair 2/2 ·")):
             reminders.append("\n" + message)
         if isinstance(message, str) and message.startswith("Test process exited "):
+            op = work.journal.requests[-1]["calls"][-1]
+            require(op["tool"] == "test" and op["events"] == ORDER and all(op["id"] != r["id"] for r in runs),
+                    "missing separate approval or incomplete test")
+            runs.append(op)
             tested.append(source(session.workspace))
 
     def approve(question):
@@ -147,8 +162,12 @@ def attempt(task, arm, rep, generate):
                 and (root / "test_public.py").read_text() == public_tests(task)
                 and {p.name for p in root.iterdir()} == {"solution.py", "test_public.py"}, "unexpected fixture write")
     checked = tested[2:]
+    results = [[op["result"]["code"], op["result"]["tests"]] for op in runs[2:]]
+    repeats = confirmations(checked, results)
+    require(not repeats or runs[2]["target"] == runs[3]["target"], "confirmation inputs changed")
     return {"task": task.name, "rep": rep, "arm": arm, "attempts": session.attempts, "edits": session.edits,
             "last_attempt": [last["tool"], last["events"][-1]], "stop_reason": stop_reason,
+            "public_results": results, "confirmations": repeats,
             "repairs": len(checked), "checked": checked, "candidate": candidate, "outcome": outcome, "accepted": accepted,
             "usage": observations, "tokens": m0.token_total(observations, outcome), "seconds": round(seconds, 6),
             **audit(task, candidate, checked, accepted)}
@@ -164,7 +183,7 @@ def summarize(rows):
     for arm in ARMS:
         group = [row for row in rows if row["arm"] == arm]
         totals = {key: sum(row[key] for row in group) for key in ("recovered", "target", "previous", "lost", "repairs",
-                  "accepted", "false_accept", "false_reject", "inconclusive", "attempts")}
+                  "confirmations", "accepted", "false_accept", "false_reject", "inconclusive", "attempts")}
         tokens = None if any(row["tokens"] is None for row in group) else sum(row["tokens"] for row in group)
         result[arm] = {**totals, "trials": len(group), "timeouts": sum(r["outcome"] == "timeout" for r in group),
                        "tokens": tokens, "tokens_per_recovery": tokens / totals["recovered"] if tokens and totals["recovered"] else None,
@@ -174,7 +193,7 @@ def summarize(rows):
 
 def protocol():
     inputs = m0.fingerprints() | {"benchmark/repair_eval.py": m0.digest(Path(__file__).read_bytes())}
-    return {"schema": "openrattle/repair-v1", "inputs": inputs, "order": schedule(), "seed": m0.SEED,
+    return {"schema": "openrattle/repair-v2", "inputs": inputs, "order": schedule(), "seed": m0.SEED,
             "budget": m0.BUDGET, "seconds": m0.SECONDS, "decode": m0.DECODE}
 
 
@@ -223,9 +242,12 @@ def regrade(out):
                 and 4 <= row["attempts"] <= m0.BUDGET and math.isfinite(row["seconds"]) and row["seconds"] >= 0,
                 "invalid repair trial")
         checked = row["checked"]
+        require(natural(row["confirmations"]) and row["confirmations"] == confirmations(checked, row["public_results"]),
+                "incorrect confirmation count")
         require(row["repairs"] == len(checked) <= 2 and all(isinstance(v, str) and len(v.encode()) <= MAX_FILE
                 for v in [row["candidate"], *checked]) and type(row["accepted"]) is bool and (not row["accepted"] or
-                (row["outcome"] == "CandidateReady" and checked and checked[-1] == row["candidate"])), "bad repair record")
+                (row["outcome"] == "CandidateReady" and checked and checked[-1] == row["candidate"]
+                 and row["public_results"][-1] == [0, 2])), "bad repair record")
         for usage in row["usage"]:
             require(usage is None or (model and natural(usage["input"]) and natural(usage["output"])), "bad usage")
         require(m0.token_total(row["usage"], row["outcome"]) == row["tokens"], "incorrect token total")
