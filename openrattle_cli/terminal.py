@@ -15,6 +15,7 @@ from .workspace import Refused, Workspace
 
 HELP = """Enter a coding request, or use a local command:
   /changes    Review edits    /undo     Reverse the latest edit
+  /python-change TASK         Require a reviewed Python edit and current unittest results
   /check      Replay cases    /status   Last request, usage and time
   /tools      List workspace tools and test prerequisites
   /guard [enable|reset]       Review the repeated-read policy
@@ -62,6 +63,11 @@ def command(session, line, screen=None):
     if cmd == "/help":
         tell(HELP)
     elif cmd == "/status":
+        tell(session.status())
+    elif cmd == "/python-change":
+        if not arg:
+            raise Refused("Use /python-change TASK to request a Python edit and test run.")
+        session.turn(arg, python_change=True)
         tell(session.status())
     elif cmd == "/tools":
         descriptions = {name: text for name, (text, _) in SCHEMAS.items()}
@@ -183,15 +189,18 @@ def workspace_session(args, root, state, provider, verify, screen=None):
         show(f"OpenRattle · {root}\n{provider.model} at {provider.host} · {limit}")
         show("Use a disposable project. Visible files, results and saved notes can go to the model.\n"
              "Edits and tests require review. /help for commands · Ctrl-C to interrupt.")
-    if args.ask is not None:
-        result = session.turn(args.ask)
+    if args.ask is not None or args.python_change is not None:
+        change = args.python_change is not None
+        result = session.turn(args.python_change if change else args.ask, python_change=change)
         show(session.status())
+        if change:
+            return 0 if session.decision and session.decision[0] == "CandidateReady" else 1
         return 0 if result == "answered" else 1
     return interactive(session, screen)
 
 
 def full_screen(args):
-    if args.plain or args.demo or args.check or args.ask is not None:
+    if args.plain or args.demo or args.check or args.ask is not None or args.python_change is not None:
         return False
     if sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("TERM") not in (None, "", "dumb"):
         try:
@@ -224,6 +233,7 @@ def main():
     mode.add_argument("--demo", action="store_true", help="try a scripted session in a temporary project")
     mode.add_argument("--check", action="store_true", help="replay local cases offline and exit")
     mode.add_argument("--ask", metavar="TASK", help="handle one request and exit; approvals still require a terminal")
+    mode.add_argument("--python-change", metavar="TASK", help="require a reviewed Python edit and current unittest results")
     display = parser.add_mutually_exclusive_group()
     display.add_argument("--tui", action="store_true", help="require the full-screen interface (automatic on supported terminals)")
     display.add_argument("--plain", action="store_true", help="use the line-oriented terminal")
@@ -233,17 +243,20 @@ def main():
     parser.add_argument("--model", help="model ID for a direct endpoint")
     parser.add_argument("--ponytail", action="store_true", help="use compact Ponytail coding guidance")
     parser.add_argument("--budget", type=tool_budget, default=os.environ.get("OPENRATTLE_BUDGET", argparse.SUPPRESS),
-                        help="positive tool count or unlimited (interactive: unlimited; --ask and pipes: 24)")
+                        help="positive tool count or unlimited (interactive: unlimited; one-shot and pipes: 24)")
     args = parser.parse_args()
+    one_shot = args.ask is not None or args.python_change is not None
     if not hasattr(args, "budget"):
-        interactive_turn = args.ask is None and sys.stdin.isatty() and sys.stdout.isatty()
+        interactive_turn = not one_shot and sys.stdin.isatty() and sys.stdout.isatty()
         args.budget = None if interactive_turn else 24
     if args.astra and (args.url is not None or args.model is not None):
         parser.error("--astra selects its own provider and model; omit --url and --model")
     if args.ask is not None and not args.ask.strip():
         parser.error("--ask requires a nonempty request")
-    if args.tui and (args.ask is not None or args.check or args.demo):
-        parser.error("--tui is for interactive sessions; omit --ask, --check and --demo")
+    if args.python_change is not None and not args.python_change.strip():
+        parser.error("--python-change requires a nonempty request")
+    if args.tui and (one_shot or args.check or args.demo):
+        parser.error("--tui is for interactive sessions; omit --ask, --python-change, --check and --demo")
     try:
         use_tui = full_screen(args)
         verify = model_checker()

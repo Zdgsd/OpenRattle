@@ -10,7 +10,7 @@ from .workspace import Refused
 
 MAX_DRAFT = 16384
 COMMANDS = ("/help", "/changes", "/undo", "/check", "/status", "/tools", "/guard", "/remember", "/memory",
-            "/forget", "/ponytail", "/skill", "/skills", "/use", "/drop", "/clear", "/quit")
+            "/forget", "/ponytail", "/skill", "/skills", "/use", "/drop", "/python-change", "/clear", "/quit")
 WORDMARK = (
     ("█▀▀█ █▀▀█ █▀▀ █▀▀▄", "█▀▀█ █▀▀█ ▀█▀ ▀█▀ █   █▀▀"),
     ("█  █ █▄▄█ █▀▀ █  █", "█▄▄▀ █▄▄█  █   █  █   █▀▀"),

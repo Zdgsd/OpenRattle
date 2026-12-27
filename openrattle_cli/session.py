@@ -3,9 +3,10 @@ import json
 import re
 import time
 
+from .evidence import ChangeEvidence
 from .policy import LABEL
 from .provider import SYSTEM, arguments, parse_reply
-from .runner import run_tests
+from .runner import run_tests, test_tools_installed
 from .skills import PONYTAIL
 from .state import MAX_BATCH
 from .workspace import Declined, Refused
@@ -41,10 +42,16 @@ class Session:
         self.ponytail = ponytail
         self.history = []
         self.last = "No requests yet."
+        self.decision: tuple[str, str] | None = None
         self.edits = self.checks = 0
 
     def status(self):
-        return self.last
+        if not self.decision:
+            return self.last
+        if self.decision[0] in ("CandidateReady", "VerificationFailed"):
+            self.decision = self.evidence.assess(self.workspace)
+        verdict, reason = self.decision
+        return f"{self.last}\nPython change · {verdict} · {reason}"
 
     def clear(self):
         self.history.clear()
@@ -52,20 +59,23 @@ class Session:
 
     def tool(self, fn):
         name = fn["name"]
+        if name == "test":
+            self.evidence.testing()
         try:
             args = arguments(fn)
         except (ValueError, RecursionError):
             return "Invalid arguments. Follow the tool schema.", None
         try:
             if name == "test":
-                code, report = run_tests(self.workspace)
+                self.evidence.receipt, report = run_tests(self.workspace)
                 self.checks += 1
-                if self.edits and code == 0 and re.search(r"^Ran [1-9]\d* tests? in ", report, re.M):
-                    self.state.learn("edit-test", self.tell)
                 return report, None
             if name == "edit":
+                if self.python_change and not args["path"].endswith(".py"):
+                    raise Refused("This request permits edits to Python files only.")
                 result = self.workspace.edit(**args)
                 self.edits += 1
+                self.evidence.applied(self.workspace.undo_stack[-1])
                 if args["path"] in self.workspace.stale:
                     self.workspace.stale.remove(args["path"])
                     self.state.learn("refresh-edit", self.tell)
@@ -92,7 +102,10 @@ class Session:
             self.tell(f"{name}: file or isolation operation failed.")
             return "Operation failed. Check the visible path and tool availability.", None
 
-    def turn(self, prompt):
+    def turn(self, prompt, *, python_change=False):
+        self.python_change = python_change
+        self.evidence = ChangeEvidence()
+        self.decision = None
         self.edits = self.checks = self.attempts = self.requests = 0
         self.tokens = 0
         self.output_tokens = 0
@@ -102,11 +115,25 @@ class Session:
         start = time.monotonic()
         outcome = "interrupted"
         try:
+            if python_change and not test_tools_installed():
+                outcome = "unavailable"
+                self.decision = ("Blocked", "Bubblewrap and util-linux required for Python changes")
+                return "Blocked"
             outcome = self._turn(prompt)
+            if outcome == "answered" and (python_change or self.edits):
+                self.decision = self.evidence.assess(self.workspace)
+                if self.decision[0] == "CandidateReady":
+                    self.state.learn("edit-test", self.tell)
+            elif python_change:
+                self.decision = ("Blocked", outcome)
+            if python_change and self.decision:
+                return self.decision[0]
             return outcome
         finally:
             if outcome == "interrupted":
                 self.complete_usage = False
+                if python_change or self.edits:
+                    self.decision = ("Blocked", outcome)
             usage = f"{self.tokens:,} tokens" if self.complete_usage and self.requests else "tokens unknown"
             if self.complete_usage and self.complete_output and self.provider_seconds > 0:
                 rate = self.output_tokens / self.provider_seconds
@@ -119,6 +146,9 @@ class Session:
     def _turn(self, prompt):
         self.workspace.stale.clear()
         system = SYSTEM + ("\n" + PONYTAIL if self.ponytail else "")
+        if self.python_change:
+            system += ("\nPython change request: edit only .py files. Request the test tool after the last edit. "
+                       "Describe any missing or failed checks. The user decides whether to accept the change.")
         if self.state.notes:
             system += "\nUser's project notes:\n" + "\n".join(self.state.notes)
         messages = [{"role": "system", "content": system}, *self.history,

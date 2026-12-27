@@ -1,6 +1,7 @@
 """Compare native decisions to the replay model before releasing any tool in a batch."""
 import os
 import subprocess
+from itertools import product
 from pathlib import Path
 
 from benchmark.replay import Step, Witness, decision, project, read_witness
@@ -35,6 +36,15 @@ def replay_cases(cases):
             yield from dispatch(sample.budget, sample.steps, names)
 
 
+def evidence_check(current, success, exercised):
+    verdict = "VerificationIncomplete"
+    if current and not success:
+        verdict = "VerificationFailed"
+    elif current and exercised:
+        verdict = "CandidateReady"
+    return f"evidence {int(current)} {int(success)} {int(exercised)}", verdict
+
+
 def guard_checks(state, early):
     # Exercise each real name and the refusal paths even on an empty project.
     n = len(TOOLS)
@@ -42,6 +52,8 @@ def guard_checks(state, early):
     steps.extend([Step(False, 0, True), Step(False, 1, True), Step(False, n + 1, False), Step(False, n + 2, True)])
     yield from dispatch(n + 3, steps, (*TOOLS, "edit", "read", "unknown", "test"))
     yield from replay_cases(state.cases)
+    for bits in product((False, True), repeat=3):
+        yield evidence_check(*bits)
     for approved in (0, 1):
         for current in (0, 1):
             yield f"apply {approved} {current}", "allow" if approved and current else "deny"
@@ -111,6 +123,9 @@ class Policy:
 
     def check(self, early):
         self.run(guard_checks(self.state, early))
+
+    def evidence(self, current, success, exercised):
+        return self.run([evidence_check(current, success, exercised)])[0]
 
     def batch(self, calls, budget):
         if not 1 <= len(calls) <= MAX_BATCH or not 1 <= budget <= MAX_BATCH:

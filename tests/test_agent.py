@@ -788,8 +788,9 @@ class Example(unittest.TestCase):
 ''')
         with patch.object(runner, "BWRAP", Path(os.environ["OPENRATTLE_TEST_BWRAP"])), \
                 patch.dict(os.environ, OPENRATTLE_KEY="fixture"):
-            code, result = runner.run_tests(self.workspace)
-            self.assertEqual(code, 0)
+            receipt, result = runner.run_tests(self.workspace)
+            self.assertEqual((receipt.code, receipt.tests), (0, 1))
+            self.assertEqual(receipt.snapshot, runner.snapshot_id(runner.sources(self.workspace)))
             self.assertIn("exit 0", result)
             self.assertIn("Ran 1 test", result)
             self.test_file.write_text('print("x" * 20000)\n')

@@ -1,11 +1,13 @@
 """One opt-in test recipe. No shell, user-supplied argv or unsandboxed fallback."""
 import hashlib
 import os
+import re
 import selectors
 import signal
 import subprocess
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from .workspace import Declined, Refused
@@ -18,6 +20,30 @@ if not BWRAP.exists():
 LIMIT = 16384
 SECONDS = 15
 RECIPE = ("/usr/bin/python3", "-I", "-B", "-S", "-m", "unittest", "discover", "-s", ".")
+
+
+@dataclass(frozen=True)
+class TestReceipt:
+    snapshot: str
+    code: int
+    tests: int | None
+
+
+def clean_count(output):
+    """Only count a single, unambiguous unittest success report. Output remains untrusted."""
+    match = re.fullmatch(r"(\.*)\n-{70}\nRan ([0-9]{1,5}) (tests?) in [0-9]+\.[0-9]+s\n\nOK\n", output)
+    if match:
+        count = len(match[1])
+        if match[2] == str(count) and match[3] == ("test" if count == 1 else "tests"):
+            return count
+    return None
+
+
+def snapshot_id(files):
+    digest = hashlib.sha256()
+    for name, data in sorted(files.items()):
+        digest.update(os.fsencode(name) + b"\0" + hashlib.sha256(data).digest())
+    return digest.hexdigest()
 
 
 def sources(workspace):
@@ -94,10 +120,8 @@ def run_tests(workspace):
     if not test_tools_installed():
         raise Refused("Tests unavailable: install Bubblewrap and util-linux. No host execution fallback.")
     files = sources(workspace)
-    digest = hashlib.sha256()
-    for name, data in sorted(files.items()):
-        digest.update(os.fsencode(name) + b"\0" + hashlib.sha256(data).digest())
-    workspace.tell(f"Test /work · {len(files)} Python files · snapshot {digest.hexdigest()[:16]}\n"
+    digest = snapshot_id(files)
+    workspace.tell(f"Test /work · {len(files)} Python files · snapshot {digest[:16]}\n"
                    f"{' '.join(RECIPE)}\nRead-only copy, isolated network. Output goes to the model.")
     if not workspace.confirm("Run this project's Python code in Bubblewrap?"):
         raise Declined("Test declined. Request stopped.")
@@ -110,4 +134,5 @@ def run_tests(workspace):
             target.write_bytes(data)
         code, output = sandbox(tmp)
     workspace.tell(f"Test process exited {code}.\n{output}")
-    return code, f"Test process exit {code}. Inspect output for discovery and failures:\n{output}"
+    receipt = TestReceipt(digest, code, clean_count(output))
+    return receipt, f"Test process exit {code}. Inspect output for discovery and failures:\n{output}"

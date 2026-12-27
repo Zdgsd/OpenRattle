@@ -58,6 +58,20 @@ fn main() -> ExitCode {
         let op = fields.next().unwrap_or("");
         let a = fields.next().unwrap_or("");
         let b = fields.next().unwrap_or("");
+        if op == "evidence" {
+            let current = bit(a);
+            let success = bit(b);
+            let exercised = bit(fields.next().unwrap_or(""));
+            if fields.next().is_some() { return ExitCode::FAILURE; }
+            if tool_loop::supports_change(current, success, exercised) {
+                println!("CandidateReady");
+            } else if current && !success {
+                println!("VerificationFailed");
+            } else {
+                println!("VerificationIncomplete");
+            }
+            continue;
+        }
         if fields.next().is_some() {
             return ExitCode::FAILURE;
         }

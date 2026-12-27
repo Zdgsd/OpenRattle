@@ -34,6 +34,15 @@ pub fn may_apply(approved: bool, unchanged: bool) -> bool
     if approved { unchanged } else { false }
 }
 
+/// Eligibility for review under the local Python check. The caller binds the
+/// reviewed edits to the tested snapshot and classifies discovery and exit.
+#[total]
+pub fn supports_change(current: bool, success: bool, exercised: bool) -> bool
+    ensures { result ≡ cond current (cond success exercised false) false }
+{
+    if current { if success { exercised } else { false } } else { false }
+}
+
 /// The only selectable intervention is one round earlier on an unchanged
 /// read-only streak. Neither selection can stop an ordinary double-check.
 #[total]
