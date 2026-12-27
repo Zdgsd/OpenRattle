@@ -581,6 +581,70 @@ class CandidateTests(unittest.TestCase):
                 command(self.session(), "/discard-candidate")
         self.unchanged()
 
+    def test_map_and_plan_refresh_dependencies_and_label_scopes_without_granting_reads(self):
+        self.new.write_text("def value(): return 1\n")
+        self.file.write_text("from lib import value\ndef f(): return value()\ndef g(value): return value\n")
+        (self.root / ".private.py").write_text("hidden = value\n")
+        (self.root / "link.py").symlink_to(self.new)
+        s = self.session(budget=5)
+        command(s, "/map")
+        self.assertIn("app.py <- lib.py", self.log[-1])
+        self.assertNotIn("link.py", self.log[-1])
+        command(s, "/map value")
+        self.assertIn("app.py:2 f · global", self.log[-1])
+        self.assertIn("app.py:3 g · parameter", self.log[-1])
+        self.assertNotIn("private", self.log[-1])
+        command(s, "/plan app.py lib.py")
+        self.assertLess(self.log[-1].index("[ ] lib.py"), self.log[-1].index("[ ] app.py"))
+        self.assertIn("need at least 6", self.log[-1])
+        with self.assertRaisesRegex(Refused, "budget"):
+            command(s, "/stage-plan fix")
+        self.new.write_text("import app\n")
+        with self.assertRaisesRegex(Refused, "cycle"):
+            command(s, "/plan")
+        self.assertFalse(s.workspace.seen)
+        s.provider.assert_not_called()
+
+    def test_plan_limits_private_edits_and_rechecks_checkpoint(self):
+        self.new.write_text("import app\nvalue = 0\n")
+        new_edit = call("edit", path="lib.py", old="0", new="1")
+        s = self.session(call("edit", path="other.py", old="", new="x"), READ, EDIT,
+                         call("read", path="lib.py"), new_edit, TEST, ANSWER, approve=Mock(return_value=True))
+        command(s, "/plan lib.py app.py")
+        with patch.object(runner, "sandbox", return_value=PASS):
+            command(s, "/stage-plan change two files")
+        self.assertIn('"app.py", "lib.py"', s.provider.call_args[0][0][1]["content"])
+        self.assertEqual(s.workspace.confirm.call_count, 3)
+        self.assertEqual(s.workspace.journal.requests[-1]["calls"][0]["events"], ["refused"])
+        self.assertEqual(s.workspace.journal.requests[-1]["objective"], digest("change two files"))
+        self.assertEqual((s.edits, s.checks, s.attempts), (2, 1, 6))
+        command(s, "/plan")
+        self.assertIn("[x] app.py", self.log[-1])
+        self.assertIn("[x] lib.py", self.log[-1])
+        self.assertIn("CandidateReady", self.log[-1])
+        self.assertFalse((self.root / "other.py").exists())
+        self.assertEqual(self.file.read_text(), BASE)
+        self.file.write_text("drift = 1\n")
+        with self.assertRaisesRegex(Refused, "snapshot changed"):
+            command(s, "/plan")
+
+    def test_plan_refuses_unavailable_unsafe_or_ambiguous_requests_before_inference(self):
+        s = self.session()
+        (self.root / "test_app.py").write_text("pass\n")
+        for request in ("/stage-plan fix", "/plan ../app.py", "/plan app.py app.py", "/plan missing.py",
+                        "/plan test_app.py", "/map a.b", '/plan "app.py'):
+            with self.subTest(request=request), self.assertRaises(Refused):
+                command(s, request)
+        command(s, "/plan app.py")
+        with patch.object(runner, "BWRAP", self.root / "missing"), self.assertRaises(Refused):
+            command(s, "/stage-plan fix")
+        self.file.write_text("def invalid(:\n")
+        command(s, "/map")
+        self.assertIn("unparsed", self.log[-1])
+        with self.assertRaises(Refused):
+            command(s, "/stage-plan fix")
+        s.provider.assert_not_called()
+
     def test_compact_context_keeps_calls_fresh_reads_and_evidence(self):
         source = BASE + '# ' + 'x' * 512 + '\n'
         self.file.write_text(source)
