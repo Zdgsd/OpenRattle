@@ -18,6 +18,10 @@ class UnknownEdit(Exception):
     """An I/O error cannot tell the session whether the write took effect."""
 
 
+class VerificationLimit(Exception):
+    """Stop the batch before a tool uses a reserved slot."""
+
+
 def count(n, noun):
     return f"{n} {noun}{'' if n == 1 else 's'}"
 
@@ -39,7 +43,8 @@ def transcript(calls, round_number):
 
 
 class Session:
-    def __init__(self, workspace, provider, budget, *, ponytail=False, read_pages=False, repo_search=None):
+    def __init__(self, workspace, provider, budget, *, ponytail=False, read_pages=False, repo_search=None,
+                 reserve_verification=False):
         self.workspace = workspace
         self.policy = workspace.policy
         self.state = self.policy.state
@@ -48,6 +53,7 @@ class Session:
         self.ponytail = ponytail
         self.read_pages = read_pages
         self.repo_search = repo_search
+        self.reserve_verification = reserve_verification
         self.history = []
         self.last = "No requests yet."
         self.accepted: tuple[Path, dict] | None = None
@@ -81,8 +87,29 @@ class Session:
         self.history.clear()
         self.workspace.seen.clear()
 
+    def verification_phase(self):
+        receipt = self.evidence.receipt
+        if not self.evidence.changed() or (self.repair and receipt and receipt.code):
+            return "edit"
+        return "test" if receipt is None else "answer"
+
+    def verification_hint(self, remaining):
+        phase = self.verification_phase()
+        if remaining == 1 or (phase == "edit" and remaining < 3):
+            step = "No more tools. Give the final answer and report any missing checks."
+        elif phase == "edit":
+            step = ("For an existing .py file, read with path only if needed, then edit and test." if remaining == 4
+                    else "Only edit if ready, then test. Otherwise explain the blocker.")
+        elif phase == "test":
+            step = "Request test now, then report the result."
+        else:
+            step = "Report the test result. A new edit requires another test."
+        return f"{count(remaining, 'tool attempt')} left. Keep one unused for the final answer. {step}"
+
     def tool(self, fn, attempt):
         name = fn["name"]
+        # Repair setup has its own preflight. Classify model calls before a retry clears the receipt.
+        phase = self.verification_phase() if self.reserve and attempt["provider"] is not None else None
         if name == "test":
             self.evidence.testing()
         try:
@@ -90,6 +117,13 @@ class Session:
         except (ValueError, RecursionError):
             attempt["events"] = ["invalid"]
             return "Invalid arguments. Follow the tool schema.", None
+        if phase is not None:
+            action = name if name in ("edit", "test") else "other"
+            if name == "read" and len(args) == 1 and args["path"].endswith(".py"):
+                action = "read"
+            if not self.policy.leaves_room(self.budget - self.attempts, phase, action):
+                attempt["events"] = ["refused"]
+                raise VerificationLimit(f"Stopped before {name}: verification budget reserved. Review the changes.")
         try:
             if name == "test":
                 self.evidence.receipt, report = run_tests(self.workspace)
@@ -161,6 +195,7 @@ class Session:
         self.checked_workspace = self.workspace
         self.accepted = None
         self.python_change = python_change
+        self.reserve = self.reserve_verification and python_change and self.budget is not None
         self.evidence = ChangeEvidence()
         self.repair = Repair() if getattr(self.workspace, "repair", False) else None
         self.decision = None
@@ -188,7 +223,7 @@ class Session:
                 return "Blocked"
             try:
                 result = self._turn(prompt)
-            except StopRepair as exc:
+            except (StopRepair, VerificationLimit) as exc:
                 self.tell(str(exc))
                 self.decision = ("Blocked", str(exc))
                 outcome = "paused"
@@ -244,7 +279,7 @@ class Session:
         if self.repair:
             # A user-requested restore is one private edit. Charge it and both fresh checks.
             steps = ("baseline", "restore", "retest") if self.workspace.retrying else ("baseline",)
-            if remaining is not None and remaining < len(steps):
+            if remaining is not None and remaining < (4 if self.reserve else len(steps)):
                 raise StopRepair("Insufficient budget for the required checks.")
             task = prompt
             for step in steps:
@@ -280,6 +315,8 @@ class Session:
         previous, streak, longest = None, 0, 0
         refused_rounds = 0
         while remaining is None or remaining > 0:
+            if self.reserve and remaining <= 4:
+                messages[0] = {"role": "system", "content": system + "\n" + self.verification_hint(remaining)}
             self.requests += 1
             started = time.perf_counter()
             try:

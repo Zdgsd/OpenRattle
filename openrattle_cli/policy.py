@@ -60,6 +60,17 @@ def repair_check(repairs, fresh, room):
     return f"repair {repairs} {int(fresh)} {int(room)}", "allow" if allowed else "deny"
 
 
+# Minimum remaining attempts after the proposal, including room for an answer.
+PHASES = ("edit", "test", "answer")
+ACTIONS = ("other", "read", "edit", "test")
+
+
+def reserve_check(left, phase, action):
+    p, a = PHASES.index(phase), ACTIONS.index(action)
+    minimum = ((4, 3, 2, 4), (2, 2, 2, 1), (1, 1, 2, 1))[p][a]
+    return f"reserve {min(left, 4)} {p} {a}", "allow" if left >= minimum else "deny"
+
+
 def guard_checks(state, early):
     # Exercise each real name and the refusal paths even on an empty project.
     n = len(TOOLS)
@@ -75,6 +86,8 @@ def guard_checks(state, early):
         yield promotion_check(*bits)
     for repairs, fresh, room in product(range(4), (False, True), (False, True)):
         yield repair_check(repairs, fresh, room)
+    for left, phase, action in product(range(5), PHASES, ACTIONS):
+        yield reserve_check(left, phase, action)
     for approved in (0, 1):
         for current in (0, 1):
             yield f"apply {approved} {current}", "allow" if approved and current else "deny"
@@ -156,6 +169,9 @@ class Policy:
 
     def may_repair(self, repairs, fresh, room):
         return self.run([repair_check(repairs, fresh, room)]) == ["allow"]
+
+    def leaves_room(self, left, phase, action):
+        return self.run([reserve_check(left, phase, action)]) == ["allow"]
 
     def batch(self, calls, budget):
         if not 1 <= len(calls) <= MAX_BATCH or not 1 <= budget <= MAX_BATCH:

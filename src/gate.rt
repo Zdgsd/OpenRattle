@@ -58,6 +58,17 @@ fn main() -> ExitCode {
         let op = fields.next().unwrap_or("");
         let a = fields.next().unwrap_or("");
         let b = fields.next().unwrap_or("");
+        if op == "reserve" {
+            let phase = number(b);
+            let action = number(fields.next().unwrap_or(""));
+            if phase > 2 || action > 3 || fields.next().is_some() { return ExitCode::FAILURE; }
+            if tool_loop::leaves_room(number(a), phase, action) {
+                println!("allow");
+            } else {
+                println!("deny");
+            }
+            continue;
+        }
         if op == "repair" {
             let room = bit(fields.next().unwrap_or(""));
             if fields.next().is_some() { return ExitCode::FAILURE; }

@@ -84,11 +84,14 @@ class ChangeEvidence:
         self.receipt = None
         self.missing = "no completed result for the latest test request"
 
+    def changed(self):
+        return any(before != after for before, after in self.reviewed.values())
+
     def gap(self, workspace):
         self.observed = None
         if not self.in_scope:
             return "edits outside the Python test snapshot"
-        if not any(before != after for before, after in self.reviewed.values()):
+        if not self.changed():
             return "no reviewed net Python change"
         if self.receipt is None:
             return self.missing

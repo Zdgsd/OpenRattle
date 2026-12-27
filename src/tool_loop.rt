@@ -72,6 +72,28 @@ pub fn may_repair(repairs: usize, fresh: bool, room: bool) -> bool
     if repairs >= 2 { false } else { fresh && room }
 }
 
+/// Budget left after charging this proposal. Phases: edit due, test due,
+/// tested. Actions: other, full Python read, edit, test (both zero-based).
+#[total]
+pub fn leaves_room(left: usize, phase: usize, action: usize) -> bool
+    ensures {
+        result ≡ leb (cond (eqb action 2) 2
+            (cond (eqb phase 0) (cond (eqb action 1) 3 4)
+            (cond (eqb phase 1) (cond (eqb action 3) 1 2) 1))) left
+    }
+    ensures final_answer { left < 1 → result ≡ false }
+{
+    if action == 2 {
+        left >= 2 // Every edit needs another test and an answer.
+    } else if phase == 0 {
+        if action == 1 { left >= 3 } else { left >= 4 }
+    } else if phase == 1 && action != 3 {
+        left >= 2
+    } else {
+        left >= 1
+    }
+}
+
 /// The only selectable intervention is one round earlier on an unchanged
 /// read-only streak. Neither selection can stop an ordinary double-check.
 #[total]

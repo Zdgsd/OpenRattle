@@ -57,7 +57,7 @@ class CandidateTests(unittest.TestCase):
         installed.start()
         self.addCleanup(installed.stop)
 
-    def session(self, *replies, approve=lambda _: True, budget=24, **options):
+    def session(self, *replies, approve=lambda _: True, budget: int | None = 24, **options):
         policy = Policy(Project(self.state), self.log.append)
         return Session(Workspace(self.root, policy, policy.tell, approve), Mock(side_effect=list(replies)), budget, **options)
 
