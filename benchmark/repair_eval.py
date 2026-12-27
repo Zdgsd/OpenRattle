@@ -139,12 +139,16 @@ def attempt(task, arm, rep, generate):
         seconds = time.monotonic() - start
         candidate = source(Candidate(work))
         require(tested[:2] == [task.source, PARTIAL[task.name]] and len(tested) <= 4, "invalid seeded run")
+        stage = work.journal.requests[-1]
+        last = stage["calls"][-1]
+        stop_reason = stage["end"]["reason"] if outcome == "Blocked" else None
         accepted = outcome == "CandidateReady" and review(work, plan)[1] is not None
         require((root / "solution.py").read_text() == (candidate if accepted else task.source)
                 and (root / "test_public.py").read_text() == public_tests(task)
                 and {p.name for p in root.iterdir()} == {"solution.py", "test_public.py"}, "unexpected fixture write")
     checked = tested[2:]
     return {"task": task.name, "rep": rep, "arm": arm, "attempts": session.attempts, "edits": session.edits,
+            "last_attempt": [last["tool"], last["events"][-1]], "stop_reason": stop_reason,
             "repairs": len(checked), "checked": checked, "candidate": candidate, "outcome": outcome, "accepted": accepted,
             "usage": observations, "tokens": m0.token_total(observations, outcome), "seconds": round(seconds, 6),
             **audit(task, candidate, checked, accepted)}
