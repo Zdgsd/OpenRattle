@@ -1,4 +1,4 @@
-"""Run or regrade M4, M4.1 or M4.2. See RETRIEVAL.md, RESERVATION.md and CONTEXT.md."""
+"""Run or regrade M4–M4.3. See RETRIEVAL.md, RESERVATION.md, CONTEXT.md and PLANNED.md."""
 import argparse
 import itertools
 import json
@@ -13,6 +13,7 @@ from collections import Counter
 from pathlib import Path
 
 from benchmark import context_tasks as context
+from benchmark import planned_tasks as planned
 from benchmark import workspace_eval as m0
 from benchmark.replay import natural, require, unique_fields
 from benchmark.reserve_tasks import RESERVE_TASKS
@@ -24,6 +25,7 @@ from openrattle_cli.provider import tool_schemas
 from openrattle_cli.review import review
 from openrattle_cli.session import Session, VerificationLimit
 from openrattle_cli.state import Project
+from openrattle_cli.terminal import command
 from openrattle_cli.workspace import MAX_FILE, SEARCH_MODES, Workspace, valid_page_arg
 
 ARMS = ("stock", "files", "python")
@@ -34,8 +36,8 @@ STRATA = ("cold", "returning")
 
 def series(reserve_study, context_study):
     if context_study is not None:
-        require(not reserve_study and context_study in STRATA, "invalid context study")
-        return context.TASKS, ("stock", "compact")
+        require(not reserve_study and context_study in STRATA + planned.STRATA, "invalid context study")
+        return (planned.TASKS if context_study in planned.STRATA else context.TASKS), ("stock", "compact")
     return (RESERVE_TASKS, RESERVE_ARMS) if reserve_study else (TASKS, ARMS)
 
 
@@ -55,7 +57,12 @@ def protocol(reserve_study=False, context_study=None):
     if context_study:
         extra = ("context_tasks.py", "CONTEXT.md")
         schema = "openrattle/context-v1"
-        snapshot = {"stratum": context_study, "modules": {t.path: m0.digest(t.files()[t.path].encode()) for t in context.TASKS}}
+        if context_study in planned.STRATA:
+            extra += ("planned_tasks.py", "PLANNED.md")
+            schema = "openrattle/planned-v1"
+        tasks = series(reserve_study, context_study)[0]
+        snapshot = {"stratum": context_study, "modules": {t.name if isinstance(t, planned.Pair) else t.path:
+                    m0.digest(t.files()[t.path].encode()) for t in tasks}}
     for name in ("retrieval_tasks.py", "retrieval_eval.py", "RETRIEVAL.md", "qwen4-35b.json", *extra):
         inputs["benchmark/" + name] = m0.digest((ROOT / "benchmark" / name).read_bytes())
     return {"schema": schema, "snapshot": snapshot, "inputs": inputs, "order": order,
@@ -75,6 +82,8 @@ def attempt(task, arm, rep, generate, *, reserve_study=False, context_study=None
     tools = tool_schemas(bool(mode), mode)
     usage, reads = [], {}
     hints = []
+    pair = isinstance(task, planned.Pair)
+    paths = list(planned.PATHS) if pair else [task.path]
 
     def respond(messages):
         usage.append(None)
@@ -100,7 +109,7 @@ def attempt(task, arm, rep, generate, *, reserve_study=False, context_study=None
                 name, args, _ = observed
                 if name == "read":
                     limit = args.get("limit", 100) if len(args) > 1 else 0
-                    reads[attempt["id"]] = [args["path"] == task.path, args.get("offset", 1), limit,
+                    reads[attempt["id"]] = [args["path"] if pair else args["path"] == task.path, args.get("offset", 1), limit,
                                             m0.digest(result.encode())]
                 elif name == "search":
                     reads[attempt["id"]] = args.get("mode", "literal")
@@ -111,7 +120,7 @@ def attempt(task, arm, rep, generate, *, reserve_study=False, context_study=None
             return False
         if question == "Apply this change to the private candidate only?":
             target = work.journal.requests[-1]["calls"][-1]["target"]
-            return target["path"] == task.path and target["before"] is not None
+            return target["path"] in paths and target["before"] is not None
         return question in ("Run this project's Python code in Bubblewrap?", "Run the private checks in Bubblewrap?",
                             "Apply this entire diff to the project and accept it?")
 
@@ -123,7 +132,7 @@ def attempt(task, arm, rep, generate, *, reserve_study=False, context_study=None
         base = Path(tmp)
         root = base / "project"
         populate(root, files)
-        if context_study == "returning":
+        if context_study in ("returning", "plan-returning"):
             prior = Project(base)
             prior.notes.append(context.NOTE)
             prior.save()
@@ -136,7 +145,10 @@ def attempt(task, arm, rep, generate, *, reserve_study=False, context_study=None
         start = time.monotonic()
         try:
             signal.alarm(m0.SECONDS)
-            if task.cases:
+            if pair:
+                command(session, "/plan label.py core.py")
+                command(session, "/stage-plan " + task.prompt)
+            elif task.cases:
                 session.stage(task.prompt)
             else:
                 session.turn(task.prompt)
@@ -148,23 +160,27 @@ def attempt(task, arm, rep, generate, *, reserve_study=False, context_study=None
             signal.signal(signal.SIGALRM, previous)
         seconds = time.monotonic() - start
         stage = work.journal.requests[-1]
+        if pair:
+            for op in stage["calls"]:
+                if op["tool"] == "edit" and op.get("result") == {"outcome": "applied"}:
+                    reads[op["id"]] = op["target"]["path"]
         actions = [[op["tool"], op["events"][-1], reads.get(op["id"], op.get("result"))] for op in stage["calls"]]
         answer = session.history[-1]["content"].strip() if not task.cases and outcome == "answered" else None
         decision = stage["end"]["decision"]
-        candidate = Candidate(work).load(task.path)
-        if candidate is None:
-            raise RuntimeError("target disappeared")
-        source = candidate.text
+        candidate = Candidate(work)
+        changes = {p: candidate.read(p) for p in paths}
+        source = changes[task.path]
         accepted = False
         start = time.monotonic()
-        if decision == "CandidateReady" and task.cases and in_scope(task, source):
+        scoped = not pair or planned.label_scope(files["label.py"], changes["label.py"])
+        if decision == "CandidateReady" and task.cases and in_scope(task, source) and scoped and source != files[task.path]:
             plan = base / "checks.json"
-            m0.write_json(plan, {"schema": "openrattle/python-checks-v1", "task": task.prompt, "paths": [task.path],
+            m0.write_json(plan, {"schema": "openrattle/python-checks-v1", "task": task.prompt, "paths": paths,
                                  "cases": [{"module": "api", "function": "check", "args": [x], "expected": y}
                                            for x, y in task.cases]})
             plan.chmod(0o600)
             accepted = review(work, plan)[1] is not None
-        expected = files | {task.path: source} if accepted else files
+        expected = files | changes if accepted else files
         require({str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
                 == {p: s.encode() for p, s in expected.items()}, "unexpected project write")
         row = {"task": task.name, "rep": rep, "arm": arm, "outcome": outcome, "decision": decision, "accepted": accepted,
@@ -176,6 +192,9 @@ def attempt(task, arm, rep, generate, *, reserve_study=False, context_study=None
             row.update(hints=hints, reservation_stop=session.reservation_stop)
         if context_study:
             row.update(compacted=session.compacted)
+        if pair:
+            row.update(label_patch=patch_between(files["label.py"], changes["label.py"]),
+                       label_sha256=m0.digest(changes["label.py"].encode()))
         row.update(grade(task, row, reserve_study=reserve_study))
         row["grading_seconds"] = round(time.monotonic() - start, 6)
         return row
@@ -206,15 +225,28 @@ def read_hit(task, before, row, mode):
     return hit
 
 
-def grade(task, row, *, reserve_study=False):
-    before = fixture(task)[task.path]
-    left, right, replacement = row["patch"]
+def reconstruct(before, patch, digest):
+    left, right, replacement = patch
     require(natural(left) and natural(right) and left <= right <= len(before) and isinstance(replacement, str), "bad patch")
     source = before[:left] + replacement + before[right:]
-    require(len(source.encode()) <= MAX_FILE and m0.digest(source.encode()) == row["sha256"], "candidate changed")
-    mode = "stock" if row["arm"] == "compact" else row["arm"]
-    hit = read_hit(task, before, row, "python" if reserve_study else mode)
+    require(len(source.encode()) <= MAX_FILE and m0.digest(source.encode()) == digest, "candidate changed")
+    return source
+
+
+def grade(task, row, *, reserve_study=False):
+    files = fixture(task)
+    before = files[task.path]
+    source = reconstruct(before, row["patch"], row["sha256"])
     accepted = row["accepted"]
+    extra = {}
+    if isinstance(task, planned.Pair):
+        label = reconstruct(files["label.py"], row["label_patch"], row["label_sha256"])
+        require(not accepted or planned.label_scope(files["label.py"], label), "bad caller change")
+        extra["label.py"] = label
+        hit = planned.read_hit(files, row["actions"], accepted)
+    else:
+        mode = "stock" if row["arm"] == "compact" else row["arm"]
+        hit = read_hit(task, before, row, "python" if reserve_study else mode)
     require(type(accepted) is bool and (before == source or row["edits"]), "missing edit")
     passed = row["outcome"] == "answered" and hit
     if not task.cases:
@@ -224,7 +256,7 @@ def grade(task, row, *, reserve_study=False):
     if accepted:
         require(passed and row["decision"] == "CandidateReady" and before != source and in_scope(task, source)
                 and effects and effects[-1] == ("test", {"code": 0, "tests": 2}), "missing acceptance evidence")
-    target, previous = audit(task, source)
+    target, previous = audit(task, source, extra)
     good = target == previous == "pass"
     return {"miss": not hit, "passed": accepted and good, "audit": [target, previous], "regression": previous == "mismatch",
             "inconclusive": "error" in (target, previous), "false_accept": accepted and not good}
@@ -281,13 +313,17 @@ def run(out, model=None, *, reserve_study=False, context_study=None):
     m0.write_json(out / "manifest.json", {**frozen, "revision": rev, "model": model.record if model else None})
     tasks = {t.name: t for t in series(reserve_study, context_study)[0]}
     for task in tasks.values():
-        qualify(task)
+        if isinstance(task, planned.Pair):
+            planned.qualify(task)
+        else:
+            qualify(task)
     rows = []
     with (out / "records.jsonl").open("x") as log:
         for name, rep, arm in frozen["order"]:
             task = tasks[name]
             script_arm = "python" if reserve_study else arm
-            row = attempt(task, arm, rep, model or scripted(task, script_arm), reserve_study=reserve_study,
+            control = planned.scripted(task) if isinstance(task, planned.Pair) else scripted(task, script_arm)
+            row = attempt(task, arm, rep, model or control, reserve_study=reserve_study,
                           context_study=context_study)
             log.write(json.dumps(row) + "\n")
             log.flush()
@@ -359,7 +395,7 @@ def main():
     parser.add_argument("--live", action="store_true")
     study = parser.add_mutually_exclusive_group()
     study.add_argument("--reserve-study", action="store_true", help="run the separate M4.1 paired verification study")
-    study.add_argument("--context-study", choices=STRATA, help="M4.2 context comparison by session type")
+    study.add_argument("--context-study", choices=STRATA + planned.STRATA, help="M4.2 or M4.3 context comparison by session type")
     parser.add_argument("--weights", type=Path)
     parser.add_argument("--draft", type=Path)
     parser.add_argument("--server-dir", type=Path)

@@ -114,11 +114,11 @@ def in_scope(task, source):
             and all(not line.strip() or line.startswith((" ", "\t")) for line in body.split("\n")))
 
 
-def audit(task, source):
+def audit(task, source, extra=None):
     """Independent host comparison, with the candidate imported only in Bubblewrap."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        populate(root, fixture(task) | {task.path: source})
+        populate(root, fixture(task) | {task.path: source} | (extra or {}))
         results = []
         for group in (task.cases[:2], task.cases[2:]):
             (root / ".inputs").write_text(json.dumps([["api", "check", [x]] for x, _ in group]))
