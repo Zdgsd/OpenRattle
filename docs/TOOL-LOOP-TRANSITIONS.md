@@ -35,6 +35,10 @@ The Python session pauses an uncapped turn after four consecutive rounds with no
 
 Both predicates are total. Their contracts say nothing about whether an approval was genuine or repeated reads were useful. Replaying a conflict exercises the decision bits without accessing the original file. Before asking for approval, Python refuses edits and undo on [selected verification paths](WORKSPACE.md#files-the-agent-can-read-but-cannot-change). `test_verification_files_are_readable_but_never_offered_for_approval` checks the path filter; `test_protected_edit_returns_feedback_and_valid_edit_still_works` checks a permitted neighboring edit. Path classification is outside the Rattle contract.
 
+### Offline conformance
+
+The [M1 probe and Blood model](../benchmark/conformance/) exercise A1–A4 and R1–R4 through `Loop::attempt` and `Loop::complete`. The original implementation matched the finite state and output checks. Mutating the cap verdict, refusal charge, empty or duplicate verdict, registration, reservation, removal or unmatched completion triggered the specified failure. These are offline checks on projected observations. The model does not see live tool effects or authorization.
+
 ### Proof boundary
 
 `Loop::new` specifies initial state; `Loop::turn` and `Loop::over_budget` specify spending and the stop predicate. The separate [AnTT model](../specs/tool-loop.antt) proves properties of lookup and removal. Preserving uniqueness across arbitrary transitions, connecting the model to the implementation and proving that all sessions enforce these rules remain open. The provider, session and process modules are excluded by [BUILD.bazel](../BUILD.bazel). The package and REPL remain unproved.

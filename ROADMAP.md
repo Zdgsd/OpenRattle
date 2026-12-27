@@ -70,6 +70,7 @@ Work:
 - [x] Model selection of the tool name and prove that completion succeeds exactly on membership, including the empty list.
 - [x] Specify the exact budget predicate and prove that a permitted `turn` keeps the cap fixed and stays within it.
 - [x] Check first differences on recorded proposals and generate contrasts for the ID and budget rules.
+- [x] [Replay observed Rattle states and verdicts against a finite Blood model](benchmark/conformance/). All 24 dispatch conditions were represented and all eight seeded implementation mutations were detected for the expected reason.
 - [x] Share a checked attempt-spending contract across both controlled entry points. Check the edit authorization predicate and read-streak thresholds over explicit inputs.
 - [ ] Model the full state, including authorization, failure and missing-result transitions.
 - [ ] Connect the implementation's dispatch, pending list and completion contracts to the model, including uniqueness preservation.

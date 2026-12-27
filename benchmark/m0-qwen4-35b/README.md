@@ -53,4 +53,6 @@ To regrade this published run, set `RUN` to the absolute path of this directory,
 python3 -B -m benchmark.workspace_eval --bwrap "$BWRAP" --regrade "$RUN"
 ```
 
-Different native binaries (including a differently linked cached gate) cause a refusal. `summary.json` SHA-256: `00b96ee164dba0e53438e16ba9046852197c6be7f9e983ef79076a0575ca7600`. Candidate text is untrusted; only the isolated child runs it. No prompts, service credentials or private paths are included in the result files.
+Different native binaries cause a refusal. A third checkout had cached a Gold linker configuration. With LLD installed, `USE_BAZEL_VERSION=9.3.1 bazel --batch build --repo_env=CC=/usr/bin/gcc --lockfile_mode=off --jobs=3 --noshow_progress //:agent //:gate //:repl` refreshed that configuration, reproduced the two clean gate digests and allowed the same regrade.
+
+`summary.json` SHA-256: `00b96ee164dba0e53438e16ba9046852197c6be7f9e983ef79076a0575ca7600`. Candidate text is untrusted; only the isolated child runs it. No prompts, service credentials or private paths are included in the result files.

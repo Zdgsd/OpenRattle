@@ -117,6 +117,7 @@ The model can still propose bad code, misunderstand a task, or return malformed 
 | Part | Status |
 |---|---|
 | Message model and tool loop | Implemented in Rattle. |
+| [Offline Blood comparison](benchmark/conformance/) | 336 measured transitions matched the finite model. Eight seeded Rattle mutations were detected. The workspace runs without Blood. |
 | Selected Rattle contracts | Discharged for the message and tool-loop modules in the proof-enabled library target. |
 | AnTT specifications | 17 admitted declarations, 0 rejected, 0 holes across three spec files. The offline replay model is checked separately. |
 | Clean-checkout CI | Fetches pinned Rattle source, builds the checker, runs specs and a negative control, and uploads evidence. |
