@@ -43,13 +43,19 @@ For a real session, choose a **disposable project** outside the installation. Wi
 
 Type a request or press `/` to see commands. Use **Tab** to complete a command, **Ctrl-O** to add a line, **↑ / ↓** for history and **PgUp / PgDn** to scroll. Review each diff and test request before typing `yes`. Inspect `/changes`, reverse the latest edit with `/undo`, or check usage and elapsed time with `/status`. `--plain` keeps the line prompt; `--ask "your task"` runs one request. [Terminal and provider guide](docs/WORKSPACE.md#full-screen-terminal).
 
-OpenRattle runs the agent loop and tools. The optional Astra connection uses OpenCode for stateless text generation. Direct connections support Chat Completions and non-streaming Responses. **Your model can read visible files, test output and project notes.** Use `/skills`, `/guard` and `/check` to inspect what the agent remembers and replays.
+OpenRattle runs the agent loop and tools. Direct connections support non-streaming Chat Completions (including compatible NVIDIA NIM deployments), Responses and a subset of Anthropic Messages. The optional Astra connection uses OpenCode for stateless text generation. **Your model can read visible files, test output and project notes.**
+
+Interactive turns have **no total tool count cap by default**. Use `--budget 24` to set a limit, or Ctrl-C to interrupt. `--ask` and pipes default to 24. Approval, per-batch checks and stall detection still apply. Inference can incur charges.
+
+- `/tools` lists the workspace tools. `/status` reports output tokens per second of provider time when usage is available.
+- `/memory` lists project notes. `/forget 2` removes one after confirmation and clears the chat.
+- `/skills` includes 11 bundled ECC prompt adaptations. Try `/use ecc/verification-loop Check my change`. `/ponytail on` enables compact coding guidance for the session. [Input-cost control](benchmark/README.md#ponytail-input-cost) · [Upstream credits](notices/skills.txt).
 
 [Workspace guide](docs/WORKSPACE.md) · [Build from source](#build-from-source) · [Security limits](#security-boundary)
 
 ## How did the same model perform with tool checks?
 
-In the December 23, 2026 pilot, Qwythos-35B attempted the same 30 tasks three times per configuration in OpenRattle's earlier **research REPL**. The controlled loop checks call IDs and enforces the limit inside each batch. The newer workspace agent, its [read-only verification files](docs/WORKSPACE.md#files-the-agent-can-read-but-cannot-change) and project memory came later.
+The December 23, 2026 [pilot manifest](benchmark/results/manifest.json) records the model ID `qwythos-35b`. The weights were not pinned. The earlier **research REPL** ran the same 30 tasks three times per configuration. The controlled loop checks call IDs and enforces the limit inside each batch. The newer workspace agent, its [read-only verification files](docs/WORKSPACE.md#files-the-agent-can-read-but-cannot-change) and project memory came later.
 
 | Pilot observation | Conventional | Controlled |
 |---|---:|---:|
@@ -120,7 +126,7 @@ An AnTT declaration being admitted is not the same as proving the implementation
 
 ## Install the Linux preview
 
-This installs the workspace CLI and TUI for your user. It pins the [reviewable source revision](https://github.com/Zdgsd/OpenRattle/tree/77127621dd6b747f63b61804efe2bf86b1d3899e) and uses the **unsigned community Rattle preview compiler**. Only proceed if you trust [that distribution](https://github.com/rattle-foundation/rattle/releases/tag/v0.1.0-preview.2). The checksum checks the download against the tested archive. To build the compiler yourself, see [Build from source](#build-from-source).
+This installs the workspace CLI, TUI and bundled prompts for your user. It pins the [reviewable source revision](https://github.com/Zdgsd/OpenRattle/tree/5ede95907eb54f182f24a4a0ad7bffab4beea5a3) and uses the **unsigned community Rattle preview compiler**. Only proceed if you trust [that distribution](https://github.com/rattle-foundation/rattle/releases/tag/v0.1.0-preview.2). The checksum checks the download against the tested archive. To build the compiler yourself, see [Build from source](#build-from-source).
 
 Requirements: Linux x86-64 with AVX2, Bash, Python 3.10+ with `curses`, Git, curl, GNU tar with xz, `sha256sum`, build tools and Bazelisk available as `bazel` (or Bazel 9.3.1). The build needs network access. No API key or root access is needed to install or run the demo. The optional test tool also needs [Bubblewrap, util-linux and user namespaces](docs/WORKSPACE.md#execution-limits).
 
@@ -132,7 +138,7 @@ Requirements: Linux x86-64 with AVX2, Bash, Python 3.10+ with `curses`, Git, cur
   cd "$HOME/.local/opt/openrattle-preview"
   git clone --no-checkout https://github.com/Zdgsd/OpenRattle.git src
   cd src
-  git checkout --detach 77127621dd6b747f63b61804efe2bf86b1d3899e
+  git checkout --detach 5ede95907eb54f182f24a4a0ad7bffab4beea5a3
   RATTLE_DEST="$PWD/../deps" bash tools/setup-rattle-source.sh
   curl -q -fsSL --proto '=https' --proto-redir '=https' \
     https://github.com/rattle-foundation/rattle/releases/download/v0.1.0-preview.2/rattle-x86_64-linux.tar.xz \
@@ -161,7 +167,7 @@ To build the compiler from source, start in a new empty parent directory. The se
 ~~~sh
 git clone --no-checkout https://github.com/Zdgsd/OpenRattle.git
 cd OpenRattle
-git checkout --detach 77127621dd6b747f63b61804efe2bf86b1d3899e
+git checkout --detach 5ede95907eb54f182f24a4a0ad7bffab4beea5a3
 RATTLE_DEST="$PWD/../deps" bash tools/setup-rattle-source.sh
 (cd ../rattle-src/antt && rustup target add x86_64-unknown-linux-musl)
 (cd ../rattle-src/rattle && ./bootstrap.sh)
@@ -205,7 +211,7 @@ Rattle contracts govern the control logic that is actually in scope. They do not
 
 - [Tool-loop transition table](docs/TOOL-LOOP-TRANSITIONS.md) — transitions, contracts, proof obligations, and negative tests.
 - [Strategy](STRATEGY.md) — architecture and verification boundaries.
-- [2.0 development plan](docs/DEVELOPMENT-PLAN.md) — development workflow, milestones and evaluation targets.
+- [2.0 development plan](docs/DEVELOPMENT-PLAN.md) — production requirements, OpenCode workflow parity, milestones and evaluation targets.
 - [Roadmap](ROADMAP.md) — subsystem status and acceptance criteria.
 - [Contributing](CONTRIBUTING.md) — contributor workflow.
 - [Agent instructions](AGENTS.md) — guidance for coding agents working in this repository.

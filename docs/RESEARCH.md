@@ -125,3 +125,20 @@ At `ad33d58`, using the compiler override, checker and Bubblewrap above, all thr
 | Ctrl-C in a real pseudo-terminal | Interrupted read left a second `no input` error; exit 1 | The regression test exited 0 and restored terminal settings on ten consecutive runs. |
 
 The staged archive passed the offline demo and its per-file checksums. A separate seven-request scripted HTTP exercise in a real pseudo-terminal covered queued input, pasted approval, edit and undo, resizing, completion, Ctrl-C and terminal restoration. The portable bundle leaves Bubblewrap to the host; the local installation used the extracted Ubuntu binary above. The terminal, local model service, adapter, Python path filters and test isolation remain outside the proof.
+
+### December 27 workspace and benchmark controls
+
+Tested the code in `5ede95907eb54f182f24a4a0ad7bffab4beea5a3` with the pinned checker and preview compiler described above. The packaged CLI sources and notices matched that tree. The tests used scripted providers and private directories. The model identity check below is separate.
+
+```sh
+export ANTTPATH="$HOME/rattle-fork/antt/target/release/antt"
+export OPENRATTLE_TEST_BWRAP="$HOME/.local/opt/openrattle/runtime/bwrap"
+export OPENRATTLE_TEST_REPL=bazel-bin/repl
+export RATTLE_KIT="$HOME/rattle-prebuilt/rattle-x86_64-linux"
+python3 -B -m unittest discover -s tests
+python3 -B -m unittest discover -s benchmark -p 'test_*.py'
+```
+
+The workspace suite passed 51 tests and the benchmark suite passed 37 with those optional dependencies. Workspace statement coverage was 91% with coverage.py 7.10.7. The packaged CLI passed a loopback Messages read and tool-result exchange with `/tools`, a project note, `/use ecc/verification-loop`, compact Ponytail and a synthetic usage report. All 448 packaged file digests matched. The local build used `python3 -B tools/package-agent.py` with a new archive path. There was no hosted Anthropic, NVIDIA or OpenAI service qualification.
+
+The local server advertised `qwythos-35b`, but its `/props` weight filename and the GGUF `general.name` identified `Qwen4-35B-A3B-Uncensored`. One tool-format probe was excluded. No live model comparison ran. This observation cannot identify the weights used in older studies. The [offline token counts](../benchmark/README.md#ponytail-input-cost) use only a Qwythos-27B-v1 tokenizer and chat template. [Live comparison and quality criteria](DEVELOPMENT-PLAN.md#ponytail-and-code-quality) remain open.

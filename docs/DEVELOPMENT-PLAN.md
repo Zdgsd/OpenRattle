@@ -6,6 +6,47 @@ OpenRattle should solve repository tasks, preserve working behavior through repa
 
 Follow **M0 → M1 → M2 → M3 → M4 → M5** for 2.0 development. The [roadmap](../ROADMAP.md) tracks implementation status by subsystem. The checkboxes below record milestone acceptance. Check one only when a reviewer can follow a link to the supporting evidence.
 
+## Production target: OpenCode workflows
+
+**Expanded December 27, 2026.** Target the everyday coding workflows of [OpenCode V2](https://opencode.ai/docs/cli/tui/) on real repositories. OpenRattle is still a research preview. The [workspace guide](WORKSPACE.md) describes what ships today. The requirements below are release criteria. A scripted demo alone cannot qualify a release.
+
+Pin an OpenCode release, configuration and platform for each comparison. Maintain a table of user action, expected result, observed behavior, test, version and known differences. Exercise both products on disposable projects with the same initial files. Record intentional differences in permissions, execution and proof reporting. Preserve upstream licenses and notices when adapting source.
+
+| Milestone | Required workflow | Evidence before release |
+|---|---|---|
+| M0 | Measure outcomes, latency, tokens and cost consistently. | A fresh checkout reproduces independent grading, with provider identity and all missing observations visible. |
+| M1–M2 | Continue long interactive jobs with no fixed total tool count. Keep user-selected limits, cancel, pause on stalls, deny, inspect and resume. | Cross 24 and 64 calls, including refusals and a boundary inside a batch. Interrupt during review, execution and recovery. No missed approval, lost edit or duplicated effect. Run benchmarks with matched finite budgets. |
+| M2–M3 | Plan, edit across files, review one diff, verify, repair and undo/redo. Resume after a client or server restart. | Recover the request, changes, pending work and test evidence from a private checkpoint. Detect external edits and ambiguous operations before proceeding. Never resume a pending approval automatically. |
+| M4 | Find the right files and project memory, apply relevant skills and control context cost. | Compare cold and returning sessions separately. Run the [Ponytail comparison](#ponytail-and-code-quality) before enabling it automatically. |
+| M5 | Match the terminal, headless, editor and extension workflows under one policy. | Test model switching, streaming, keyboard navigation, attachments, session search/fork/export, background jobs, worktrees and [ACP](https://opencode.ai/docs/cli/acp/). Replay the same approval and cancellation cases through each client. |
+
+### Tools and default installation
+
+Track [OpenCode's tool catalog](https://opencode.ai/docs/tools/) by capability. Ship core tools, help, usage reporting and a reviewed skill set with a clean install. `/tools` and a startup diagnostic should show available, disabled and missing integrations, required permissions and how to enable them. Expose only relevant schemas to the model. List optional integrations even when their credentials or runtimes are absent.
+
+- **Navigation:** paged text and directory reads, glob, literal and regex grep, symbol search, definitions, references, diagnostics and project maps. Support explicit image/PDF attachments for capable models.
+- **Changes:** write, exact edit, multi-file patch, rename, delete, formatter, Git status/diff/log and reviewed Git operations. Preview all affected files, including formatter changes. Support [snapshots](https://opencode.ai/docs/snapshots/) with conflict checks.
+- **Execution:** build, lint, type check, test and scoped shell commands with reviewed directory, environment, timeout, network, output retention and child cleanup. Track background job IDs, logs and cancellation. Keep the unrestricted pilot shell out of the workspace.
+- **Coordination:** questions, plans, task lists, skill discovery, parallel read-only agents, managed worktrees, web fetch/search with sources, browser testing, language servers, [MCP](https://opencode.ai/docs/mcp-servers/) and plugin tools. Apply authorization inside nested calls. Treat external content as untrusted. Add new integrations based on repeated user demand, verified utility, maintenance and permission cost.
+
+### Memory and skills
+
+Keep explicit user preferences, repository facts, session checkpoints and regression cases separate. Store private records outside the repository. Tag inferred facts with source, scope, revision and expiry; recheck after a branch switch or edit. Restore the objective, constraints, current candidate, recent exact exchanges and open decisions after [compaction](https://opencode.ai/docs/compaction/). Never turn a summary into approval or test evidence. Support inspection, correction, selective deletion, retention controls and an ephemeral session. Require a disclosure decision before transferring private context to a different provider.
+
+Install [Ponytail](https://github.com/DietrichGebert/ponytail/tree/4b36f09c2754e7663f93afe1ee8b79b684e59356/skills/ponytail) and a versioned [ECC](https://github.com/affaan-m/ECC/tree/c05b2d6614f62f6db0047669aa4eefb223d478f9/skills) coding collection by default. The preview includes compact text adaptations. Expand to searchable [SKILL.md](https://opencode.ai/docs/skills/) catalogs with pinned origins, hashes, licenses, opt-out and rollback. Load selected instructions on demand. Test collisions, unrelated tasks, tampered updates, project isolation and deletion. Bundled instructions grant no permission to install packages, run scripts, transmit data or publish changes.
+
+### Providers and throughput
+
+Build `/connect`, `/models` and a [provider catalog](https://opencode.ai/docs/providers/) with secure credential storage, endpoint overrides, discovery and per-model capabilities. Test [OpenAI Chat and Responses](https://developers.openai.com/api/docs/guides/function-calling/), [Anthropic Messages](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview), [NVIDIA NIM](https://docs.nvidia.com/nim/large-language-models/reference/api-reference) hosted and self-hosted, and local llama.cpp, vLLM, Ollama and LM Studio. Extend the matrix to Gemini/Vertex, Azure, Bedrock, OpenRouter, GitHub Copilot and compatible gateways. Record exact provider, deployment, model and protocol. Mark each capability as fixture-tested, live-tested or unsupported. Keep interoperability checks separate from Qwythos-only performance benchmarks.
+
+Cover streaming text and structured tools, parallel calls, usage and cache fields, errors, rate limits, malformed or truncated streams, cancellation and retry before any effect. Require complete calls before dispatch. Never silently change providers. Report time to first token, output tokens per provider second, server decode tokens/s when available, input/output/cache counts, tool and review time, end-to-end p50/p95 and cost. Sum token counts and durations before dividing. Leave unknown counts and prices unknown.
+
+### Production release gate
+
+- [ ] Publish a versioned parity matrix, including failures and unsupported workflows. Run end-to-end tests on held-out repositories with real multi-file tasks and interrupted sessions.
+- [ ] Test signed, checksummed packages on every supported platform from a clean install through upgrade, migration, rollback and uninstall. Include dependency inventory, third-party notices, diagnostics and a support policy.
+- [ ] Require independent security review of permissions, secret handling, isolation, plugins and recovery. Exercise long sessions, storage pressure, offline behavior, network failures and cancellation. Block release on lost user edits, unapproved effects, cross-project leakage or unsupported acceptance.
+
 ## Workflow for every change
 
 1. **Choose one behavior from the first open milestone.** State the expected outcome, the behavior that must be preserved, and the trust boundary involved. Follow the [contribution rules](../CONTRIBUTING.md) for issues and review.
@@ -32,6 +73,8 @@ Build on the existing [workspace agent](WORKSPACE.md), [`Loop::attempt`](../src/
 ### M0 — Isolate attempts and establish a workspace baseline
 
 **First control implemented:** the [offline workspace fixture](../benchmark/README.md#m0-workspace-grader-control) adapts [`reg-create-and-verify`](../benchmark/tasks/reg-create-and-verify.json) outside the frozen pilot. A pre-existing marker plus a plausible answer fails. A fresh creation, matching read and correct answer pass in either run order.
+
+**Next:** bind the served model to an independently recorded weights digest and revision. A matching API alias alone is insufficient. Stop if the weights disagree. Then freeze paired workspace fixtures, private graders and the protocol below before sampling.
 
 - Give every attempt a pinned source snapshot, private temporary directory, project memory and build state. Keep the grader and hidden tests outside the writable workspace. A Git worktree alone shares repository metadata and host resources.
 - Use Qwythos-35B (`qwythos-35b`) for live benchmarks. Freeze tasks, graders, model revision and decoding settings, permissions, budgets, sample size, primary outcome and stopping rule. Randomize paired execution order. Capture usage per response and retain artifacts for independent regrading.
@@ -100,6 +143,15 @@ Report Blood's `Proved` with its finite model or history scope. Preserve `Bounde
 ## How to decide whether a change helps
 
 Use identical protections in all coding comparisons. Compare ordinary checks with Rattle implementing the same policy, then isolate completion checks, regression testing, repair, context selection, review, planning and concurrency. Measure Blood separately through added detection, reproducible counterexamples and CI cost. Keep the weakened REPL comparison confined to historical control research.
+
+### Ponytail and code quality
+
+The [offline input-cost control](../benchmark/README.md#ponytail-input-cost) measures the prompt overhead of one fixed transcript. A change in how the model works requires a live comparison.
+
+1. Compare the unchanged workspace prompt to the compact built-in instruction. Also measure the full upstream skill as a separate reference. Hold model, tools, memory, context, budgets and verification fixed. Include every input and output, cached usage, retries, review, tests and repair. Randomize arm order within each task and repetition. Freeze the task list, sample size and stopping rule before the first call.
+2. Grade each final patch with independent hidden tests, previously passing tests, build, lint, types and blinded review of maintainability, validation, error handling, security and accessibility. Include simple fixes, cross-file work, migrations and ambiguous tasks. Reject weakened checks, missing actions and unrequested changes. Keep every timeout and failure in the denominator.
+3. Primary efficiency measure: total tokens across all attempts divided by independently accepted changes. Report `100 × (1 − compact / stock)` with a paired task-level 95% interval. Also report input, output, acceptance, regressions, false refusals, latency and cost separately. Missing usage blocks a complete savings claim; zero accepted changes makes the ratio undefined.
+4. Enable automatic use only with lower total tokens per accepted change, no new critical failures, no observed decline in blinded quality or acceptance and a paired lower confidence bound of at least zero for the acceptance difference. Otherwise keep the original default and publish the uncertainty. Never shorten a solution by dropping required checks.
 
 **Planning targets relative to M0** (hypotheses to test):
 

@@ -2,6 +2,8 @@
 
 Follow the [OpenRattle 2.0 development plan](docs/DEVELOPMENT-PLAN.md) for the order of work, starting with isolated evaluation (M0). The phases below track subsystem status, dependencies and acceptance criteria.
 
+The [production target](docs/DEVELOPMENT-PLAN.md#production-target-opencode-workflows) is workflow parity with a pinned OpenCode V2 release. Release requires reproducible real-repository results, recovery, reviewed permissions, provider interoperability and clean upgrade/rollback tests.
+
 ## Product direction
 
 OpenRattle is a coding agent built with Rattle. Its differentiator is not that the model is infallible or that every part of the program is already verified. The aim is to make the deterministic control plane explicit, testable and progressively machine-checkable.
@@ -58,7 +60,7 @@ Required properties:
 2. **Unique call identity:** duplicate or empty call IDs are rejected within a turn and while calls remain outstanding.
 3. **Exact result matching:** a result is accepted only for an outstanding call with the same identifier.
 4. **Single completion:** once completed, an identifier cannot complete again.
-5. **Bounded work:** the budget is checked before accepting each call and before starting each model round. A batch larger than the remaining budget is rejected or truncated by a documented policy; it must not silently overrun.
+5. **Budget enforcement:** check a configured total before accepting each call and before starting a model round. Bound individual batches even when the user allows unlimited attempts. Never silently overrun a finite budget.
 6. **Authorization:** a known tool is not automatically an authorized tool. Policy denial must not reach the runner.
 7. **Terminal states:** success, refusal, tool failure, model failure and budget exhaustion have explicit, non-ambiguous transitions.
 
@@ -118,7 +120,7 @@ Build coding-agent features on top of the policy and execution boundary:
 
 ## Phase 5 — Provider and protocol hardening
 
-**Status: in progress.** The workspace agent supports non-streaming Chat Completions and Responses with function tools, plus optional stateless Astra generation over an authenticated local OpenCode v2 connection. The pilot provider retains its original wire dialect.
+**Status: in progress.** The workspace agent supports non-streaming Chat Completions, Responses and a subset of Anthropic Messages with function tools, plus optional stateless Astra generation over an authenticated local OpenCode v2 connection. The [protocol fixtures](tests/test_providers.py) include a NIM-style Chat request. Live compatibility is deployment-specific. The pilot provider retains its original wire dialect.
 
 - [ ] Define a provider-neutral request and response model.
 - [x] Require complete structured tool calls. The explicit Astra adapter requires a JSON envelope and never interprets ordinary prose as calls.
@@ -134,6 +136,7 @@ Build coding-agent features on top of the policy and execution boundary:
 **Status: in progress.** The full-screen interface and `--plain` share a session, project notes and skills, diff review, undo, offline checks and a reviewed earlier pause after a repeated read incident. `--ask` runs a single request. History and undo last for the current session.
 
 - [x] Interactive TUI with task history, tool activity, scrollable review and request summaries.
+- [x] Uncapped interactive turns, optional finite limits, provider-time output tok/s, selective project-note deletion, bundled ECC prompts and an opt-in Ponytail mode.
 - [x] Diff review and approval interface.
 - [x] Capture a content-minimized first dispatch difference per batch; replay saved cases and contrasts before the next session.
 - [x] Compare a fixed read policy candidate to historical controls and require explicit selection.
@@ -170,7 +173,7 @@ Report sample size, task mix, model/version, configuration and raw failure categ
 
 ## Non-goals
 
-- Reimplement every OpenCode feature for feature.
+- Claim OpenCode compatibility for untested workflows or bypass Rattle to match a tool's behavior.
 - Claim that a language, compiler, model or proof assistant is bug-free.
 - Treat a manifest flag, badge, successful process exit or admitted AnTT declaration as a proof certificate.
 - Execute arbitrary model-generated shell commands in a production or sensitive workspace.
