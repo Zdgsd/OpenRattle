@@ -1,13 +1,19 @@
 """Workspace-relative UTF-8 files, exact replacements and reviewed session undo."""
 import difflib
+import io
+import keyword
 import os
 import secrets
 import stat
+import tokenize
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 
 MAX_FILE = 64 * 1024
+MAX_MATCHES = 32
+SEARCH_MODES = {"files": ("literal", "glob"), "python": ("literal", "glob", "definition", "reference")}
 PAGE_LIMITS = {"offset": MAX_FILE, "limit": 200}
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 IGNORED = {"node_modules", "__pycache__", "venv", "id_rsa", "id_ed25519", "credentials.json"}
@@ -25,6 +31,25 @@ class Declined(Refused):
 
 def valid_page_arg(key, value):
     return type(value) is int and 1 <= value <= PAGE_LIMITS[key]
+
+
+def name_positions(source, name, mode):
+    """First matching column per LF line. Discard the file if tokenization fails."""
+    if "\r" in source.replace("\r\n", ""):
+        return None
+    positions = {}
+    declaration = False
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(source).readline):
+            if token.type == tokenize.ERRORTOKEN:
+                return None
+            if (token.type == tokenize.NAME and token.string == name and declaration == (mode == "definition")
+                    and len(positions) < MAX_MATCHES):
+                positions.setdefault(*token.start)
+            declaration = token.type == tokenize.NAME and token.string in ("def", "class")
+    except (tokenize.TokenError, SyntaxError):
+        return None
+    return positions
 
 
 def allowed(name):
@@ -180,37 +205,73 @@ class Workspace:
         text = "\n".join(lines[offset - 1:end]) + ("\n" if end < len(lines) else "")
         return f"Lines {offset}-{end} of {total}:\n{text}"
 
-    def search(self, path, text):
-        """Bounded literal search. Only a full read can establish an edit snapshot."""
+    def search(self, path, text, mode="literal"):
+        """Bounded search. Only a full read can establish an edit snapshot."""
         if not text.isprintable() or not text.strip() or len(text) > 160:
             raise Refused("Search for 1–160 printable characters on one line.")
+        if mode not in SEARCH_MODES["python"]:
+            raise Refused("Unknown search mode.")
+        if mode == "glob" and ("/" in text or "\\" in text or text in (".", "..")):
+            raise Refused("Use a filename pattern without directories. Set path to the directory to search.")
+        python = mode in ("definition", "reference")
+        if python and (not text.isidentifier() or keyword.iskeyword(text)):
+            raise Refused("Use one Python identifier.")
         if path != ".":
             parts(path)
         pending, matches = [path], []
-        visited = 0
+        visited = skipped = 0
+        remaining = 256 * 1024  # Bound tokenizer work across matching files.
+
+        def result(truncated=False):
+            if skipped:
+                matches.append(f"Skipped {skipped} Python files with tokenization or line ending errors.")
+            if truncated:
+                matches.append("Search truncated. Narrow the directory or query.")
+            return "\n".join(matches) or ("No matching visible files." if mode == "glob" else "No matches in visible text files.")
+
         while pending:
             folder = pending.pop()
             for name in self.listing(folder):
                 visited += 1
                 if visited > 512:
-                    return "\n".join([*matches, "Search truncated. Narrow the directory or query."])
+                    return result(True)
                 relative = name if folder == "." else f"{folder}/{name}"
                 if name.endswith("/"):
                     pending.append(relative[:-1])
+                    continue
+                if mode == "glob":
+                    if fnmatchcase(name, text):
+                        matches.append(relative)
+                        if len(matches) == MAX_MATCHES:
+                            return result(True)
+                    continue
+                if python and not name.endswith(".py"):
                     continue
                 try:
                     file = self.load(relative)
                 except (Refused, OSError):
                     continue  # Binary, oversized or unavailable entry.
-                if file:
-                    for number, line in enumerate(file.text.split("\n"), 1):
-                        pos = line.find(text)
-                        if pos != -1:
-                            start = max(0, pos - 60)
-                            matches.append(f"{relative}:{number}: {line[start:start+240]}")
-                            if len(matches) == 32:
-                                return "\n".join([*matches, "Search truncated. Narrow the directory or query."])
-        return "\n".join(matches) or "No matches in visible text files."
+                if not file or text not in file.text:
+                    continue
+                source = file.text
+                positions = None
+                if python:
+                    remaining -= len(source.encode())
+                    if remaining < 0:
+                        return result(True)
+                    source = source.removeprefix("\ufeff")
+                    positions = name_positions(source, text, mode)
+                    if positions is None:
+                        skipped += 1
+                        continue
+                for number, line in enumerate(source.split("\n"), 1):
+                    pos = positions.get(number, -1) if positions is not None else line.find(text)
+                    if pos != -1:
+                        start = max(0, pos - 60)
+                        matches.append(f"{relative}:{number}: {line[start:start+240]}")
+                        if len(matches) == MAX_MATCHES:
+                            return result(True)
+        return result()
 
     def edit(self, path, old, new):
         parts(path)
