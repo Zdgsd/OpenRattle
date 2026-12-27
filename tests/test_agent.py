@@ -307,6 +307,101 @@ class AgentTests(Fixture):
         self.policy = Policy(self.state, self.log.append)
         self.workspace = Workspace(self.root, self.policy, self.log.append, lambda _: True)
 
+    def test_parallel_native_matrix_and_bad_fields(self):
+        import itertools
+
+        rows = []
+        for a, b in itertools.product((0, 1), repeat=2):
+            for n in range(6):
+                rows.append((f"group {n} {a} {b}", 2 <= n <= 4 and a and b))
+            for current in (0, 1):
+                rows.append((f"publish {a} {b} {current}", a and b and current))
+        result = subprocess.run([GATE], input="".join(line + "\n" for line, _ in rows), text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.splitlines(), ["allow" if ok else "deny" for _, ok in rows])
+        for line in ("group 2 1", "group 3 1 1 1", "group 3 1 x", "publish 1 1 2", "publish 1 1 1 1"):
+            result = subprocess.run([GATE], input=line + "\n", text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+
+    def test_parallel_reads_return_in_conversation_order_and_keep_the_stall_guard(self):
+        (self.root / "two.txt").write_text("second")
+        pair = response(call(key="a", path="source.txt"), call(key="b", path="two.txt"))
+        done = threading.Event()
+        finish = []
+        load = self.workspace.load
+
+        def reverse(path):
+            file = load(path)
+            if threading.current_thread() is not threading.main_thread():
+                if path == "source.txt":
+                    self.assertTrue(done.wait(5))
+                finish.append(path)
+                done.set()
+            return file
+
+        s = self.session([pair, ANSWER, pair, pair, pair, pair, ANSWER])
+        s.parallel_reads = True
+        with patch.object(self.workspace, "load", side_effect=reverse):
+            self.assertEqual(s.turn("inspect"), "answered")
+        self.assertEqual(finish, ["two.txt", "source.txt"])
+        self.assertEqual([(m["tool_call_id"], m["content"]) for m in self.requests[1][-2:]],
+                         [("a", self.path.read_text()), ("b", "second")])
+        self.assertEqual(list(self.workspace.seen), ["source.txt", "two.txt"])
+        self.assertEqual(s.turn("again"), "paused")
+        self.assertEqual((s.attempts, s.requests), (8, 4))
+
+    def test_parallel_drift_timeout_or_interruption_cannot_leave_an_edit_snapshot(self):
+        second = self.root / "two.txt"
+        second.write_text("second")
+        pair = response(call(key="a", path="source.txt"), call(key="b", path="two.txt"))
+        load = self.workspace.load
+        for failure in ("drift", "timeout", "interrupt"):
+            s = self.session([pair, ANSWER])
+            s.parallel_reads = True
+            self.workspace.read("source.txt")
+
+            def fail(path):
+                file = load(path)
+                if path == "two.txt" and threading.current_thread() is not threading.main_thread():
+                    if failure == "interrupt":
+                        raise KeyboardInterrupt
+                    if failure == "timeout":
+                        raise TimeoutError
+                    second.write_text("external change")
+                return file
+
+            with self.subTest(failure=failure), patch.object(self.workspace, "load", side_effect=fail):
+                if failure == "interrupt":
+                    with self.assertRaises(KeyboardInterrupt):
+                        s.turn("read")
+                else:
+                    self.assertEqual(s.turn("read"), "answered")
+                    self.assertNotIn("Private fixture", str(self.requests[-1]))
+                self.assertFalse(self.workspace.seen)
+                self.assertEqual(s.attempts, 2)
+                self.assertEqual([c["events"] for c in self.workspace.journal.requests[-1]["calls"]], [["refused"]] * 2)
+
+    def test_parallel_ineligible_batches_keep_serial_cut_refusal_and_review(self):
+        (self.root / "two.txt").write_text("second")
+        one = call(key="a", path="source.txt")
+        two = call(key="b", path="two.txt")
+        with patch("openrattle_cli.parallel.ordered", side_effect=AssertionError("unexpected worker")):
+            for batch, budget, enabled in (([one, two], 3, False), ([one, two], 1, True), ([one, one], 3, True),
+                                           ([one, call(key="b", path="source.txt")], 3, True),
+                                           ([one, call(key="b", path="../private")], 3, True),
+                                           ([one, call(key="b", path="two.txt", offset=1)], 3, True)):
+                s = self.session([response(*batch), ANSWER], budget, read_pages=True)
+                s.parallel_reads = enabled
+                self.assertEqual(s.turn("read"), "budget" if budget == 1 else "answered")
+                self.assertEqual(s.attempts, min(budget, 2))
+            self.workspace.confirm = Mock(return_value=False)
+            edit = call("edit", "e", path="source.txt", old="Private", new="Other")
+            s = self.session([response(one, edit, two), ANSWER])
+            s.parallel_reads = True
+            self.assertEqual(s.turn("change"), "declined")
+            self.assertEqual(s.attempts, 2)
+            self.assertEqual(self.path.read_text(), "Private fixture\n")
+
     def test_offline_demo_uses_disposable_files_and_no_provider(self):
         output = io.StringIO()
         with patch("sys.argv", ["openrattle", "--demo"]), patch("openrattle_cli.terminal.Provider") as model, \

@@ -39,6 +39,20 @@ fn change_evidence_needs_current_success_and_tests() {
 }
 
 #[test]
+fn grouped_reads_require_admission_independence_and_current_results() {
+    assert!(tool_loop::may_group(2, true, true));
+    assert!(tool_loop::may_group(4, true, true));
+    assert!(!tool_loop::may_group(1, true, true));
+    assert!(!tool_loop::may_group(5, true, true));
+    assert!(!tool_loop::may_group(2, false, true));
+    assert!(!tool_loop::may_group(2, true, false));
+    assert!(tool_loop::may_publish(true, true, true));
+    assert!(!tool_loop::may_publish(false, true, true));
+    assert!(!tool_loop::may_publish(true, false, true));
+    assert!(!tool_loop::may_publish(true, true, false));
+}
+
+#[test]
 fn verification_reserves_read_edit_test_and_answer() {
     // Attempts left after the call. A full read can use the fourth slot;
     // a page must leave that slot available for the full read.
