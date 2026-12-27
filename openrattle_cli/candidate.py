@@ -6,11 +6,12 @@ from dataclasses import asdict
 from benchmark.replay import require
 
 from . import runner
-from .journal import fingerprint, is_digest
+from .journal import ORDER, fingerprint, is_digest
 from .state import MAX_BYTES, digest, read_private, save_private, sync_directory
 from .workspace import MAX_FILE, Change, Declined, File, Refused, Workspace, writable
 
 SCHEMA = "openrattle/candidate-v1"
+PARTIAL_SCHEMA = "openrattle/candidate-v2"
 
 
 def protect_tests(path):
@@ -36,15 +37,20 @@ class Candidate(Workspace):
         self.base = base
         self.path = base.policy.state.directory / "candidate.json"
         self.changes: dict[str, Change] = {}
+        self.partial: dict[str, Change] = {}
+        self.retrying = False
         self.saved = read_private(self.path)
         if self.saved is None:
             return
         data = self.saved
-        require(data.keys() == {"schema", "record", "checksum"} and data["schema"] == SCHEMA
+        require(data.keys() == {"schema", "record", "checksum"} and data["schema"] in (SCHEMA, PARTIAL_SCHEMA)
                 and isinstance(data["record"], dict) and digest(data["record"]) == data["checksum"],
                 "invalid candidate checkpoint")
         record = data["record"]
-        require(record.keys() == {"base", "workspace", "request", "changes"} and is_digest(record["base"])
+        fields = {"base", "workspace", "request", "changes"}
+        if data["schema"] == PARTIAL_SCHEMA:
+            fields.add("partial")
+        require(record.keys() == fields and is_digest(record["base"])
                 and record["workspace"] == self.journal.key and isinstance(record["request"], str)
                 and re.fullmatch("[0-9a-f]{32}", record["request"]) and isinstance(record["changes"], dict)
                 and 1 <= len(record["changes"]) <= 512, "invalid candidate or different workspace")
@@ -57,11 +63,26 @@ class Candidate(Workspace):
             after = checked_file(pair["after"])
             require(after.mode == (before.mode if before else 0o600), "candidate changed permissions")
             self.changes[path] = Change(path, before, after)
+        if "partial" in record:
+            partial = record["partial"]
+            require(isinstance(partial, dict) and partial and partial.keys() <= self.changes.keys(), "invalid partial paths")
+            for path, text in partial.items():
+                protect_tests(path)
+                current = self.changes[path]
+                assert current.after is not None
+                after = current.after if text is None else checked_file({"text": text, "mode": current.after.mode})
+                self.partial[path] = Change(path, current.before, after)
 
-    def begin(self):
-        if self.saved is not None:
+    def begin(self, retry=None):
+        if retry is not None:
+            self.check_partial(retry)
+            self.retrying = True
+            self.previous = self.net()
+            self.changes = {}  # Run the original suite first, keeping the checkpoint intact until approval.
+        elif self.saved is not None:
             raise Refused("A private candidate exists. Inspect /candidate or use /discard-candidate first.")
-        self.initial = runner.snapshot_id(runner.sources(self.base, allow_empty=True))
+        else:
+            self.initial = runner.snapshot_id(runner.sources(self.base, allow_empty=True))
         self.tell("Private candidate · reviewed file versions stay in private state. Project files remain unchanged.")
 
     def check_base(self):
@@ -71,6 +92,7 @@ class Candidate(Workspace):
         if runner.snapshot_id(files) != self.initial or any(
                 files.get(name) != change.before for name, change in self.changes.items()):
             raise Refused("The project's Python snapshot changed. Start a fresh candidate.")
+        return files
 
     def load(self, path):
         if path in self.changes:
@@ -91,25 +113,83 @@ class Candidate(Workspace):
             raise Refused("Candidate directory too large.")
         return sorted(found)
 
+    def checkpoint(self, changes, partial):
+        request = self.journal.active
+        if not request or request["scope"] != self.python_scope:
+            raise Refused("A candidate requires a staged Python edit.")
+        record = {"base": self.initial, "workspace": self.journal.key, "request": request["id"],
+                  "changes": {p: {"before": asdict(c.before) if c.before else None,
+                                  "after": asdict(c.after)} for p, c in changes.items()}}
+        if partial:
+            # The base and modes are shared. Null reuses this path's latest text.
+            record["partial"] = {p: None if c == changes[p] else c.after.text for p, c in partial.items()}
+        saved = {"schema": PARTIAL_SCHEMA if partial else SCHEMA, "record": record, "checksum": digest(record)}
+        if len(json.dumps(saved, separators=(",", ":"))) >= MAX_BYTES or len(changes) > 512:
+            raise Refused("Candidate checkpoint exceeds 512 KiB or 512 paths. Reduce the change.")
+        return saved
+
+    def keep_partial(self):
+        # Tag the current reviewed versions. Only a subsequent edit needs to store extra text.
+        self.check_base()
+        saved = self.checkpoint(self.changes, self.changes)
+        save_private(self.path, saved)
+        self.saved, self.partial = saved, self.changes
+
+    def check_partial(self, prompt):
+        stage = self.request()
+        if (not self.repair or not self.partial or self.journal.pending or self.journal.failed or self.last_write()
+                or not stage or stage["omitted"] or stage["workspace"] != self.journal.key
+                or stage["scope"] != self.python_scope or stage["objective"] != digest(prompt)
+                or (stage["end"] and stage["end"]["decision"] == "CandidateReady")):
+            raise Refused("Retry requires a failed repair, retained history and the exact original task. Inspect /candidate.")
+        files = self.check_base()
+        files.update({p: c.after for p, c in self.partial.items()})
+        snapshot = runner.snapshot_id(files)
+        tests = [op for op in stage["calls"] if op["tool"] == "test" and op["events"] == ORDER]
+        recipe = runner.recipe_id()
+        if (snapshot == self.initial or not tests or tests[0]["target"] != {"snapshot": self.initial, "recipe": recipe}
+                or tests[0]["result"].get("code") != 1 or any(op["result"].get("code") == 0 for op in tests)
+                or not any(op["target"] == {"snapshot": snapshot, "recipe": recipe} and op["result"].get("code") == 1
+                           for op in tests[1:])):
+            raise Refused("Missing current failure evidence for the partial repair.")
+        return snapshot
+
+    def restore(self, prompt):
+        snapshot = self.check_partial(prompt)
+        changes = self.partial
+        saved = self.checkpoint(changes, {})
+        assert self.saved is not None
+        target = {"snapshot": self.initial, "candidate": snapshot, "before": self.saved["checksum"],
+                  "after": saved["checksum"], "files": {p: [fingerprint(c.before), fingerprint(c.after)]
+                                                       for p, c in changes.items()}}
+        journal = self.journal
+        journal.attempt("restore", None, target, "run")
+        with journal.operation("restore", target) as ticket:
+            self.tell("\n".join(["Replace this private candidate:", *(c.preview() for c in self.previous),
+                                 "With this earlier partial fix (still failing):",
+                                 *(c.preview() for c in changes.values() if c.before != c.after)]))
+            if not journal.approve(ticket, "Restore this partial fix privately for a new repair request?"):
+                raise Declined("Restore declined. Candidate retained.")
+            if not self.policy.may_apply(True, self.check_partial(prompt) == snapshot):
+                raise Refused("Partial repair changed during review.")
+            journal.start(ticket, target)
+            save_private(self.path, saved)
+            self.changes, self.saved, self.partial = changes, saved, {}
+            journal.result(ticket, {"outcome": "applied"})
+        return target
+
     def _apply(self, change: Change, tool):
         writable(change.path)
         if self.repair:
             protect_tests(change.path)
         journal = self.journal
-        request = journal.active
-        if (not request or request["scope"] != self.python_scope or tool != "edit"
-                or not change.path.endswith(".py") or change.after is None):
+        if tool != "edit" or not change.path.endswith(".py") or change.after is None:
             raise Refused("A candidate requires a staged Python edit.")
         if self.load(change.path) != change.before:
             self._conflict(change, False)
         original = self.changes.get(change.path, change).before
         changes = self.changes | {change.path: Change(change.path, original, change.after)}
-        record = {"base": self.initial, "workspace": journal.key, "request": request["id"],
-                  "changes": {p: {"before": asdict(c.before) if c.before else None,
-                                  "after": asdict(c.after) if c.after else None} for p, c in changes.items()}}
-        saved = {"schema": SCHEMA, "record": record, "checksum": digest(record)}
-        if len(json.dumps(saved, separators=(",", ":"))) >= MAX_BYTES or len(changes) > 512:
-            raise Refused("Candidate checkpoint exceeds 512 KiB or 512 paths. Reduce the change.")
+        saved = self.checkpoint(changes, self.partial)
         target = journal.edit_target(change, self)
         with journal.operation(tool, target) as ticket:
             self.tell(change.preview())
@@ -168,7 +248,11 @@ class Candidate(Workspace):
         if not self.saved:
             return "No private candidate. Start with /stage-python TASK."
         diffs = [c.preview() for c in self.net()]
-        return "\n".join([f"Private candidate · {self.decision()}", *(diffs or ["No net changes."])])
+        decision = self.decision()
+        lines = [f"Private candidate · {decision}", *(diffs or ["No net changes."])]
+        if self.partial and decision != "CandidateReady" and not self.last_write():
+            lines.append("Saved partial fix · use /retry-repair TASK with the exact original task to review it.")
+        return "\n".join(lines)
 
     def discard(self):
         if self.journal.pending or self.journal.active or self.journal.failed:

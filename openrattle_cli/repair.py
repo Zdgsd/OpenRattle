@@ -1,6 +1,8 @@
 """Public unittest feedback for a single staged request. No access to private checks."""
 import re
 
+from .workspace import Refused
+
 
 class StopRepair(Exception):
     """End the request before any subsequent proposal, including the rest of a batch."""
@@ -60,6 +62,10 @@ class Repair:
             self.best_failures = len(names)
             diff = "\n".join(change.preview() for change in work.net())
             self.best = f"Best partial diff · {receipt.snapshot} · still failing: {', '.join(names)}\n{diff}"
+            try:
+                work.keep_partial()
+            except (Refused, OSError) as exc:
+                raise StopRepair("Could not retain the partial fix. Inspect /candidate before retrying.") from exc
         if not work.policy.may_repair(repairs, fresh, room):
             reason = "repeated snapshot" if not fresh else "insufficient budget" if not room else "two repairs attempted"
             # Stop reasons enter the journal; keep test output in the session.

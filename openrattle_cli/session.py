@@ -132,12 +132,12 @@ class Session:
             self.tell(f"{name}: file or isolation operation failed.")
             return "Operation failed. Check the visible path and tool availability.", None
 
-    def stage(self, prompt, *, repair=False):
+    def stage(self, prompt, *, repair=False, retry=False):
         from .candidate import Candidate
 
         original = self.workspace
-        candidate = Candidate(original, repair=repair)
-        candidate.begin()
+        candidate = Candidate(original, repair=repair or retry)
+        candidate.begin(prompt if retry else None)
         self.clear()
         self.workspace = candidate
         try:
@@ -231,20 +231,37 @@ class Session:
             system += "\nUser's project notes:\n" + "\n".join(self.state.notes)
         remaining = self.budget
         if self.repair:
-            # Charge the developer-requested original check to this same turn.
-            call = function_call("baseline", "test", "{}")
-            if remaining == 0 or self.policy.batch([call], 1) != ["run"]:
-                return "budget"
-            self.attempts += 1
-            if remaining is not None:
-                remaining -= 1
-            attempt = self.workspace.journal.attempt("test", None, {}, "run")
-            try:
-                report, _ = self.tool(call["function"], attempt)
-            except Declined as exc:
-                self.tell(exc)
-                return "declined"
-            prompt += "\n" + self.repair.baseline(self.evidence.receipt, report)
+            # A user-requested restore is one private edit. Charge it and both fresh checks.
+            steps = ("baseline", "restore", "retest") if self.workspace.retrying else ("baseline",)
+            if remaining is not None and remaining < len(steps):
+                raise StopRepair("Insufficient budget for the required checks.")
+            task = prompt
+            for step in steps:
+                call = function_call(step, "edit" if step == "restore" else "test", "{}")
+                if self.policy.batch([call], 1) != ["run"]:
+                    return "budget"
+                self.attempts += 1
+                if remaining is not None:
+                    remaining -= 1
+                try:
+                    if step == "restore":
+                        target = self.workspace.restore(task)
+                        self.evidence.restored(self.workspace.changes, target)
+                        self.edits += 1
+                        continue
+                    attempt = self.workspace.journal.attempt("test", None, {}, "run")
+                    report, _ = self.tool(call["function"], attempt)
+                except Refused as exc:
+                    self.tell(exc)
+                    return "declined" if isinstance(exc, Declined) else "paused"
+                except OSError as exc:
+                    raise UnknownEdit from exc
+                if step == "baseline":
+                    prompt += "\n" + self.repair.baseline(self.evidence.receipt, report)
+                else:
+                    feedback = self.repair.checked(self.workspace, self.evidence, report, remaining)
+                    self.tell(feedback)
+                    prompt += "\nRestored a reviewed partial fix. Untrusted fresh result:\n" + report + "\n" + feedback
             if remaining == 0:
                 return "budget"
         messages = [{"role": "system", "content": system}, *self.history,

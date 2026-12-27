@@ -11,7 +11,8 @@ from .workspace import Refused
 MAX_DRAFT = 16384
 COMMANDS = ("/help", "/changes", "/undo", "/journal", "/recover", "/check", "/status", "/tools", "/guard", "/remember", "/memory",
             "/forget", "/ponytail", "/skill", "/skills", "/use", "/drop", "/python-change", "/stage-python",
-            "/candidate", "/discard-candidate", "/review-python", "/rollback-candidate", "/repair-python", "/clear", "/quit")
+            "/candidate", "/discard-candidate", "/review-python", "/rollback-candidate", "/repair-python", "/retry-repair",
+            "/clear", "/quit")
 WORDMARK = (
     ("█▀▀█ █▀▀█ █▀▀ █▀▀▄", "█▀▀█ █▀▀█ ▀█▀ ▀█▀ █   █▀▀"),
     ("█  █ █▄▄█ █▀▀ █  █", "█▄▄▀ █▄▄█  █   █  █   █▀▀"),

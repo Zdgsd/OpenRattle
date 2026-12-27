@@ -20,6 +20,13 @@ def replay_check(request):
                 or events[-1].startswith("refused-"), "unfinished operation in an answered change")
         if op["tool"] == "test" and not events[0].startswith("refused-"):
             run = op if events[-1] == "completed" and "code" in op["result"] else None
+        elif op["tool"] == "restore" and op.get("result") == {"outcome": "applied"}:
+            target = op["target"]
+            for path, (original, restored) in target["files"].items():
+                require(path.endswith(".py"), "non-Python restore in journal")
+                before[path], after[path] = original, restored
+            candidate = target["candidate"]
+            run = None
         elif op["tool"] == "edit" and op.get("result") == {"outcome": "applied"}:
             target = op["target"]
             path = target["path"]
@@ -66,6 +73,11 @@ class ChangeEvidence:
         else:
             before = file_id(change.before) if change.before else None
         self.reviewed[change.path] = (before, file_id(change.after))
+
+    def restored(self, changes, target):
+        self.testing()
+        self.candidate = target["candidate"]
+        self.reviewed = {p: (file_id(c.before) if c.before else None, file_id(c.after)) for p, c in changes.items()}
 
     def testing(self):
         # A declined, refused or interrupted retry cannot revive an older pass.

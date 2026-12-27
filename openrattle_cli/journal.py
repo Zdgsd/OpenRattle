@@ -20,7 +20,7 @@ PHASE = {"reserved": 1, "started": 2, "result": 3}
 OBLIGATIONS = ["reviewed-python-diff", "current-unittest", "exit-zero", "positive-test-count"]
 PYTHON_SCOPES = ("python-change", "stage-python")
 REVIEW_TOOLS = ("grade", "promote", "rollback")
-EFFECTS = ("edit", "undo", "test", *REVIEW_TOOLS)
+EFFECTS = ("edit", "undo", "test", "restore", *REVIEW_TOOLS)
 ORDER = ["proposal", "approved", "reserved", "started", "result", "completed"]
 PREFIXES = [ORDER[:i] for i in range(1, len(ORDER) + 1)]
 PREFIXES += [ORDER[:i] + ["cancelled"] for i in (1, 2, 3)]
@@ -47,7 +47,7 @@ def binding(request, op, target, expires):
 
 def check_entry(request, op):
     base = {"id", "tool", "provider", "arguments", "events"}
-    require(isinstance(op, dict) and base <= op.keys() and op["tool"] in (*TOOLS, *REVIEW_TOOLS, "undo", "unknown")
+    require(isinstance(op, dict) and base <= op.keys() and op["tool"] in (*TOOLS, *EFFECTS, "unknown")
             and isinstance(op["id"], str) and re.fullmatch("[0-9a-f]{32}", op["id"])
             and isinstance(op["events"], list) and op["events"], "invalid journal entry")
     events = op["events"]
@@ -66,7 +66,22 @@ def check_entry(request, op):
             and op["tool"] in EFFECTS and isinstance(op["target"], dict)
             and op["permit"] == binding(request, op, op["target"], op["expires"]), "invalid execution permit")
     target = op["target"]
-    if op["tool"] in REVIEW_TOOLS:
+    if op["tool"] == "restore":
+        calls = request["calls"]
+        keys = {"snapshot", "candidate", "before", "after"}
+        require(request["scope"] == "stage-python" and op["provider"] is None and op["arguments"] == digest(target)
+                and target.keys() == keys | {"files"} and all(is_digest(target[k]) for k in keys)
+                and target["before"] != target["after"] and target["snapshot"] != target["candidate"]
+                and isinstance(target["files"], dict) and 1 <= len(target["files"]) <= 512
+                and all(isinstance(pair, list) and len(pair) == 2 and (pair[0] is None or is_digest(pair[0]))
+                        and is_digest(pair[1]) for pair in target["files"].values()), "invalid private restore")
+        if not request["omitted"]:
+            require(len(calls) >= 2 and calls[1] is op and calls[0]["tool"] == "test" and calls[0]["events"] == ORDER
+                    and calls[0]["target"]["snapshot"] == target["snapshot"] and calls[0]["result"].get("code") == 1,
+                    "restore requires a fresh failed baseline")
+        if "result" in op:
+            require(op["result"] in ({"outcome": "applied"}, {"outcome": "expired"}), "invalid restore result")
+    elif op["tool"] in REVIEW_TOOLS:
         keys = {"base", "snapshot", "checkpoint"}
         if op["tool"] != "rollback":
             keys |= {"stage", "request", "checks", "local_recipe", "recipe", "cases"}
@@ -260,6 +275,8 @@ class Journal:
             calls.pop(0)
             self.active["omitted"] += 1
         local = REVIEW_TOOLS if self.active["scope"] in ("review-python", "rollback") else ()
+        if self.active["scope"] == "stage-python" and provider is None:
+            local = ("restore",)
         calls.append({"id": secrets.token_hex(16), "tool": tool if tool in (*TOOLS, *local, "undo") else "unknown",
                       "provider": digest(provider) if provider is not None else None,
                       "arguments": digest(arguments), "events": ["run" if verdict == "run" else "refused-" + verdict]})
@@ -398,7 +415,10 @@ class Journal:
         def observe_file():
             if self.requests[-1]["scope"] == "stage-python":
                 from .candidate import Candidate
-                return fingerprint(Candidate(self.work).load(target["path"]))
+                candidate = Candidate(self.work)
+                if op["tool"] == "restore":
+                    return candidate.saved["checksum"] if candidate.saved else None
+                return fingerprint(candidate.load(target["path"]))
             return fingerprint(self.work.load(target["path"]))
 
         if op["tool"] in ("test", "grade"):
@@ -418,7 +438,7 @@ class Journal:
                        "No write will run. Use /rollback-candidate to review restoring them.")
         else:
             observe = observe_file
-            path = target["path"]
+            path = "checkpoint" if op["tool"] == "restore" else target["path"]
             observed = observe()
             if observed == target["before"]:
                 finding = "observed-before"
