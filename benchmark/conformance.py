@@ -292,6 +292,12 @@ def collect(kit):
 
 
 def check_blood(blood, source, engine, samples):
+    tests = {name: blood_test(name, *sample) for name, sample in samples.items()}
+    return run_blood(blood, source, engine, "model.blood", tests) | {"depth": [1, 2, 3, 4]}
+
+
+def run_blood(blood, source, engine, model_file, tests):
+    require(engine in ("vm", "native"), "expected vm or native Blood engine")
     blood = blood.resolve()
     store = blood.parent / "std-store"
     require(sha(blood) == PINS["blood"] and tree(store) == PINS["std-store"], "unexpected Blood toolchain")
@@ -303,8 +309,7 @@ def check_blood(blood, source, engine, samples):
         app.mkdir()
         shutil.copyfile(HERE / "workspace.blood", root / "workspace.blood")
         shutil.copyfile(HERE / "package.blood", app / "package.blood")
-        tests = {name: blood_test(name, *sample) for name, sample in samples.items()}
-        model = (HERE / "model.blood").read_text(encoding="utf-8")
+        model = (HERE / model_file).read_text(encoding="utf-8")
         (app / "loop_tests.blood").write_text(model + "\n" + "\n".join(tests.values()), encoding="utf-8")
         env = {k: os.environ[k] for k in ("PATH", "HOME", "LD_LIBRARY_PATH", "BLOOD_CC") if k in os.environ}
         env.update(BLOOD_STD_STORE=str(store), BLOOD_CACHE_DIR=str(base / "cache"), BLOOD_NO_VERDICT_CACHE="1")
@@ -323,7 +328,7 @@ def check_blood(blood, source, engine, samples):
         for verb in ("check", "lint"):
             subprocess.run([blood, verb, "openrattle/", "--frozen"], cwd=root, check=True, env=env,
                            timeout=90, stdout=subprocess.DEVNULL)
-    return {"engine": engine, "target": report["target"], "compiler": report["compiler_hash"], "depth": [1, 2, 3, 4]}
+    return {"engine": engine, "target": report["target"], "compiler": report["compiler_hash"]}
 
 
 def run(blood, source, kit, engine, *, blood_first=False):

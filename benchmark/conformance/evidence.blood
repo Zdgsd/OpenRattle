@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0
+// M2: fixed workspace histories. No Python, OS or model access.
+namespace openrattle.loop
+
+@derive(Copy)
+priv enum Event { Edit, Pass, Fail, Empty, External, Interrupt, Deny }
+
+@derive(Copy, Eq)
+priv enum Finding { VerificationIncomplete, VerificationFailed, CandidateReady, Blocked }
+
+priv fn outcome(events: Vec<Event>) -> Finding {
+    let edited = false
+    let finding: Finding = .VerificationIncomplete
+    for event in events {
+        match event {
+            Event.Edit => {
+                edited = true
+                finding = .VerificationIncomplete
+            }
+            Event.Pass => { if edited { finding = .CandidateReady } }
+            Event.Fail => { if edited { finding = .VerificationFailed } }
+            Event.Empty => { finding = .VerificationIncomplete }
+            Event.External => { finding = .VerificationIncomplete }
+            Event.Interrupt => return .Blocked,
+            Event.Deny => return .Blocked,
+        }
+    }
+    finding
+}
