@@ -109,14 +109,15 @@ class Session:
             elif name == "search":
                 text = self.workspace.search(**args)
             elif name == "read":
-                text = self.workspace.read(path)
+                text = self.workspace.read(path) if len(args) == 1 else self.workspace.read_lines(**args)
             else:
                 raise Refused("Unknown tool.")
-            self.tell(f"{name.capitalize()} · {path}")
+            detail = " · " + text.partition("\n")[0] if name == "read" and len(args) > 1 else ""
+            self.tell(f"{name.capitalize()} · {path}{detail}")
             attempt["events"] = ["read-only"]
             # The streak comparison uses the previous round only. A changed
             # result resets it. Results also enter the in-memory chat history.
-            return text, (name, path, args.get("text"), text)
+            return text, (name, args, text)
         except Declined:
             raise
         except Refused as exc:

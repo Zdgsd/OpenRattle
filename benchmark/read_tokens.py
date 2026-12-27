@@ -29,7 +29,7 @@ def requests(size, page):
         if len(turns) == 2:
             if result != f"sample.py:{offset}: def normalize(x):":
                 raise ValueError("missing or ambiguous search result")
-            args = {"path": "sample.py"}
+            args: dict[str, str | int] = {"path": "sample.py"}
             if page:
                 args.update(offset=int(result.split(":")[1]), limit=2)
             return envelope("", [function_call("r", "read", json.dumps(args))])

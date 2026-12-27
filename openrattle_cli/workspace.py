@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 MAX_FILE = 64 * 1024
+PAGE_LIMITS = {"offset": MAX_FILE, "limit": 200}
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 IGNORED = {"node_modules", "__pycache__", "venv", "id_rsa", "id_ed25519", "credentials.json"}
 READ_ONLY_DIRS = {"specs", "proofs", "negative-control"}
@@ -154,6 +155,24 @@ class Workspace:
             self.seen.pop(next(iter(self.seen)))
         self.seen[path] = file
         return file.text
+
+    def read_lines(self, path, offset=1, limit=100):
+        """Return a page of a visible file without granting an edit snapshot."""
+        file = self.load(path)
+        if self.seen.get(path) != file:
+            self.seen.pop(path, None)
+        if file is None:
+            raise Refused("File does not exist.")
+        if not file.text:
+            return "Empty file."
+        # Count LF only, like search. Keep CRLF, blank lines and the final newline intact.
+        lines = file.text.split("\n")
+        total = len(lines) - int(lines[-1] == "")
+        if offset > total:
+            raise Refused(f"Past end of file ({total} lines). Choose an earlier offset.")
+        end = min(total, offset + limit - 1)
+        text = "\n".join(lines[offset - 1:end]) + ("\n" if end < len(lines) else "")
+        return f"Lines {offset}-{end} of {total}:\n{text}"
 
     def search(self, path, text):
         """Bounded literal search. Only a full read can establish an edit snapshot."""

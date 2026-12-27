@@ -81,7 +81,7 @@ class BoundaryTests(Fixture):
         for extra in ({"offset": 0}, {"limit": -1}, {"offset": False}, {"limit": None}, {"offset": "4"},
                       {"limit": 1.0}, {"limit": 201}, {"offset": 65537}, {"offset": 1, "more": "yes"}):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
-                arguments(call(path="source.txt", **extra)["function"])
+                arguments({"name": "read", "arguments": json.dumps({"path": "source.txt", **extra})})
         with self.assertRaises(ValueError):
             arguments(call("list", path=".", limit=1)["function"])
         self.assertEqual(arguments(call(path="a", offset=1)["function"]), {"path": "a", "offset": 1})
