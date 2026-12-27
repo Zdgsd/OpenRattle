@@ -1,0 +1,50 @@
+{
+  "results": {
+    "compact": {
+      "passed": 6,
+      "attempted": 6,
+      "missing_usage": 0,
+      "tokens": 29306,
+      "input": 27628,
+      "output": 1678,
+      "cached": 0,
+      "timeouts": 0,
+      "median_seconds": 3.2037,
+      "p95_seconds": 3.79081,
+      "output_tok_s": 87.93,
+      "tokens_per_pass": 4884.333333333333,
+      "savings_pct_vs_stock": -20.88
+    },
+    "full": {
+      "passed": 6,
+      "attempted": 6,
+      "missing_usage": 0,
+      "tokens": 54494,
+      "input": 52778,
+      "output": 1716,
+      "cached": 0,
+      "timeouts": 0,
+      "median_seconds": 3.2775,
+      "p95_seconds": 7.775402,
+      "output_tok_s": 71.77,
+      "tokens_per_pass": 9082.333333333334,
+      "savings_pct_vs_stock": -124.78
+    },
+    "stock": {
+      "passed": 6,
+      "attempted": 6,
+      "missing_usage": 0,
+      "tokens": 24243,
+      "input": 22740,
+      "output": 1503,
+      "cached": 0,
+      "timeouts": 0,
+      "median_seconds": 2.843,
+      "p95_seconds": 3.441907,
+      "output_tok_s": 91.64,
+      "tokens_per_pass": 4040.5
+    }
+  },
+  "manifest_sha256": "349306393bbc1c3ef5c1036258afca4ef43b9a9eabe6dc63d4880e3965d35fa1",
+  "records_sha256": "67074277c529d55a6a968b8630a3b7914fe7270226329cf023303ed9ff0b6136"
+}

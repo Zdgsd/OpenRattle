@@ -34,7 +34,7 @@ the project and checks an initially absent file, creation with the exact bytes
 `note\n`, a matching tool read after the last write, the final bytes on disk and
 an `answered` turn reporting `note`. A seeded marker plus that answer fails.
 Both orders run against the native gate. Without `//:gate`, those integration
-tests skip. These are offline controls; the live workspace baseline remains open.
+tests skip. These offline controls are separate from the [live workspace baseline](m0-qwen4-35b/).
 
 The [research REPL launcher](run.py) now requires `qwen4-35b`, a matching
 llama.cpp `/props` alias and GGUF filename, and a new output directory. Those
@@ -43,6 +43,8 @@ and original graders remain limited to disposable research environments. M0
 does not invoke the REPL or rerun the pilot.
 
 ## M0 workspace calibration
+
+[Qwen4 35B results, per-task records and limits](m0-qwen4-35b/) · [Protocol frozen before inference](https://github.com/Zdgsd/OpenRattle/blob/08f7b5f27b3a1ff9b10792712b040313b1340e76/benchmark/README.md#m0-workspace-calibration)
 
 **Protocol v1, December 27, 2026.** Measure the current workspace agent on
 three [small Python regressions](workspace_tasks.py): `clamp`, `unique` and

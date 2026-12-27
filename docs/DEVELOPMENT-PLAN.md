@@ -80,7 +80,7 @@ Build on the existing [workspace agent](WORKSPACE.md), [`Loop::attempt`](../src/
 - Use Qwen4 35B (`qwen4-35b`) for new live benchmarks. Freeze tasks, graders, model revision and decoding settings, permissions, budgets, sample size, primary outcome and stopping rule. Randomize paired execution order. Capture usage per response and retain artifacts for independent regrading.
 - Establish the baseline on the current workspace agent. Keep the [pilot](../benchmark/README.md) and [B1 follow-up](RESEARCH.md#five-repetition-follow-up) frozen. B1 stopped at 23/30 controlled versus 24/30 conventional majority successes. Neither study measures workspace coding success.
 
-- [ ] **M0 acceptance:** Two clean runs reproduce the grader controls in either order. Missing actions, no-op patches and stale artifacts cannot earn credit. Timeouts count as failures to finish; missing usage stays unknown. Publish the baseline manifest and per-task outcomes.
+- [x] **M0 acceptance:** [Two clean checkouts reproduced the grader controls and regraded the baseline](../benchmark/m0-qwen4-35b/). Missing actions, no-op patches and stale artifacts fail the controls. Timeouts count as failures to finish; missing usage stays unknown. [Manifest](../benchmark/m0-qwen4-35b/manifest.json) · [per-task outcomes](../benchmark/m0-qwen4-35b/records.jsonl). Scope: three calibration tasks, two repetitions, one host. The production quality gate stays open.
 
 ### M1 — Check the Rattle protocol independently with Blood
 
@@ -146,7 +146,7 @@ Use identical protections in all coding comparisons. Compare ordinary checks wit
 
 ### Ponytail and code quality
 
-The [offline input-cost control](../benchmark/README.md#ponytail-input-cost) measures the prompt overhead of one fixed transcript. A change in how the model works requires a live comparison.
+The [offline input-cost control](../benchmark/README.md#ponytail-input-cost) measures the prompt overhead of one fixed transcript. In the [Qwen4 35B calibration](../benchmark/m0-qwen4-35b/), each arm passed 6/6 attempts and compact used 20.88% more tokens per pass. Keep Ponytail opt-in. The larger comparison below still requires held-out tasks and blinded quality review.
 
 1. Compare the unchanged workspace prompt to the compact built-in instruction. Also measure the full upstream skill as a separate reference. Hold model, tools, memory, context, budgets and verification fixed. Include every input and output, cached usage, retries, review, tests and repair. Randomize arm order within each task and repetition. Freeze the task list, sample size and stopping rule before the first call.
 2. Grade each final patch with independent hidden tests, previously passing tests, build, lint, types and blinded review of maintainability, validation, error handling, security and accessibility. Include simple fixes, cross-file work, migrations and ambiguous tasks. Reject weakened checks, missing actions and unrequested changes. Keep every timeout and failure in the denominator.

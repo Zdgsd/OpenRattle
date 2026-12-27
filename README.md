@@ -51,6 +51,8 @@ Interactive turns have **no total tool count cap by default**. Use `--budget 24`
 - `/memory` lists project notes. `/forget 2` removes one after confirmation and clears the chat.
 - `/skills` includes 11 bundled ECC prompt adaptations. Try `/use ecc/verification-loop Check my change`. `/ponytail on` enables compact coding guidance for the session. [Input-cost control](benchmark/README.md#ponytail-input-cost) · [Upstream credits](notices/skills.txt).
 
+**[Qwen4 35B workspace baseline](benchmark/m0-qwen4-35b/):** stock, compact Ponytail and full Ponytail each passed 6/6 attempts on three small Python tasks. Compact used 20.88% more tokens per pass than stock. Ponytail stays opt-in. Broader coding quality remains unmeasured.
+
 [Workspace guide](docs/WORKSPACE.md) · [Build from source](#build-from-source) · [Security limits](#security-boundary)
 
 ## How did the same model perform with tool checks?

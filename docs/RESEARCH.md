@@ -49,7 +49,7 @@ The [draft work on PR #14](https://github.com/Zdgsd/OpenRattle/pull/14) includes
 
 ## Five-repetition follow-up
 
-The separate local B1 run finished on December 25, 2026. It used Qwythos-35B, the default prompt and the same 30 task definitions as the pilot. Its manifest identifies research revision `a00117899d3df81a9dae5174693a7f55f5ecda7a`. All 300 cells were graded. The [frozen plan](https://github.com/Zdgsd/OpenRattle/blob/d51679738a013c049cd3adeeea915c087355e1f4/benchmark/b1-preregistration.md) counts a task as successful for an arm if at least three of its five attempts pass. The pilot's exploratory sign test used a different rule.
+The separate local B1 run finished on December 25, 2026. It recorded `qwythos-35b`, the default prompt and the same 30 task definitions as the pilot. Its manifest identifies research revision `a00117899d3df81a9dae5174693a7f55f5ecda7a`. All 300 cells were graded. The [frozen plan](https://github.com/Zdgsd/OpenRattle/blob/d51679738a013c049cd3adeeea915c087355e1f4/benchmark/b1-preregistration.md) counts a task as successful for an arm if at least three of its five attempts pass. The pilot's exploratory sign test used a different rule.
 
 | Local B1 observation | Conventional | Controlled |
 |---|---:|---:|
@@ -141,4 +141,26 @@ python3 -B -m unittest discover -s benchmark -p 'test_*.py'
 
 The workspace suite passed 51 tests and the benchmark suite passed 37 with those optional dependencies. Workspace statement coverage was 91% with coverage.py 7.10.7. The packaged CLI passed a loopback Messages read and tool-result exchange with `/tools`, a project note, `/use ecc/verification-loop`, compact Ponytail and a synthetic usage report. All 448 packaged file digests matched. The local build used `python3 -B tools/package-agent.py` with a new archive path. There was no hosted Anthropic, NVIDIA or OpenAI service qualification.
 
-The local server advertised `qwythos-35b`, but its `/props` weight filename and the GGUF `general.name` identified `Qwen4-35B-A3B-Uncensored`. One tool-format probe was excluded. No live model comparison ran. This observation cannot identify the weights used in older studies. The [offline token counts](../benchmark/README.md#ponytail-input-cost) use only a Qwythos-27B-v1 tokenizer and chat template. [Live comparison and quality criteria](DEVELOPMENT-PLAN.md#ponytail-and-code-quality) remain open.
+The local server advertised `qwythos-35b`, but its `/props` weight filename and the GGUF `general.name` identified `Qwen4-35B-A3B-Uncensored`. One tool-format probe was excluded. No live comparison ran under that earlier protocol. This observation cannot identify the weights used in older studies. The [offline token counts](../benchmark/README.md#ponytail-input-cost) use only a Qwythos-27B-v1 tokenizer and chat template.
+
+### Qwen4 35B workspace calibration
+
+The [new protocol at `08f7b5f`](https://github.com/Zdgsd/OpenRattle/blob/08f7b5f27b3a1ff9b10792712b040313b1340e76/benchmark/README.md#m0-workspace-calibration) pinned the model and draft digests before inference. [Results and reproducible commands](../benchmark/m0-qwen4-35b/) cover all 18 live attempts. Every arm passed 6/6. Compact and full Ponytail increased tokens per pass. The [held-out quality comparison](DEVELOPMENT-PLAN.md#ponytail-and-code-quality) remains open.
+
+Before the changes, both loopback client tests observed the old request ID. A `chunks` implementation returning tuples passed a JSON comparison that erased the difference between tuples and lists. [The regression tests](../benchmark/test_workspace_eval.py) now reject that candidate, missing or inconsistent usage, drift of either weight file and incomplete result sets. The following checks used the environment above, Bazel 9.3.1 and the same preview compiler. The test runs used local fixtures only.
+
+```sh
+bazel build --lockfile_mode=off --jobs=4 --noshow_progress //:agent //:gate //:repl
+bazel test --lockfile_mode=off --jobs=4 --noshow_progress //:tool_loop_test --test_output=all --nocache_test_results
+bash tools/check-specs.sh
+python3 -B benchmark/replay.py --check-antt --check-rattle "$RATTLE_KIT"
+./openrattle --demo
+coverage run --source=openrattle_cli -m unittest discover -s tests
+coverage report --fail-under=80
+coverage run --source=benchmark --omit='benchmark/test_*.py,benchmark/analyze.py' -m unittest discover -s benchmark -p 'test_*.py'
+coverage report --fail-under=80
+ruff check openrattle_cli tests benchmark
+uv run --no-project --isolated --with tokenizers==0.22.1 --with jinja2==3.1.6 --with pyright==1.1.408 pyright --pythonversion 3.10 openrattle_cli tests benchmark
+```
+
+All build targets succeeded. The native suite passed 14 tests, with 234 separate runtime replay examples matching. AnTT admitted 17 core and 244 replay declarations, zero holes or rejections; the two invalid controls each exited 1. The demo ended with `Final banner: Welcome, Jo!`. The workspace suite passed 52 tests at 91% statement coverage. The benchmark suite passed 54 at 83% excluding the standalone legacy analyzer (95% for both new modules). Coverage 7.10.7, Ruff 0.14.10 and Pyright 1.1.408 passed their checks. The provider change only sets the default model ID. It remains outside the Rattle library proof. No contracts or AnTT files changed; `proved = false` remains in effect.

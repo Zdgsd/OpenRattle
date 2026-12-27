@@ -1,0 +1,147 @@
+{
+  "schema": "openrattle/workspace-calibration-v1",
+  "mode": "live",
+  "revision": "08f7b5f27b3a1ff9b10792712b040313b1340e76",
+  "inputs": {
+    "openrattle_cli/__init__.py": "393b7ac1ad8349951d16b83e67e3f2883555a5a24d5f4e42624a38b8cbc25c67",
+    "openrattle_cli/demo.py": "cd0aa9e8eec4bc8f4507c808a17c4a77b313e4e495091cab827f62b539875191",
+    "openrattle_cli/policy.py": "59e8715c0309b7cd163b1a8243af656ecf7d3f800f7a908aa272ca55fda37279",
+    "openrattle_cli/provider.py": "4c8c1d4b37c2c56ce31d989cf8d60af1b58027b999be097bf0b0111323b39989",
+    "openrattle_cli/runner.py": "25c00636f072461e62278049b14e98044e4f395435adcd8ed9de8fbf1a354922",
+    "openrattle_cli/session.py": "d4450c3d732c3b409a20c2d09266fb1827829b37f946f79392dd3e5209d63d9c",
+    "openrattle_cli/skills.py": "4671dc237246c2677da72ad5cf895153a6d85a7c6f3d763def3adeb84f94b1db",
+    "openrattle_cli/state.py": "b0db96057412ee9529780148ded4120a44fccdfed8df53bccc323ea3961d55cd",
+    "openrattle_cli/terminal.py": "bf44daef7ca39490229a9f2977b8097903cbf68b8ad1f2346c5ca5c9e0411b85",
+    "openrattle_cli/tui.py": "d7461d6f9c25679e5d8835b3ce93edf3a96f6312c857ea17efa7f5e5075b5801",
+    "openrattle_cli/workspace.py": "18ee4207ad27e181dc17bba9ed4b43f48e576c689a5089a6ca574939d6c27fb7",
+    "benchmark/workspace_eval.py": "f6ce5a6b1027c566c3271b51082c0df250d82cc010769bc216996236d432fd0f",
+    "benchmark/workspace_tasks.py": "f04c8f4c85599bac47a90678bf53881c9956af5edabbc52cdd5cf46f5baaef47",
+    "benchmark/run.py": "c2bc1746615729b1f34f1d235c1105e71c9d81effa80aaf88ab0e7662eeae78b",
+    "benchmark/skill_tokens.py": "94c5dca1559e240e6fd932cd61ba45e6711696be206f6f45ec5e448acd1b92dc",
+    "benchmark/replay.py": "62ca37841c54218137824d37e93fee9a8792a96f83cf4f284a88b502e2bc329d",
+    "benchmark/replay_checks.py": "05d2340390fca4b46bdda789f25a0f5f7e9a616ae05d8e07b40a730c41107630",
+    "gate": "0565bb486be8d6c34ba08a4d1421883c91624c1745da516a647eebcf5a4f8242",
+    "bubblewrap": "bf6cf3d4456665f5d80c14eb79a76e0ce87b39a0883e614a161658b4ec33492c",
+    "probe_python": "badbe6a9bedb0a7c3ac0effa50119a7b55c20437fb921c67f871052f5d6467b9",
+    "prlimit": "a63d6a3b741b085776716c55a23f763280b509095faf43e5d435af7191b5e3e7"
+  },
+  "model": {
+    "model": "qwen4-35b",
+    "revision": "81a0b3d826fcfb27cdc3a04ee91df94218a451d7",
+    "sha256": "15de1f950864ffa55ab2dcfe1da06addb69cff87e83538afed2165024d329e05",
+    "draft_sha256": "44d2cfd56bbfc06edadb1252c1cac610a91fd341d169e42ee2e3b831b3d599c3",
+    "server_alias": "qwythos-35b",
+    "build": "b13597-cbaade73f",
+    "context": 131072,
+    "settings_sha256": "b7448744251bfe48e8801a22ffa8de9c54a533db48025d5724fc0ee0d9bb741c",
+    "template_sha256": "32f281fe8dda4d01939d4e09d77804c507b5217f341525ec1b1e495638e9c64b"
+  },
+  "decode": {
+    "temperature": 0.2,
+    "top_p": 0.95,
+    "top_k": 20,
+    "min_p": 0.05,
+    "max_tokens": 2048,
+    "cache_prompt": false,
+    "chat_template_kwargs": {
+      "enable_thinking": false
+    }
+  },
+  "seed": 20261227,
+  "order": [
+    [
+      "clamp",
+      1,
+      "full"
+    ],
+    [
+      "clamp",
+      1,
+      "stock"
+    ],
+    [
+      "clamp",
+      1,
+      "compact"
+    ],
+    [
+      "clamp",
+      2,
+      "full"
+    ],
+    [
+      "clamp",
+      2,
+      "compact"
+    ],
+    [
+      "clamp",
+      2,
+      "stock"
+    ],
+    [
+      "unique",
+      1,
+      "stock"
+    ],
+    [
+      "unique",
+      1,
+      "compact"
+    ],
+    [
+      "unique",
+      1,
+      "full"
+    ],
+    [
+      "unique",
+      2,
+      "compact"
+    ],
+    [
+      "unique",
+      2,
+      "stock"
+    ],
+    [
+      "unique",
+      2,
+      "full"
+    ],
+    [
+      "chunks",
+      1,
+      "full"
+    ],
+    [
+      "chunks",
+      1,
+      "compact"
+    ],
+    [
+      "chunks",
+      1,
+      "stock"
+    ],
+    [
+      "chunks",
+      2,
+      "stock"
+    ],
+    [
+      "chunks",
+      2,
+      "compact"
+    ],
+    [
+      "chunks",
+      2,
+      "full"
+    ]
+  ],
+  "reps": 2,
+  "budget": 12,
+  "turn_seconds": 120,
+  "full_skill_sha256": "9badd22a32e19cb884e46dfa8d3aae82bb81dfa5484105b8b4f0262df823a509"
+}

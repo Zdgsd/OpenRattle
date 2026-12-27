@@ -150,7 +150,7 @@ The UI may remain partly or entirely outside the verified core. It must never di
 
 **Status: pilot recorded; offline decision replay implemented.** The separate [five-repetition follow-up](docs/RESEARCH.md#five-repetition-follow-up) did not confirm a task-level benefit. See [the pilot analysis](benchmark/REPLAY.md) and [next experiments](docs/RESEARCH.md). A controlled estimate of cost per successful change remains open.
 
-M0 has an [offline workspace grader control](benchmark/README.md#m0-workspace-grader-control) for fresh creation and readback and an [isolated workspace calibration](benchmark/README.md#m0-workspace-calibration) with a pinned Qwen4 35B deployment and independent regrading.
+M0 completed the [grader controls](benchmark/README.md#m0-workspace-grader-control) and [Qwen4 35B workspace calibration](benchmark/m0-qwen4-35b/). All three arms passed 6/6 small Python attempts. Compact Ponytail cost 20.88% more tokens per pass than stock. The broader quality comparison remains open.
 
 A lower error rate is a claim that needs an evaluation, not a slogan.
 
