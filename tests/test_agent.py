@@ -86,6 +86,13 @@ class BoundaryTests(Fixture):
             arguments(call("list", path=".", limit=1)["function"], read_pages=True)
         self.assertEqual(arguments(call(path="a", offset=1)["function"], read_pages=True), {"path": "a", "offset": 1})
 
+    def test_workspace_rejects_invalid_pages_before_loading_any_file(self):
+        workspace = Workspace(self.root, None, self.log.append, lambda _: False)
+        with patch.object(workspace, "load", side_effect=AssertionError("unexpected file access")):
+            for offset, limit in [(0, 10), (1, 201), (1, True), (1.5, 5)]:
+                with self.assertRaises(Refused):
+                    workspace.read_lines("source.txt", offset, limit)
+
     def test_literal_search_is_bounded_and_does_not_authorize_edits(self):
         folder = self.root / "pkg"
         folder.mkdir()
