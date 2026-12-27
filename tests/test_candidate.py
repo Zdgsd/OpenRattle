@@ -251,6 +251,39 @@ class CandidateTests(unittest.TestCase):
             with self.subTest(fault=fault), self.assertRaises(ValueError):
                 self.session()
 
+    def test_failed_review_replays_the_mismatch_and_detects_contradictory_grades(self):
+        self.stage()
+        with patch.object(runner, "sandbox", return_value=(0, "[0]\n")):
+            self.review(self.session())
+        with patch.object(runner, "sandbox", side_effect=AssertionError("unexpected regrade")):
+            restored = self.session()
+            self.assertEqual(restored.workspace.journal.check(), 2)
+            command(restored, "/journal")
+            self.assertIn("VerificationFailed", self.log[-1])
+            self.assertIn("replayed", self.log[-1])
+        path = self.state / "journal.json"
+        raw = path.read_text()
+        for fault in ("matched", "missing", "decision", "staging expired"):
+            data = json.loads(raw)
+            review = data["requests"][-1]
+            if fault == "matched":
+                review["calls"][0]["result"]["matched"] = True
+            elif fault == "missing":
+                review["calls"] = []
+            elif fault == "decision":
+                review["end"]["decision"] = "CandidateReady"
+            else:
+                data["requests"].pop(0)
+            data["checksum"] = digest(data["requests"])
+            path.write_text(json.dumps(data))
+            with self.subTest(fault=fault):
+                if fault == "staging expired":
+                    self.assertIn("Staging history missing", self.session().workspace.journal.summary())
+                else:
+                    with self.assertRaises(ValueError):
+                        self.session()
+        self.unchanged()
+
     def test_interrupted_promotion_acknowledges_partial_without_repeating_then_rolls_back(self):
         self.stage()
         session = self.session()
