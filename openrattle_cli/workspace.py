@@ -23,6 +23,10 @@ class Declined(Refused):
     """A human veto ends the request, including the rest of the batch."""
 
 
+def valid_page_arg(key, value):
+    return type(value) is int and 1 <= value <= PAGE_LIMITS[key]
+
+
 def allowed(name):
     return (name and name.isprintable() and name == name.strip() and not name.startswith(".")
             and "\\" not in name and name.lower() not in IGNORED
@@ -158,6 +162,8 @@ class Workspace:
 
     def read_lines(self, path, offset=1, limit=100):
         """Return a page of a visible file without granting an edit snapshot."""
+        if not valid_page_arg("offset", offset) or not valid_page_arg("limit", limit):
+            raise Refused("Use a positive line offset and 1–200 lines.")
         file = self.load(path)
         if self.seen.get(path) != file:
             self.seen.pop(path, None)
