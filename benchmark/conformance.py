@@ -10,9 +10,11 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections import deque
 from pathlib import Path
+from statistics import median
 
-from benchmark.replay import Step, pilot, require, unique_fields
+from benchmark.replay import Step, decision, pilot, require, unique_fields
 from openrattle_cli.policy import TOOLS, guard_checks
 from openrattle_cli.state import Project
 
@@ -32,18 +34,18 @@ PINS = {
 }
 
 # Edits target disposable copies of the actual implementation. The expected
-# first action and failure kind are fixed before compiling any mutation.
+# shortest path from reset and failure kind are fixed before either checker runs.
 MUTANTS = {
-    "cut": (0, 0, "Output", "if self.over_budget() {\n            None",
+    "cut": ("0a", "Output", "if self.over_budget() {\n            None",
             "if self.over_budget() {\n            Some(Verdict::EmptyId)"),
-    "free refusal": (1, 0, "Drift", "self.spent += 1;", "if id.len() > 0 { self.spent += 1; }"),
-    "empty": (1, 0, "Output", "return Verdict::EmptyId;", "return Verdict::Duplicate { id: String::from(id) };"),
-    "duplicate": (2, 1, "Output", "return Verdict::Duplicate { id: String::from(id) };", "return Verdict::EmptyId;"),
-    "unknown": (1, 7, "Drift", "None => Verdict::Unknown { id: String::from(id), name: String::from(name) },",
+    "free refusal": ("1a", "Drift", "self.spent += 1;", "if id.len() > 0 { self.spent += 1; }"),
+    "empty": ("1a", "Output", "return Verdict::EmptyId;", "return Verdict::Duplicate { id: String::from(id) };"),
+    "duplicate": ("2bb", "Output", "return Verdict::Duplicate { id: String::from(id) };", "return Verdict::EmptyId;"),
+    "unknown": ("1h", "Drift", "None => Verdict::Unknown { id: String::from(id), name: String::from(name) },",
                 "None => Verdict::Run { id: String::from(id), program: String::new(), arguments: String::new() },"),
-    "reservation": (1, 1, "Drift", "self.pending.push(Pending { id: call_id.clone() });", ""),
-    "remove": (1, 10, "Drift", "let _dropped: Pending = self.pending.remove(index);", ""),
-    "unmatched": (0, 9, "Output", "false\n    }\n\n    /// The budget invariant",
+    "reservation": ("1b", "Drift", "self.pending.push(Pending { id: call_id.clone() });", ""),
+    "remove": ("1bk", "Drift", "let _dropped: Pending = self.pending.remove(index);", ""),
+    "unmatched": ("0j", "Output", "false\n    }\n\n    /// The budget invariant",
                   "true\n    }\n\n    /// The budget invariant"),
 }
 
@@ -95,6 +97,62 @@ def transitions(rows):
         replies = table.setdefault(before, {})
         require(replies.setdefault(case[-1], observed) == observed, f"inconsistent observation at {case}")
     return table
+
+
+def reference(state, op):
+    """Extend the replay dispatch rule with ordered reservations and completion."""
+    cap, spent, encoded = state
+    pending = list(map(int, str(encoded))) if encoded else []
+    action = OPS.index(op)
+    key = action % 3
+    if action >= 9:
+        if key not in pending:
+            return state, "Missing"
+        pending.remove(key)
+        verdict = "Done"
+    else:
+        outcome = decision(Step(False, key, action < 6), pending, spent, cap)
+        if outcome == "cut":
+            return state, "Cut"
+        spent += 1
+        if outcome == "run":
+            pending.append(key)
+        verdict = "Empty" if outcome == "empty_id" else outcome.capitalize()
+    return (cap, spent, int("".join(map(str, pending)) or "0")), verdict
+
+
+def diagnose(cap, initial, table):
+    """Breadth first, with OPS as the tie-breaker. State drift takes precedence."""
+    require(initial == (cap, 0, 0), "unexpected reset state")
+    queue = deque([(initial, str(cap))])
+    seen = {initial}
+    while queue:
+        state, path = queue.popleft()
+        replies = table.get(state, {})
+        require(set(replies) == set(OPS), f"incomplete transition row at {path}")
+        for op in OPS:
+            after, verdict = reference(state, op)
+            observed, output = replies[op]
+            if observed != after:
+                return path + op, "Drift"
+            if output != verdict:
+                return path + op, "Output"
+            if after not in seen:
+                seen.add(after)
+                queue.append((after, path + op))
+    require(len(seen) == STATES[cap] == len(table), "unexpected reachable states")
+    return None
+
+
+def check_python(samples):
+    diagnostics = {}
+    for name, (cap, initial, table) in samples.items():
+        found = diagnose(cap, initial, table)
+        expected = MUTANTS[name][:2] if name in MUTANTS else None
+        require(found == expected, f"Python {name}: got {found}, expected {expected}")
+        if found:
+            diagnostics[name] = {"path": found[0], "kind": found[1]}
+    return diagnostics
 
 
 def dispatch_cells(budget, steps):
@@ -150,7 +208,7 @@ def conditions(rows):
     return cases
 
 
-def measure(folder, kit, source, limits, *, longer=False):
+def measure(folder, kit, source, limits, digest, *, longer=False):
     (folder / "tool_loop.rt").write_text(source, encoding="utf-8")
     exe = folder / "probe"
     subprocess.run([kit / "build.sh", folder / "probe.rt", exe], check=True, cwd=folder,
@@ -162,7 +220,9 @@ def measure(folder, kit, source, limits, *, longer=False):
             for _ in range(16):
                 ops = "".join(rng.choices(OPS, k=32))
                 inputs.extend(str(cap) + ops[:n] for n in range(5, 33))
-    raw = subprocess.check_output([exe], text=True, input="\n".join(inputs) + "\n", env={}, cwd=folder, timeout=60)
+    batch = "\n".join(inputs) + "\n"
+    raw = subprocess.check_output([exe], text=True, input=batch, env={}, cwd=folder, timeout=60)
+    digest.update(batch.encode() + b"\0" + raw.encode() + b"\0")
     return observations(inputs, raw)
 
 
@@ -170,24 +230,27 @@ def literal(st):
     return "state(%d, %d, %d)" % st
 
 
-def blood_test(name, cap, rows, table, fault=None):
+def blood_test(name, cap, initial, table):
     # Only parsed decimal fields and the closed verdict vocabulary reach Blood.
-    root = literal(rows[str(cap)][0])
+    root = literal(initial)
     lines = [f'test "{name}" {{', f"    let sut = recorded({root}, ["]
     for before, replies in sorted(table.items()):
-        if before[0] != cap:
-            continue
         require(set(replies) == set(OPS), "incomplete transition row")
         values = [f"result({literal(replies[op][0])}, .{replies[op][1]})" for op in OPS]
         lines.append(f"        row({literal(before)}, [" + ", ".join(values) + "]),")
     lines.append("    ])")
-    if fault is None:
+    if name not in MUTANTS:
         lines.append(f"    compare({cap}, {STATES[cap]}, mut sut, true).assert_proved()")
     else:
-        action, kind = fault
+        path, kind = MUTANTS[name][:2]
+        steps = [OPS.index(op) for op in path[1:]]
         lines.append(f"    let proof = compare({cap}, {STATES[cap]}, mut sut, false)")
-        lines.append(f'    verify.breaks("{name}", proof, .{{ op: .Some("action-{action}"), '
+        lines.append(f'    verify.breaks("{name}", proof, .{{ op: .Some("action-{steps[-1]}"), '
                      f'kind: .Some(.Conform{kind}) }}).assert_caught()')
+        lines.append("    if proof is verify.Proof.Violated { witness: verify.Witness.Edge { steps, .. }, .. } {")
+        lines.append(f"        assert steps.len() == {len(steps)}")
+        lines.extend(f"        assert steps[{i}] == {op}" for i, op in enumerate(steps))
+        lines.append("    } else { assert false }")
     return "\n".join([*lines, "}", ""])
 
 
@@ -199,13 +262,39 @@ def check_report(report, names, engine):
             sorted(("openrattle.loop." + name, engine) for name in names), "incomplete Blood comparison")
 
 
-def run(blood, source, kit, engine):
-    start = time.monotonic()
-    blood, kit = blood.resolve(), kit.resolve()
-    store = blood.parent / "std-store"
-    require(sha(blood) == PINS["blood"] and tree(store) == PINS["std-store"], "unexpected Blood toolchain")
+def collect(kit):
+    kit = kit.resolve()
     require(sha(kit / "rattle") == PINS["rattle"] and sha(kit / "build.sh") == PINS["build.sh"]
             and tree(kit / "std") == PINS["std"], "unexpected Rattle preview kit")
+    digest = hashlib.sha256()
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+        shutil.copyfile(HERE / "probe.rt", base / "probe.rt")
+        shutil.copyfile(SOURCE / "message.rt", base / "message.rt")
+        code = (SOURCE / "tool_loop.rt").read_text(encoding="utf-8")
+        rows = measure(base, kit, code, range(4), digest, longer=True)
+        table = transitions(rows)
+        cases = conditions(rows)
+        samples = {}
+        for cap in range(4):
+            subset = {s: replies for s, replies in table.items() if s[0] == cap}
+            samples[f"budget {cap}"] = (cap, rows[str(cap)][0], subset)
+        counts = [len(subset) for _, _, subset in samples.values()]
+        require(counts == STATES, "unexpected observed state counts")
+        for name, (path, _, old, new) in MUTANTS.items():
+            cap = int(path[0])
+            changed = measure(base, kit, mutate(code, old, new), [cap], digest)
+            samples[name] = (cap, changed[str(cap)][0], transitions(changed))
+    return samples, {"inputs": digest.hexdigest(), "states": counts, "edges": sum(map(len, table.values())),
+                     "histories": sum(len(k) <= 5 for k in rows), "seed": SEED,
+                     "long_histories": sum(len(k) == 33 for k in rows), "conditions": len(cases),
+                     "existing_conditions": existing_coverage(), "witnesses": cases}
+
+
+def check_blood(blood, source, engine, samples):
+    blood = blood.resolve()
+    store = blood.parent / "std-store"
+    require(sha(blood) == PINS["blood"] and tree(store) == PINS["std-store"], "unexpected Blood toolchain")
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp).resolve()
         root = base / "lab"
@@ -214,18 +303,7 @@ def run(blood, source, kit, engine):
         app.mkdir()
         shutil.copyfile(HERE / "workspace.blood", root / "workspace.blood")
         shutil.copyfile(HERE / "package.blood", app / "package.blood")
-        shutil.copyfile(HERE / "probe.rt", base / "probe.rt")
-        shutil.copyfile(SOURCE / "message.rt", base / "message.rt")
-        code = (SOURCE / "tool_loop.rt").read_text(encoding="utf-8")
-        rows = measure(base, kit, code, range(4), longer=True)
-        table = transitions(rows)
-        cases = conditions(rows)
-        counts = [sum(state[0] == cap for state in table) for cap in range(4)]
-        require(counts == STATES, "unexpected observed state counts")
-        tests = {f"budget {cap}": blood_test(f"budget {cap}", cap, rows, table) for cap in range(4)}
-        for name, (cap, action, kind, old, new) in MUTANTS.items():
-            changed = measure(base, kit, mutate(code, old, new), [cap])
-            tests[name] = blood_test(name, cap, changed, transitions(changed), (action, kind))
+        tests = {name: blood_test(name, *sample) for name, sample in samples.items()}
         model = (HERE / "model.blood").read_text(encoding="utf-8")
         (app / "loop_tests.blood").write_text(model + "\n" + "\n".join(tests.values()), encoding="utf-8")
         env = {k: os.environ[k] for k in ("PATH", "HOME", "LD_LIBRARY_PATH", "BLOOD_CC") if k in os.environ}
@@ -245,11 +323,40 @@ def run(blood, source, kit, engine):
         for verb in ("check", "lint"):
             subprocess.run([blood, verb, "openrattle/", "--frozen"], cwd=root, check=True, env=env,
                            timeout=90, stdout=subprocess.DEVNULL)
-    return {"engine": engine, "target": report["target"], "compiler": report["compiler_hash"],
-            "states": counts, "edges": sum(map(len, table.values())), "depth": [1, 2, 3, 4],
-            "histories": sum(len(k) <= 5 for k in rows), "seed": SEED, "long_histories": sum(len(k) == 33 for k in rows),
-            "conditions": len(cases), "existing_conditions": existing_coverage(), "witnesses": cases,
-            "caught": list(MUTANTS), "seconds": round(time.monotonic() - start, 2)}
+    return {"engine": engine, "target": report["target"], "compiler": report["compiler_hash"], "depth": [1, 2, 3, 4]}
+
+
+def run(blood, source, kit, engine, *, blood_first=False):
+    start = time.monotonic()
+    samples, report = collect(kit)
+    timing = {"shared": round(1000 * (time.monotonic() - start), 3)}
+    for checker in (("blood", "python") if blood_first else ("python", "blood")):
+        then = time.monotonic()
+        if checker == "python":
+            report["diagnostics"] = check_python(samples)
+        else:
+            report.update(check_blood(blood, source, engine, samples))
+        timing[checker] = round(1000 * (time.monotonic() - then), 3)
+    return report | {"caught": list(MUTANTS), "timing_ms": timing, "seconds": round(time.monotonic() - start, 2)}
+
+
+def compare(blood, source, kit, engine):
+    """Measure six paired jobs. A changed observation invalidates the comparison."""
+    trials = []
+    baseline = {}
+    for first in [False, True] * 3:
+        report = run(blood, source, kit, engine, blood_first=first)
+        timing = report.pop("timing_ms")
+        report.pop("seconds")
+        if not trials:
+            baseline = report
+        require(report == baseline, "observations or checker results changed between trials")
+        for name in ("python", "blood"):
+            timing[name + "_job"] = round(timing["shared"] + timing[name], 3)
+        timing["combined_job"] = round(timing["python_job"] + timing["blood"], 3)
+        trials.append({"first": "blood" if first else "python", **timing})
+    medians = {k: round(median(t[k] for t in trials), 4) for k in trials[0] if k != "first"}
+    return {**baseline, "trials_ms": trials, "median_ms": medians}
 
 
 def main():
@@ -258,9 +365,11 @@ def main():
     parser.add_argument("--source", type=Path, required=True, help="v0.0.23 checkout containing pkg/verify")
     parser.add_argument("--kit", type=Path, required=True, help="trusted x86-64 Linux Rattle preview kit")
     parser.add_argument("--engine", choices=["vm", "native"], default="vm")
+    parser.add_argument("--compare", action="store_true", help="repeat six times, alternating checker order")
     args = parser.parse_args()
     try:
-        print(json.dumps(run(args.blood, args.source, args.kit, args.engine), indent=2))
+        job = compare if args.compare else run
+        print(json.dumps(job(args.blood, args.source, args.kit, args.engine), indent=2))
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))
 
