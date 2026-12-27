@@ -39,10 +39,14 @@ def clean_count(output):
     return None
 
 
+def file_id(file):
+    return hashlib.sha256(file.mode.to_bytes(2, "big") + file.text.encode("utf-8")).digest()
+
+
 def snapshot_id(files):
     digest = hashlib.sha256()
-    for name, data in sorted(files.items()):
-        digest.update(os.fsencode(name) + b"\0" + hashlib.sha256(data).digest())
+    for name, file in sorted(files.items()):
+        digest.update(os.fsencode(name) + b"\0" + file_id(file))
     return digest.hexdigest()
 
 
@@ -62,11 +66,10 @@ def sources(workspace):
                 file = workspace.load(relative)
                 if file is None:
                     raise Refused("Project changed during test preparation.")
-                data = file.text.encode("utf-8")
-                size += len(data)
+                size += len(file.text.encode("utf-8"))
                 if size > 4 * 1024 * 1024 or len(files) >= 512:
                     raise Refused("Test snapshot limit is 512 files and 4 MiB.")
-                files[relative] = data
+                files[relative] = file
     if not files:
         raise Refused("No Python sources found.")
     return files
@@ -128,10 +131,10 @@ def run_tests(workspace):
     if sources(workspace) != files:
         raise Refused("Snapshot changed. Request fresh test approval.")
     with tempfile.TemporaryDirectory() as tmp:
-        for name, data in files.items():
+        for name, file in files.items():
             target = Path(tmp) / name
             target.parent.mkdir(exist_ok=True, parents=True)
-            target.write_bytes(data)
+            target.write_bytes(file.text.encode("utf-8"))
         code, output = sandbox(tmp)
     workspace.tell(f"Test process exited {code}.\n{output}")
     receipt = TestReceipt(digest, code, clean_count(output))

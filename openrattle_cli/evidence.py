@@ -1,7 +1,5 @@
 """Request-local evidence for review of Python edits. Never grants approval."""
-import hashlib
-
-from .runner import TestReceipt, snapshot_id, sources
+from .runner import TestReceipt, file_id, snapshot_id, sources
 from .workspace import Refused
 
 
@@ -24,8 +22,8 @@ class ChangeEvidence:
         if change.path in self.reviewed:
             before = self.reviewed[change.path][0]
         else:
-            before = hashlib.sha256(change.before.text.encode()).digest() if change.before else None
-        self.reviewed[change.path] = (before, hashlib.sha256(change.after.text.encode()).digest())
+            before = file_id(change.before) if change.before else None
+        self.reviewed[change.path] = (before, file_id(change.after))
 
     def testing(self):
         # A declined, refused or interrupted retry cannot revive an older pass.
@@ -46,7 +44,7 @@ class ChangeEvidence:
         if snapshot_id(files) != self.receipt.snapshot:
             return "Python snapshot changed since testing"
         for path, (_, after) in self.reviewed.items():
-            if path not in files or hashlib.sha256(files[path]).digest() != after:
+            if path not in files or file_id(files[path]) != after:
                 return "tested snapshot differs from reviewed edits"
         return ""
 
