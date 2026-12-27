@@ -105,7 +105,7 @@ A formally specified dispatcher is not a sandbox. Rattle does not automatically 
 
 ## Phase 4 — Coding workspace
 
-**Status: in progress.** One-file exact replacements and creation in existing directories are available. Undo is session-local and limited to the last 32 edits. The journal supports manual reconciliation after interruption. Cross-file transactions and durable rollback are open.
+**Status: in progress.** One-file exact replacements and creation in existing directories are available. Undo is session-local and limited to the last 32 edits. A private Python checkpoint supports multi-file review, sequential promotion, manual reconciliation and reviewed rollback while the evidence is retained. Atomic cross-file transactions remain open.
 
 Build coding-agent features on top of the policy and execution boundary:
 
@@ -113,7 +113,8 @@ Build coding-agent features on top of the policy and execution boundary:
 - [x] File listing, bounded file reads and literal text search.
 - [x] Structured single-file replacement with exact matching and reviewed application.
 - [x] Diff preview before approval.
-- [x] [Report Python change readiness separately from a model answer](docs/WORKSPACE.md#python-change-checks). Require current local evidence and invalidate it on a later edit or unsuccessful retry. Retained complete Python change decisions can be replayed offline. Independent acceptance remains open.
+- [x] [Report Python change readiness separately from a model answer](docs/WORKSPACE.md#python-change-checks). Require current local evidence and invalidate it on a later edit or unsuccessful retry. Retained complete Python change decisions can be replayed offline.
+- [x] [Review a staged Python diff against separate function checks](docs/WORKSPACE.md#stage-and-review-python-changes). Require fresh human approval for promotion and rollback. Acceptance covers only the reviewed examples.
 - [ ] Atomic writes, backup or rollback behavior, and conflict detection.
 - [ ] Explicit test/build command execution.
 - [ ] Git diff and status summaries.

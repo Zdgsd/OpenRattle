@@ -14,7 +14,7 @@ Use a **separate, disposable project** with no sensitive data. The terminal need
 
 ### Full-screen terminal
 
-On an interactive terminal with `curses` and cursor positioning, OpenRattle opens the full-screen interface automatically. `--tui` requires this mode; `--plain` keeps the line prompt and normal scrollback. Pipes, `--check`, `--demo`, `--ask` and `--python-change` use plain output. Use a UTF-8 terminal at least 48 columns wide and 12 rows high. `NO_COLOR` disables the color accents.
+On an interactive terminal with `curses` and cursor positioning, OpenRattle opens the full-screen interface automatically. `--tui` requires this mode; `--plain` keeps the line prompt and normal scrollback. Pipes, `--check`, `--demo` and one-shot requests use plain output. Use a UTF-8 terminal at least 48 columns wide and 12 rows high. `NO_COLOR` disables the color accents.
 
 | Key | Action |
 |---|---|
@@ -85,6 +85,33 @@ Read the `Python change` line after the model's reply. `answered` only describes
 
 The local receipt contains the snapshot SHA-256, exit code and count when recognized. The snapshot covers sorted relative paths, file modes and contents for the visible `.py` files. The sandbox gets copies of their contents with ordinary temporary-file permissions. Extra output, warnings, skips or an unfamiliar report layout can leave the count unconfirmed. In Python change mode the snapshot must also match across the sequence of reviewed edits and the final test. If another writer changes a dependency, start a fresh request. Project tests can misrepresent success. No `Accepted` decision is issued.
 
+### Stage and review Python changes
+
+Use a fresh build and a separate disposable project. Staging clears chat and the read cache. It leaves the ordinary undo stack alone.
+
+1. Run `/stage-python Fix the upper bound in bounds.py` or `./openrattle --workspace /path/to/sample --stage-python "Fix the upper bound in bounds.py"`. Review each private edit and test. The one-shot default is 24 attempts; exit 0 means `CandidateReady`. Project files stay unchanged.
+2. Inspect `/candidate` for the combined diff. You can reopen the project after a restart. The checkpoint needs its original project snapshot, staging receipt and test recipe for review. An interrupted stage can leave an inspectable diff without a valid test result.
+3. Prepare independent checks in a user-owned, single-link **0600 JSON file outside the project**. Use the exact task string and list all and only the paths with net changes. For example, if `bounds.py` defines `clamp(x, low, high)`:
+
+   ```json
+   {
+     "schema": "openrattle/python-checks-v1",
+     "task": "Fix the upper bound in bounds.py",
+     "paths": ["bounds.py"],
+     "cases": [
+       {"module":"bounds","function":"clamp","args":[8,0,5],"expected":5},
+       {"module":"bounds","function":"clamp","args":[-2,0,5],"expected":0}
+     ]
+   }
+   ```
+
+4. Run `/review-python /absolute/path/to/checks.json`. The first approval runs 1–64 calls to public functions in visible top-level modules on an isolated copy. Use positional arguments, integers, strings, booleans, null and lists. The child sees the inputs. Expected values stay on the host, which compares the entire output to the expected Python representation. The model receives no grading results. A mismatch or nonzero exit gives `VerificationFailed`. A new review reruns the checks.
+5. On a match, inspect the whole diff and decide whether to apply it. **Only a separate approval and a matching final snapshot give `Accepted`.** This decision covers the supplied examples. Project code could imitate the output, and the check cannot establish general correctness. The review refuses common Python test paths, including `test*.py`, `*_test.py`, `conftest.py` and `test/` or `tests/` directories. Use `/status` to recheck the project and plan in this session. `/journal` replays retained grading and promotion decisions as historical observations.
+
+Writes proceed one file at a time in path order. After interruption, use `/recover` to inspect the observed prefix. It never finishes the write for you. `/rollback-candidate` offers a fresh review of the reverse diff for a retained promotion or partial write. It refuses conflicting versions. Keep backups and avoid concurrent writers.
+
+**Private storage:** `candidate.json` holds original and proposed file contents and modes, up to 512 paths and 512 KiB total including JSON overhead. Keep it private. Only one checkpoint fits per project. `/discard-candidate` requires confirmation and removes this rollback source without touching the project. Journal eviction can also remove the evidence required for review or rollback. After promotion or rollback, start a fresh stage before promoting again.
+
 ### Execution journal and recovery
 
 `/journal` shows the latest recorded request, shortened local operation IDs, phases, edited paths and test observations. The label is **historical**. On opening a project and on `/check`, OpenRattle reconstructs the decision for each retained, complete, answered Python change and checks it with the native gate. Replay uses recorded facts without reading project files, running tests or contacting a provider. A truncated history is marked incomplete. Use `/status` in the original session to check current evidence.
@@ -111,6 +138,9 @@ The Python workspace checks names relative to the project root. It cannot recogn
 |---|---|
 | `/changes` · `/undo` | Show the last 32 applied session edits or review reversing the latest. Undo refuses to overwrite new edits. This is an in-memory stack, separate from Git. |
 | `/python-change TASK` | Request reviewed `.py` edits followed by a test run. See [Python change checks](#python-change-checks). |
+| `/stage-python TASK` · `/candidate` | Stage privately or show the saved diff and its eligibility. [Staging guide](#stage-and-review-python-changes). |
+| `/review-python /absolute/path` | Run developer-supplied checks and separately review the whole diff for promotion. |
+| `/rollback-candidate` · `/discard-candidate` | Review restoring promoted files or removing the private checkpoint. |
 | `/journal` · `/recover` | Inspect the latest request or acknowledge an unknown outcome in the original project. [Recovery procedure](#execution-journal-and-recovery). |
 | `/check` | Recheck the project library offline. Also available as `./openrattle --check --workspace /path/to/sample`. |
 | `/tools` | List the five workspace tools. Report missing Bubblewrap or util-linux before a test request. Presence alone cannot establish that user namespaces work. |

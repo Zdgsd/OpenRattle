@@ -49,6 +49,8 @@ Interactive turns have **no total tool count cap by default**. Use `--budget 24`
 
 **From a fresh build of this branch:** `/python-change TASK` or `--python-change "TASK"` requires a reviewed Python edit and current local test results for `CandidateReady`. [How to read the decision](docs/WORKSPACE.md#python-change-checks). Project tests are untrusted and approval stays with the developer. Rebuild `//:gate` alongside the CLI. The older pinned installer below predates this command.
 
+To keep edits off the project until review, use **`/stage-python TASK`**. Inspect `/candidate` even after a restart, then run `/review-python /absolute/path/to/checks.json` with your own checks. A separate approval applies the combined diff. [Example, limits and rollback](docs/WORKSPACE.md#stage-and-review-python-changes).
+
 - `/tools` lists the workspace tools. `/status` reports output tokens per second of provider time when usage is available.
 - On this branch, `/journal` shows the latest request and its recorded decisions. After an interrupted operation, [inspect the files and use `/recover`](docs/WORKSPACE.md#execution-journal-and-recovery) before continuing.
 - `/memory` lists project notes. `/forget 2` removes one after confirmation and clears the chat.

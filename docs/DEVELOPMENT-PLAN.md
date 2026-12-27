@@ -97,7 +97,7 @@ Build on the existing [workspace agent](WORKSPACE.md), [`Loop::attempt`](../src/
 
 ### M2 — Require current evidence before accepting a change
 
-**In progress:** [`/python-change` and `--python-change`](WORKSPACE.md#python-change-checks) require a net reviewed Python edit and a fresh, successful local check to report `CandidateReady`. The [execution journal](WORKSPACE.md#execution-journal-and-recovery) records reviewed operations and blocks on unknown outcomes. [19 workspace histories and 100 execution cases](RESEARCH.md#execution-journal) cover the bounded protocol. [Twelve paired local trials](../benchmark/conformance/JOURNAL.md) measured 37.70 ms median added time. Project-controlled tests cannot grant `Accepted`. Isolated edit staging, independent grading and promotion remain open.
+**Completed for the staged Python examples:** [`/python-change`](WORKSPACE.md#python-change-checks) reports local readiness. [Private staging and review](WORKSPACE.md#stage-and-review-python-changes) add a separate function grader, approval of the combined diff and rollback. The [execution journal](WORKSPACE.md#execution-journal-and-recovery) blocks on unknown outcomes. [19 workspace histories and 100 execution cases](RESEARCH.md#execution-journal) cover the earlier protocol. [Twelve paired local trials](../benchmark/conformance/JOURNAL.md) measured 37.70 ms median added time for that revision. General project recipes, hostile concurrent writers and atomic multi-file writes remain open.
 
 - Record the user request, constraints and checkable obligations. Ask for clarification when an assumption changes scope or authority. An ordinary question can end as `Answered`. A coding request can produce `CandidateReady`, `VerificationFailed`, `VerificationIncomplete`, `Blocked` or `Accepted`.
 - Separate registration from authorization. Bind each permit to the exact operation, arguments, workspace, candidate, scope and expiry. Give each execution attempt its own identity. A reused provider ID cannot establish that two operations are equivalent.
@@ -105,7 +105,7 @@ Build on the existing [workspace agent](WORKSPACE.md), [`Loop::attempt`](../src/
 - Stage edits in isolated candidates with recoverable multi-file checkpoints. Bind tests, approvals and reviews to the exact candidate and verification inputs. Invalidate affected evidence after a change; rerun all required checks when dependencies are uncertain. Preserve the last supported candidate.
 - Exercise evidence freshness and completion in Blood. A reported success, zero discovered tests, failed check, stale approval or unresolved operation cannot satisfy a required check. Promote only a reviewed candidate meeting the declared policy.
 
-- [ ] **M2 acceptance:** Demonstrate a passing change, an unsupported completion claim, a failed test, a post-test edit and an interrupted operation. Only the eligible candidate advances. A reviewer can reproduce each decision from its receipt or see exactly which evidence is missing.
+- [x] **M2 acceptance:** [Twelve staged histories](RESEARCH.md#staged-python-review) cover a passing change, an unsupported completion claim, a failed test, a post-test edit and an interrupted operation. Only two eligible candidates advanced. [Receipt replay and missing evidence](WORKSPACE.md#execution-journal-and-recovery) · [controls](../tests/test_candidate.py). Scope: fixed Python examples, one local writer, retained evidence.
 
 ### M3 — Repair failures while preserving progress
 

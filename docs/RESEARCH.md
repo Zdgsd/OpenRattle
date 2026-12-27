@@ -229,3 +229,24 @@ The proof-enabled `//:agent` target and both unproved binaries built. Repeating 
 The [broader checks](#qwen4-35b-workspace-calibration) passed with 92 workspace tests (93% statement coverage; journal 96%) and, including the timing controls at `d156b1d`, 72 benchmark tests (82%). Ruff and Pyright passed. AnTT admitted 17 core declarations and 244 in the separate replay run, no rejections or holes; both negative controls exited 1. Native runtime replay passed 234 examples. The M0 `08f7b5f` checkout reproduced all 18 original grades using its own gate. No new AnTT model of execution was added.
 
 The local package passed its staged demo and 450/450 extracted file checksums. Injecting an interruption after creating a fixture file left `--check` at exit 1. The extracted CLI's `/journal` and `/recover` in a pseudo-terminal showed the observation and required confirmation. `--check` then exited 0 with the same inode and file contents. This check cannot establish exactly-once execution across crashes or independent acceptance of a change.
+
+### Staged Python review
+
+At `30ca1bc`, the [staged workspace](WORKSPACE.md#stage-and-review-python-changes) separates a local test receipt from a private function check and a developer decision. The [12 scripted histories](../benchmark/test_evidence.py) start in disposable directories and reopen the project before review. Both [Blood](../benchmark/conformance/evidence.blood) engines matched the following observations, all 16 native `promote` inputs, the earlier 19 histories and all 100 `advance` inputs. `blood check` and `blood lint` passed in each run.
+
+| Staging or review observation | Result |
+|---|---|
+| Claim alone, missing test, failing test, zero tests, edit after a pass, external change | No eligible checkpoint at review. |
+| Wrong independent value, declined checks, declined promotion | No project write. A failed grade records `VerificationFailed`. |
+| Interrupted write after approval | Unresolved on restart. Acknowledgement and a separately reviewed rollback restored the fixture; no acceptance. |
+| Current passing change after restart; second file edited and both files rechecked | 2/12 accepted. Final files matched the reviewed diff. |
+
+At `afa71af`, the comparison failed with Blood's `unbound_name: promote`. `82fca1f` added the independent model. At `0b7d20d`, a failed grade replayed only the staging decision (`1 != 2`) and Tab left `/rev` incomplete. Both controls passed at `30ca1bc`. Reproduce with the [Python evidence build and Blood commands](#python-change-evidence), including a trusted `OPENRATTLE_TEST_BWRAP`, and:
+
+```sh
+python3 -B -m unittest discover -s tests -k failed_review_replays -k complete_staged_review -v
+python3 -B -m unittest discover -s tests -k CandidateTests -k Journal -k TerminalTests
+sha256sum bazel-bin/gate
+```
+
+All three targets built; native tests reported `17 passed, 0 failed`. The two focused controls and all 60 selected workspace tests passed. Gate SHA-256: `a71320183e678d953a370f3bcf974af75509bf93736e07cda17da630a8d13459`. The proof-enabled library includes the four-bit [promotion contract](TOOL-LOOP-TRANSITIONS.md#workspace-entry-point). The Blood comparison covers final decisions on labeled events. Neither checks the filesystem, durability, adequacy of the supplied examples or honesty of project output. No new AnTT model covers these operations.
