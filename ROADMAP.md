@@ -78,7 +78,8 @@ Work:
 - [ ] Model the full state, including authorization, failure and missing-result transitions.
 - [x] Connect [dispatch and charged attempts](docs/TOOL-LOOP-TRANSITIONS.md#admission-and-dispatch) to the model. Check the first matching program, payload, refusal precedence, ordered append and cut with unchanged state.
 - [x] Prove [unique nonempty pending IDs, fixed registry and cap, and spend within cap](docs/TOOL-LOOP-TRANSITIONS.md#history-preservation) for finite chains of the specified `new`, `turn`, `attempt`, `complete` and `close_batch` normal returns.
-- [ ] Connect the gate driver to [batch closure](docs/TOOL-LOOP-TRANSITIONS.md#batch-closure) and handle late results after ID reuse across clients. The library checks ordered completion given its generated loop exit; the gate boundaries and local parallel read collector have runtime controls.
+- [x] Derive the [next verdict label](docs/TOOL-LOOP-TRANSITIONS.md#batch-reply) from a batch prefix and a matching normally returning library attempt, including refusal precedence and repeated cuts.
+- [ ] Connect the gate driver to [batch closure](docs/TOOL-LOOP-TRANSITIONS.md#batch-closure) and handle late results after ID reuse across clients. The [instrumented gate](benchmark/test_batch_close.py) compares commands with library calls, including failed parses and omitted cuts. The local parallel read collector has separate runtime controls.
 - [ ] Add negative controls for every invariant and close remaining obligations without unexpected holes or axioms.
 - [x] Keep the package and REPL status unproved until the actual compiler verdict and implementation-to-contract relationship justify a stronger claim.
 

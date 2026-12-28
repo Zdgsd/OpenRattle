@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: Apache-2.0
+// Appended only to the disposable tool_loop.rt. Synthetic gate fields only.
+impl Loop {
+    pub fn observe(&self, event: &str) {
+        eprint!("{} {} {}", event, self.budget, self.spent);
+        for tool in self.tools.iter() {
+            eprint!(" {}:{}{}:{}", tool.name.len(), tool.name, tool.program.len(), tool.program);
+        }
+        eprint!(" |");
+        for entry in self.pending.iter() {
+            eprint!(" {}:{}", entry.id.len(), entry.id);
+        }
+        eprintln!();
+    }
+
+    fn entering(&self, id: &str, name: &str, arguments: &str) {
+        eprint!("attempt {}:{} {}:{} {}:{} ", id.len(), id, name.len(), name, arguments.len(), arguments);
+        self.observe("before");
+    }
+
+    fn returned(&self, result: &Option<Verdict>) {
+        let label = match result {
+            Some(Verdict::Run { .. }) => "run",
+            Some(Verdict::Duplicate { .. }) => "duplicate",
+            Some(Verdict::EmptyId) => "empty_id",
+            Some(Verdict::Unknown { .. }) => "unknown",
+            None => "cut",
+        };
+        eprint!("return ");
+        self.observe(label);
+    }
+}

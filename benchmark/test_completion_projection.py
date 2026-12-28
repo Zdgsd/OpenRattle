@@ -36,7 +36,7 @@ class CompletionProjection(unittest.TestCase):
         self.assertLessEqual({"pending_ids", "same_id", "ValidIds", "append_valid", "History", "Batch",
                               "fresh_batch", "proposed", "runs_after", "batch_state", "close_exit", "batch_exit",
                               "batch_drained", "batch_closed", "created", "turned", "attempted", "completed",
-                              "registered_name"}, public)
+                              "registered_name", "Reply", "next_reply", "reply_of", "batch_reply"}, public)
 
         def theorem(name):
             self.assertIn(name, public)
@@ -124,6 +124,27 @@ class CompletionProjection(unittest.TestCase):
         statement("batch_state", 7, '.Batch" 𝓁) this_target) tools) "cap") s) n) ids)',
                   '(. s spent)) (((def "Prim.Native.Nat.min") n) "cap")', '.pending_ids.@abbrev") (. s pending))) ids)')
         body("batch_state", '.attempted"', '.charged_turn"', '.turn_projects"')
+
+        # The proposal count includes previous cuts. The model predicts all five replies.
+        def rule(name, labels, *parts):
+            line = entry(proofs, f'"Rattle-agent-crate-proofs.{name}" =')
+            require(line, *parts)
+            constructors = re.findall(r'\.Reply"\."Rattle-agent-crate-proofs\.([a-z_]+)"', line)
+            self.assertEqual(constructors, labels, name)
+
+        # Keep both sides of the equality fixed: merging two labels on both sides can still compile.
+        rule("reply_of", ["cut", "run", "unknown", "empty_id", "duplicate"],
+             'elim "std.Option.Option"', 'elim "Rattle-agent-types.tool_loop-Verdict"')
+        rule("next_reply", ["cut"], '"native.Bool.leb") "cap") n)', '.charged_reply") this_target) tools) ids) id) name)')
+        rule("charged_reply", ["empty_id", "duplicate", "run", "unknown"],
+             'tool-loop.same") id) (con "std.List.Defs.List"."std.List.Defs.[]")', 'tool-loop.contains") id) ids)',
+             'tool-loop.dispatched") ((def "Rattle-agent-crate-proofs.tool_names.@abbrev") tools)) name)')
+        statement("batch_reply", 14, '.Batch" 𝓁) this_target) tools) "cap") (. s old)) n) ids)',
+                  'Loop-attempt-ensures', 's) id) name) args) result)', '.reply_of") this_target) result)',
+                  '.next_reply") this_target) tools) "cap") n) ids) (. id now)) (. name now))')
+        body("batch_reply", '(. s old)) ids) prior)', 's) id) name) args) v) post)', 's) id) name) args) v) turn)',
+             dependencies={"batch_state", "history_valid", "charged_turn", "turn_reply", "pending_ids.@abbrev",
+                           "ValidIds", "next_reply", "charged_reply", "reply_of", "batch_reply.@call-1", "batch_reply.@call-2"})
 
         # The public postcondition gives endpoints. A constructed chain between them cannot identify the loop steps.
         require(entry(proofs, '  "Rattle-agent-crate-proofs.batch_drained" :'),

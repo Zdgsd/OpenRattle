@@ -12,6 +12,7 @@ proved = [
     "normal-return projections: dispatched, contains, completes and ordered remove_first; charged attempts imply the turn contract",
     "history_valid: unique nonempty pending IDs, original registry and cap, spend within cap for finite chains of new, attempt, permitted turn, complete and close_batch postconditions",
     "close_batch on normal return: empty pending list, preserved registry, cap and spend; batch_exit given a matching Batch and generated loop exit: ordered Run IDs and spend min(attempts, cap)",
+    "batch_reply: given a Batch ending at the next attempt's input and its generated normal-return contract, the proposal count, cap, admitted IDs, registry, ID and name determine the verdict label",
     "message text_of", "approval predicate over two booleans", "change readiness predicate over three booleans",
     "execution transition predicate over phase, action, identity match and start window", "read pause threshold and double-check preservation",
 ]

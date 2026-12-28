@@ -1024,6 +1024,19 @@ class AgentTests(Fixture):
                     self.workspace.confirm.assert_not_called()
                     self.assertEqual(self.path.read_text(), "Private fixture\n")
 
+    def test_gate_stops_cleanly_at_bad_input_with_a_pending_call(self):
+        prefix = b"batch 3\ncall 1 read\n"
+        for bad in (b"call 2", b"call 2 read extra", b"call 1x read", b"call 1000 read", b"call +1 read",
+                    b"batch", b"batch x", b"batch 1000", b"batch 1 extra", b"apply 1 2", b"group 2 1",
+                    b"reserve 0 3 1", b"call 2 \xff", b"", b"other"):
+            with self.subTest(bad=bad):
+                result = subprocess.run([GATE], input=prefix + bad + b"\ncall 2 edit\n", capture_output=True,
+                                        env={}, cwd="/", timeout=5)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (1, b"run\n", b""))
+        # Even if the prefix produced every expected verdict, a failed reset invalidates the whole reply.
+        with self.assertRaisesRegex(RuntimeError, "policy check failed"):
+            self.policy.run([("batch 3", None), ("call 1 read", "run"), ("batch x", None)])
+
 
 @unittest.skipUnless(GATE.is_file(), "build //:gate for Python change checks")
 class ChangeTests(Fixture):

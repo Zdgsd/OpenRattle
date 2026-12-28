@@ -7,7 +7,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ◌≤◌
 from RattleDescriptions.Calls use ThisCall
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, drop, false, refl, take, true, ℕ, ⊤, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌↔◌
+    Bool, List, None, Option, Some, [], cond, drop, false, leb, refl, take, true, ℕ, ⊤, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌↔◌
 from RattleOwnership.References use MutValue, RefValue
 from Rattle.agent.crate.contracts use
     tool_loop-impl-Loop-is_pending-Ghosts, tool_loop-impl-Loop-is_pending-ensures
@@ -602,3 +602,60 @@ batch_closed _ c s _ batch post =
     let (history, spent, pending) = batch_state batch in
     (batch_drained (record {}) c s tt history post, subst ValidIds pending (history_valid history).0,
      post.lower.drained, post.lower.spent_preserved ∙ spent)
+
+-- Labels of the five possible library returns, before any wire encoding.
+pub data Reply : Type 0 where
+  cut : Reply
+  empty_id : Reply
+  duplicate : Reply
+  unknown : Reply
+  run : Reply
+
+abbrev pub reply_of : Option Verdict → Reply
+reply_of None = cut
+reply_of (Some EmptyId) = empty_id
+reply_of (Some (Duplicate _)) = duplicate
+reply_of (Some (Unknown _ _)) = unknown
+reply_of (Some (Run _ _ _)) = run
+
+abbrev charged_reply : List Tool → List (List ℕ) → List ℕ → List ℕ → Reply
+charged_reply tools ids id name =
+    cond (same id []) empty_id (cond (contains id ids) duplicate (cond (dispatched (tool_names tools) name) run unknown))
+
+abbrev pub next_reply : List Tool → ℕ → ℕ → List (List ℕ) → List ℕ → List ℕ → Reply
+next_reply tools cap n ids id name = cond (leb cap n) cut (charged_reply tools ids id name)
+
+turn_reply {𝓁} : (c : ThisCall) (s : MutValue tool_loop-Loop-Value)
+    (id name args : RefValue (List ℕ)) (v : Verdict) →
+    tool_loop-impl-Loop-turn-ensures {𝓁} (record {}) c s id name args v →
+    charged_reply s.old.tools (pending_ids s.old.pending) id.now name.now ≡ reply_of (Some v)
+turn_reply _ _ id _ _ EmptyId post = grind only (same_bytes id.now [], post.lower.identity)
+turn_reply _ s id _ _ (Duplicate _) post =
+    let (_, nonempty, i, found) = post.lower.identity in
+    let present = contains_at (λ p. p.id) s.old.pending i (record { id = id.now; }) found in
+    grind only (same_bytes id.now [], nonempty, present)
+turn_reply _ s id name _ (Unknown _ _) post =
+    let fresh = missing id.now s.old.pending post.lower.identity.1 in
+    let absent = missing_tool name.now s.old.tools post.lower.selection.2 in
+    grind only (same_bytes id.now [], post.lower.identity.0, fresh, absent, registered_name (tool_names s.old.tools) name.now)
+turn_reply c s id name args (Run key program input) post =
+    let admitted = (turn_projects {𝓁} (record {}) c s id name args (Run key program input) post).0 in
+    grind only admitted
+
+-- n and ids belong to the preceding Batch, including all earlier cuts and refusals.
+pub batch_reply {𝓁} : {tools : List Tool} {cap n : ℕ} {ids : List (List ℕ)} →
+    (g : tool_loop-impl-Loop-attempt-Ghosts {𝓁}) (c : ThisCall) (s : MutValue tool_loop-Loop-Value)
+    (id name args : RefValue (List ℕ)) (result : Option Verdict) →
+    Batch {𝓁} tools cap s.old n ids → tool_loop-impl-Loop-attempt-ensures {𝓁} g c s id name args result →
+    next_reply tools cap n ids id.now name.now ≡ reply_of result
+batch_reply {tools} {cap} {n} {ids} _ _ s _ _ _ None prior post =
+    let (history, spent, _) = batch_state prior in
+    let budget = (history_valid history).2 in
+    let full : leb cap n ≡ true = grind only (spent, budget, post.lower.charged) in
+    rw full refl
+batch_reply {tools} {cap} {n} {ids} g c s id name args (Some v) prior post =
+    let (history, spent, pending) = batch_state prior in
+    let (_, registry, budget, _) = history_valid history in
+    let (room, turn) = charged_turn g c s id name args v post in
+    let available : leb cap n ≡ false = grind only (room, spent, budget) in
+    rw available (rw (registry, pending) at (turn_reply {𝓁} c s id name args v turn))

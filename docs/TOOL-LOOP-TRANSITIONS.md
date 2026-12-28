@@ -9,6 +9,7 @@ This table describes the controlled research path in [session.rt](../src/session
 | A3: matching completion | Remove the first matching pending ID and return true. | [Implementation contract](#completion-contract): a true return gives the match index, excludes every earlier match and specifies the ordered survivors. [Projection](#completion-correspondence) gives `completes` and `remove_first` using the model's `remove_first_split`. | `complete_matching_removes_first`, `complete_middle_preserves_siblings` |
 | A4 / R4: absent completion | Return false, leave the list unchanged. | [Implementation contract](#completion-contract): a false return excludes a match at every index and preserves the whole list. [Projection](#completion-correspondence) gives the corresponding model result and unchanged ID list. | `stale_result_refused`, `complete_middle_preserves_siblings` |
 | A5: workspace batch close | Drain reservations without spending, even at exhaustion. | [Batch closure](#batch-closure): normal-return state, ordered head completions under the generated loop invariant and exit evidence. Driver calls at reset and EOF have separate runtime controls. | `close_batch_drains_without_charging`, [instrumented gate](../benchmark/test_batch_close.py) |
+| A6: next workspace proposal | Decide in order: cut, empty ID, duplicate, then registered or unknown. | [Batch reply](#batch-reply) uses a prefix ending at the exact input of a normally returning `attempt`. [Gate tests](#workspace-entry-point) pair commands with calls in disposable builds. | [Proposal and state controls](../benchmark/test_batch_close.py#L152-L221) |
 | R1: unknown tool, valid ID | Return `Unknown`; nothing goes pending. | `selection` excludes every matching name, and preserves the requested ID and name in the verdict. | `turn_does_not_push_unknown` |
 | R2: empty ID | Return `EmptyId` before lookup. | `identity` requires the empty ID for this verdict and excludes it for every other verdict. | `empty_id_not_pending` |
 | R3: already pending nonempty ID | Return `Duplicate` before lookup. | `is_pending_projects` gives membership; `identity` and `pending` require a matching ID and unchanged list. Reuse after completion is allowed. | `duplicate_id_not_appended` |
@@ -102,6 +103,22 @@ There are two different conclusions about [`Loop::close_batch`](../src/tool_loop
 
 These are conditional results about generated obligations. The proof carries no runtime event log. It does not establish that the unproved gate calls the method at every boundary or exclude extra calls with no state change. The [artifact checks](../benchmark/test_completion_projection.py) inspect the compiled constructors, statements, invariant, call and exit dependencies in both builds. They detect specific regressions in the pinned printer's output. Changes to the compiler, generated names or proof structure require review. [Wave 6 controls](../plans/openrattle-2.0.md#wave-6--local-changes-on-7014f4e) include a fully constructed exit after two admissions and two cuts, and a reversed implementation that still compiled with a weaker invariant and an endpoint witness.
 
+### Batch reply
+
+[`batch_reply`](../proofs/Lib.antt#L606-L661) takes a `Batch` of `n` attempts ending at the **entire** input of the next `Loop::attempt` and that attempt's generated normal-return postcondition. It equates the label of the returned `Option<Verdict>` with `next_reply` on the original registry, cap, `n`, previously admitted IDs and the next ID and name bytes. The rule is the first matching row:
+
+| Condition | Label |
+|---|---|
+| `n ≥ cap` | `cut` |
+| Empty ID | `empty_id` |
+| ID already admitted | `duplicate` |
+| Name registered | `run` |
+| Otherwise | `unknown` |
+
+`batch_state` gives `spent = min(n, cap)` and the ordered pending IDs. `history_valid` recovers the original registry and cap. The `charged` clause excludes `None` with room; `charged_turn` excludes a verdict at exhaustion. For a charged call, `turn_reply` uses the identity and selection clauses and the model's byte, membership and registration tests. A pending ID with an unknown name therefore yields `duplicate` while there is room. A cut masks both refusals.
+
+The label omits the payload; [`run_fields`](../proofs/Lib.antt#L385-L394) covers the successful payload separately. The theorem starts at the library boundary. Two different exhausted prefixes can end in the same state and predict the same cut. The label alone cannot certify which commands the driver processed. [Wave 7](../plans/openrattle-2.0.md#wave-7--local-changes-on-e677825) records the constructed prefixes and negative controls.
+
 ### Terminal states and controls
 
 `Answered` means a response contained no calls. `BudgetExhausted` means the session stopped at its limit. Provider I/O errors set `Failure`; see `provider_failure_ends_turn_failure` and `conventional_arm_constructs`. A refused call can be followed by another model round. The prototype has no session cancellation transition.
@@ -116,7 +133,11 @@ The gate reserves admitted IDs until the entire batch has been decided. The work
 
 The [batch control](../tests/test_agent.py#L722-L751) compares decisions on raw IDs with the projected commands and native replies. It sends all four-call sequences over an empty ID, two distinct Unicode spellings, one registered tool and one unknown name at caps 1–4. The same native process handles all 5,184 batches. It also checks a full 64-call batch with 63 and 64 attempts available. The control observes verdicts across resets. It cannot tell whether the driver completed each old reservation before discarding the old state.
 
-The [instrumented native probe](../benchmark/test_batch_close.py) records entry to `close_batch` and `complete` on stderr in disposable unproved builds. It checks both command boundaries, including empty batches, the startup guard and a 64-ID batch. In the mixed case, reset consumes `2,1,3` and EOF consumes `1,2`. Skipping either close, reversing order or repeating a completion still produces the same stdout. An entry alone does not establish success; the probe separately checks the remaining length. Read errors and invalid input have no successful-close guarantee.
+The [gate parser](../src/gate.rt#L20-L60) accepts one to three ASCII digits for a number and exactly `0` or `1` for a bit. A zero call ID becomes empty; a positive ID keeps its original spelling. The gate validates a new cap before closing the preceding batch. [Malformed input](../tests/test_agent.py#L1027-L1038) or a read error stops the gate with exit 1. A prefix can already have printed verdicts. Python rejects the whole reply even when the prefix matches every expected verdict. No close is promised on failure.
+
+The [instrumented probe](../benchmark/test_batch_close.py) marks each successful line read and observes `attempt` inside the library. It compares the requested ID, tool, argument bytes, returned label and state with expectations from the input and fixture verdicts. [Snapshots](../benchmark/gate_trace.rt) include the cap, spend, ordered registry with programs and ordered pending IDs. They go to stderr only in disposable unproved builds using synthetic data. On 6,480 four-call batches at caps 0–4, all 25,920 proposals matched exactly one attempt apiece. Cap zero is a direct gate control; `Policy.batch` requires a positive budget.
+
+Printing `cut` directly at cap zero preserves stdout and spend but loses the attempt. Moving it to the next identical command even preserves the total count. The read markers detect both changes. At reset and EOF the probe also checks `close_batch` entry, `complete` IDs and the state after closing, including empty batches, the startup guard and a 64-ID batch. In the mixed case, reset consumes `2,1,3` and EOF consumes `1,2`. Skipping either close, reversing order or repeating a completion still produces the same stdout. These finite observations leave correspondence of the uninstrumented driver open.
 
 The Python session pauses an uncapped turn after four consecutive rounds with no completed tool. This additional stop is covered by `test_uncapped_turn_pauses_on_repeated_refusals_without_learning_a_read_stall`. It has no Rattle or AnTT obligation discharged and does not create a read-stall observation.
 
