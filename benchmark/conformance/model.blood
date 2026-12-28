@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: Apache-2.0
+// The specification has no access to probe outputs. Two nonempty IDs fit in
+// two decimal digits (12 and 21 distinguish the two possible pending orders).
+namespace openrattle.loop
+
+@derive(Copy, Eq, Hash)
+priv struct State { priv limit: u64, priv spent: u64, priv pending: u64 }
+
+@derive(Copy, Eq)
+priv enum Verdict { Reset, Cut, Empty, Duplicate, Unknown, Run, Done, Missing }
+
+@derive(Copy)
+priv struct ResultStep { priv after: State, priv verdict: Verdict }
+
+priv fn state(limit: u64, spent: u64, pending: u64) -> State {
+    State { limit, spent, pending }
+}
+
+priv fn result(after: State, verdict: Verdict) -> ResultStep {
+    ResultStep { after, verdict }
+}
+
+priv fn expected(s: State, action: u64) -> ResultStep {
+    let id = action % 3
+    let head = s.pending / 10
+    let tail = s.pending % 10
+    let present = id != 0 && (id == head || id == tail)
+    if action >= 9 {
+        if !present { return result(s, .Missing) }
+        let remaining = if tail == id { head } else { tail }
+        return result(state(s.limit, s.spent, remaining), .Done)
+    }
+    if s.spent >= s.limit { return result(s, .Cut) }
+    let charged = state(s.limit, s.spent + 1, s.pending)
+    if id == 0 { return result(charged, .Empty) }
+    if present { return result(charged, .Duplicate) }
+    if action >= 6 { return result(charged, .Unknown) }
+    result(state(s.limit, charged.spent, 10 * s.pending + id), .Run)
+}
+
+@derive(Copy)
+priv struct Rules { priv limit: u64 }
+
+impl verify.Named<u64> for Rules {
+    fn action_name(_m: Self, a: u64) -> str { "action-$a" }
+}
+
+impl verify.Model<State, u64> for Rules {
+    fn init(m: Self, mut out: Vec<State>) { out.push(state(m.limit, 0, 0)) }
+    fn actions(_m: Self, _s: State, mut out: Vec<u64>) {
+        for a in 0..12 { out.push(a) }
+    }
+    fn step(_m: Self, s: State, a: u64) -> Option<State> {
+        if a >= 12 { return .None }
+        .Some(expected(s, a).after)
+    }
+    fn check(m: Self, s: State, mut broken: Vec<verify.FailureId>) {
+        let p = s.pending
+        if s.limit != m.limit || s.spent > m.limit || !(p == 0 || p == 1 || p == 2 || p == 12 || p == 21)
+            || (p > 0 && s.spent == 0) || (p > 9 && s.spent < 2) {
+            broken.push(verify.FailureId.invariant("state", .Custom("invalid ledger")))
+        }
+    }
+}
+
+// Pure replay of a measured table. No call to expected() in the SUT.
+priv struct Row { priv before: State, priv replies: Vec<ResultStep> }
+priv struct Replay {
+    priv initial: State,
+    priv current: State,
+    priv rows: Vec<Row>,
+    priv last: Verdict = .Reset,
+}
+
+priv fn row(before: State, move replies: Vec<ResultStep>) -> Row { Row { before, replies } }
+priv fn recorded(initial: State, move rows: Vec<Row>) -> Replay { Replay { initial, current: initial, rows } }
+
+impl verify.Sut<State, u64> for Replay {
+    fn reset(mut sut: Self) {
+        sut.current = sut.initial
+        sut.last = .Reset
+    }
+    fn apply(mut sut: Self, a: u64) fails { verify.Refused } {
+        for r in sut.rows {
+            if r.before == sut.current && a < r.replies.len() {
+                let observed = r.replies[a]
+                sut.current = observed.after
+                sut.last = observed.verdict
+                return
+            }
+        }
+        fail verify.Refused {}
+    }
+    fn observe(sut: Self) -> State { sut.current }
+}
+
+impl verify.Snapshot<State> for Replay {
+    fn save(sut: Self) -> State { sut.current }
+    fn restore(mut sut: Self, move snap: State) {
+        sut.current = snap
+        sut.last = .Reset
+    }
+}
+
+priv fn compare(limit: u64, count: u64, mut sut: Replay, control: bool) -> verify.Proof<u64> needs { std.test.Asserts } {
+    let sp = verify.spec<Rules, State, u64>(Rules { limit })
+    let found = sp.try_explore(.{ name: "tool-loop" })
+    found.verdict.assert_proved()
+    if found.verdict is verify.Proof.Proved { stats: verify.ProofStats.Graph { states, edges, depth, folded, .. } } {
+        // Blood counts the final outgoing edge even when it returns to a seen state.
+        assert states == count && edges == count * 12 && depth.to_u64() == limit + 1 && folded == 0
+    } else {
+        assert false
+    }
+    if control { sp.conform(found.space, mut sut, .{ name: "ledger" }) }
+    sp.try_refine_out(found.space, mut sut, .{ name: "output" }, |s: State| -> State { s },
+        |s: State, a: u64, replay: Replay| -> bool { replay.last == expected(s, a).verdict })
+}

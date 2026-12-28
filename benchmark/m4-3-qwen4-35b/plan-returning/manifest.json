@@ -1,0 +1,136 @@
+{
+  "schema": "openrattle/planned-v1",
+  "snapshot": {
+    "stratum": "plan-returning",
+    "modules": {
+      "isleap": "69bce110ecb19bf03d90fceddeb4f6704091c6f615ed6e8870fce5116ea2130e",
+      "basename": "b7fe3db38f32ea2cf16945b6e7d0c09265e0f73306387cc3d53c3f53aea92959",
+      "capwords": "bc57c407a8397ee2bea8683d0ce0a563a060c74c785ff36fc6555d66a9c7a566"
+    }
+  },
+  "inputs": {
+    "openrattle_cli/__init__.py": "393b7ac1ad8349951d16b83e67e3f2883555a5a24d5f4e42624a38b8cbc25c67",
+    "openrattle_cli/candidate.py": "4463c0243148c6e5be0c2883a6e8caafcb24cc729be17f033eff3c5d5a42db92",
+    "openrattle_cli/demo.py": "cd0aa9e8eec4bc8f4507c808a17c4a77b313e4e495091cab827f62b539875191",
+    "openrattle_cli/evidence.py": "50d12cd2ceb1c8fc15fa2d245059943c8782ab00f3e0950e01b4460f0e7d72b8",
+    "openrattle_cli/journal.py": "149d58f2e8fb7fc1c1fbf4f226ea6c72b382f7151452dde7b632e3ca819be3e0",
+    "openrattle_cli/planning.py": "4fb139528677c98945c8e594345834591dab41cf19271215093a93c5367cdbf0",
+    "openrattle_cli/policy.py": "c021b2ee50a36077abcb7861a5b8d2cf99732fe43508fae75c194977a40725fa",
+    "openrattle_cli/provider.py": "28e66db323085bddf1b75216a5a086c2f46b8cc5cd9484d8d89f165f05ba9d07",
+    "openrattle_cli/repair.py": "50d9d84896c1458cb8e3f6f9bb0824df24a5733126d70588929dc0073edf836b",
+    "openrattle_cli/review.py": "c646701ca695b6c1f3cae24235320dc467fbee282b1b13f189a0686f4cf36fb1",
+    "openrattle_cli/runner.py": "2207f3d4c60e2ab82ab63e2c824135c6a5d733e14b236ae0a0e12a276f664b79",
+    "openrattle_cli/session.py": "ad6d8c4820729bbfc7d7c8fbb29327c6cacfdf30015ca874f45f25c9703aa115",
+    "openrattle_cli/skills.py": "4671dc237246c2677da72ad5cf895153a6d85a7c6f3d763def3adeb84f94b1db",
+    "openrattle_cli/state.py": "ac65f7161c27777e8e238489f76084e3485d70e08eec0acfb7a379d2bc38eb24",
+    "openrattle_cli/terminal.py": "b1312e974308d77c379e816c73daec4fb686c34a9244536fbfeaac430c16664f",
+    "openrattle_cli/tui.py": "e96299135722358ab0cd1af04fb4dda9401b40f081eff4e9ba6494faef528e7b",
+    "openrattle_cli/workspace.py": "ddc22ad0ff609cd939e1d890600f5dcb465a2184b57d7e004abd22badc1cb210",
+    "benchmark/workspace_eval.py": "33e028649d6cff2bb573df9f66f7aa46f6f0428b96a728ced85e39af15f9b50b",
+    "benchmark/workspace_tasks.py": "f04c8f4c85599bac47a90678bf53881c9956af5edabbc52cdd5cf46f5baaef47",
+    "benchmark/run.py": "c2bc1746615729b1f34f1d235c1105e71c9d81effa80aaf88ab0e7662eeae78b",
+    "benchmark/skill_tokens.py": "e572b04bf981d96036f57cb142b4b1a1bb4a1eff6b219b810e1f53ade34141c4",
+    "benchmark/replay.py": "62ca37841c54218137824d37e93fee9a8792a96f83cf4f284a88b502e2bc329d",
+    "benchmark/replay_checks.py": "05d2340390fca4b46bdda789f25a0f5f7e9a616ae05d8e07b40a730c41107630",
+    "gate": "cc865a0034ff260292d82d216d73bbd76b2c5c095ba08d05a93d04cd58c69808",
+    "bubblewrap": "bf6cf3d4456665f5d80c14eb79a76e0ce87b39a0883e614a161658b4ec33492c",
+    "probe_python": "badbe6a9bedb0a7c3ac0effa50119a7b55c20437fb921c67f871052f5d6467b9",
+    "prlimit": "a63d6a3b741b085776716c55a23f763280b509095faf43e5d435af7191b5e3e7",
+    "benchmark/retrieval_tasks.py": "a77a71708ded1dcd4baff6be87ab87075715d95eb9b5fda34b30ea465c45b8cb",
+    "benchmark/retrieval_eval.py": "f510761df08935a3de89e2470e84365177ee9dcf100cf2efc01fd7be25dc430f",
+    "benchmark/RETRIEVAL.md": "30ff88771883633e3f21d8dd91daddad5f5612e8cd4e7bcb7faad5fdc154b078",
+    "benchmark/qwen4-35b.json": "17587f7f3e70b9917efc4d25bbc281d6f595c3a8a7f03c02ce94b0cf67400a63",
+    "benchmark/context_tasks.py": "0afbbd75b4aaaf37f0241f1562777b063458acdc747a44a1cbd602ccec1320ef",
+    "benchmark/CONTEXT.md": "f6b8f0d9de7e8efee47fd30942f0cdf4c49de7771fa590ec9a40a657a7361683",
+    "benchmark/planned_tasks.py": "0634cf7cee4cfe070758411bd16e7982308a4f263d11be454a4bd08fad3a5b3f",
+    "benchmark/PLANNED.md": "d8af54209bc449fb6cd74cbe973a7a39463d9a92b7a6a2c429f2262a849768e8"
+  },
+  "order": [
+    [
+      "isleap",
+      1,
+      "stock"
+    ],
+    [
+      "isleap",
+      1,
+      "compact"
+    ],
+    [
+      "isleap",
+      2,
+      "compact"
+    ],
+    [
+      "isleap",
+      2,
+      "stock"
+    ],
+    [
+      "basename",
+      1,
+      "stock"
+    ],
+    [
+      "basename",
+      1,
+      "compact"
+    ],
+    [
+      "basename",
+      2,
+      "compact"
+    ],
+    [
+      "basename",
+      2,
+      "stock"
+    ],
+    [
+      "capwords",
+      1,
+      "stock"
+    ],
+    [
+      "capwords",
+      1,
+      "compact"
+    ],
+    [
+      "capwords",
+      2,
+      "compact"
+    ],
+    [
+      "capwords",
+      2,
+      "stock"
+    ]
+  ],
+  "seed": 20261227,
+  "budget": 12,
+  "seconds": 120,
+  "decode": {
+    "temperature": 0.2,
+    "top_p": 0.95,
+    "top_k": 20,
+    "min_p": 0.05,
+    "max_tokens": 2048,
+    "cache_prompt": false,
+    "chat_template_kwargs": {
+      "enable_thinking": false
+    }
+  },
+  "revision": "21f8ec3ce6ec326f8768e85d7ec32a08e9811db1",
+  "model": {
+    "model": "qwen4-35b",
+    "revision": "81a0b3d826fcfb27cdc3a04ee91df94218a451d7",
+    "sha256": "15de1f950864ffa55ab2dcfe1da06addb69cff87e83538afed2165024d329e05",
+    "draft_sha256": "44d2cfd56bbfc06edadb1252c1cac610a91fd341d169e42ee2e3b831b3d599c3",
+    "server_alias": "qwythos-35b",
+    "build": "b13597-cbaade73f",
+    "context": 131072,
+    "settings_sha256": "b7448744251bfe48e8801a22ffa8de9c54a533db48025d5724fc0ee0d9bb741c",
+    "template_sha256": "32f281fe8dda4d01939d4e09d77804c507b5217f341525ec1b1e495638e9c64b"
+  }
+}

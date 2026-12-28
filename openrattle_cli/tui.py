@@ -33,6 +33,15 @@ GROUPS = {
         '/status': 'Last request, usage and time', '/activity': 'Request and tool outcomes',
         '/context': 'Inspect model context', '/check': 'Replay local checks offline',
         '/todo': 'Add a task', '/done': 'Toggle a task by number', '/model': 'Set a direct model ID',
+        '/journal': 'Inspect the last request', '/recover': 'Reconcile interrupted work',
+        '/tools': 'Show available tools and test prerequisites', '/ponytail': 'Inspect compact coding guidance',
+    },
+    'Python changes': {
+        '/map': 'Inspect imports and definitions', '/python-change': 'Edit and verify in place',
+        '/stage-python': 'Stage and test a private candidate', '/stage-plan': 'Stage within /plan FILE.py ...',
+        '/candidate': 'Inspect the combined diff', '/discard-candidate': 'Discard the private checkpoint',
+        '/review-python': 'Grade and review a staged candidate', '/rollback-candidate': 'Review a rollback',
+        '/repair-python': 'Reproduce a failure and repair it', '/retry-repair': 'Reopen a saved partial fix',
     },
     'Project memory': {
         '/guard': 'Review the repeated-read policy', '/memory': 'Show project notes',
@@ -152,7 +161,8 @@ class Screen:
     def __init__(self, win, root, model, budget):
         self.win = win
         self.project = visible(root.name).replace('\n', ' ')
-        self.model, self.budget = visible(model), budget
+        self.model = visible(model)
+        self.budget: int | None = budget
         self.session: Session | None = None
         self.history = deque(maxlen=64)
         self.entries = deque(maxlen=200)
@@ -262,6 +272,7 @@ class Screen:
         self.title = '' if saved.title == 'New session' else saved.title
         self.draft, self.draft_cursor = saved.draft, saved.cursor
         session.clear()
+        session.planned = ()
         self.clear_view()
         session.history = saved.messages
         for message in saved.messages:
@@ -360,7 +371,7 @@ class Screen:
         entries = self.entries
         if review:
             # No Markdown, past proposals, tool excerpts or model text in an approval view.
-            entries = [entries[-1]] if entries and review.startswith(('Apply ', 'Run ')) else []
+            entries = [entries[-1]] if entries and review.startswith(('Apply ', 'Run ', 'Restore ', 'Acknowledge ', 'Discard ')) else []
         lines = []
         for message, detail in entries:
             if not review and message.startswith(('You · ', 'Model · ')) and lines:
@@ -453,12 +464,15 @@ class Screen:
         y += 1
         used = session.attempts if session else 0
         budget = (session.last_budget if session.requests else session.budget) if session else self.budget
-        row(f'Tools   {used} / {budget}', self.normal | curses.A_BOLD)
-        filled = used * 18 // budget
-        row('━' * filled + '┄' * (18 - filled), self.info)
+        row(f'Tools   {used} / {budget or "unlimited"}', self.normal | curses.A_BOLD)
+        if budget is not None:
+            filled = min(18, used * 18 // budget)
+            row('━' * filled + '┄' * (18 - filled), self.info)
+        else:
+            row('Ctrl-C to interrupt', self.muted)
         if not session:
             return
-        usage = f'{session.tokens:,} tokens' if session.requests and session.complete_usage and not self.activity else 'tokens unknown'
+        usage = f'{session.tokens:,} tokens' if session.tokens is not None and not self.activity else 'tokens unknown'
         row(f'{session.requests} call{"" if session.requests == 1 else "s"} · {usage}', self.muted)
         if self.rows >= 29:
             row(f'{len(session.workspace.seen)} cached · {count(session.checks, "test run")}', self.muted)
@@ -642,7 +656,9 @@ class Screen:
             keys = 'Ctrl-P commands   F2 settings   Tab models   Shift-Tab mode   @ files   Ctrl-D exit'
         if not (self.form or review) and self.session:
             cap = self.session.budget
-            tools = f'{cap} tools max' if not self.session.requests else f'{self.session.attempts}/{self.session.last_budget} tools'
+            tools = f'{cap} tools max' if cap is not None else 'unlimited tools'
+            if self.session.requests:
+                tools = f'{self.session.attempts}/{self.session.last_budget or "unlimited"} tools'
             if width(info) + len(tools) + 9 <= size:
                 self.put(box + height - 1, left + size - 3 - len(tools), tools, self.panel_hint)
         self.put(box + height - 1, left + 3, fit(info, size - 6), self.panel_accent | curses.A_BOLD)

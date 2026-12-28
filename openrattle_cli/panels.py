@@ -17,7 +17,8 @@ def sections(ui, page):
     if page == 'Session':
         protocol = 'Scripted · no network'
         if isinstance(provider, Provider):
-            protocol = 'Responses' if provider.path.endswith('/responses') else 'Chat Completions'
+            protocol = ('Messages' if provider.path.endswith('/v1/messages') else
+                        'Responses' if provider.path.endswith('/responses') else 'Chat Completions')
             protocol += ' · streaming' if provider.stream else ' · complete replies'
         elif isinstance(provider, Astra):
             protocol = 'Stateless generation · complete replies'
@@ -26,11 +27,14 @@ def sections(ui, page):
         yield 'Model', ([ui.model, protocol] if ui.tour else
                         [f'{ui.model} · {provider.host}', protocol, 'No connection probe · /models to switch'])
         mode = 'Plan · list, read, search' if session.plan else 'Build · edits and tests require review'
-        yield 'Agent', [mode, f'{session.budget} attempts per request · launch cap {ui.budget}',
+        yield 'Agent', [mode, f'{session.budget or "unlimited"} attempts per request · launch cap {ui.budget or "unlimited"}',
                         'Approvals require typed yes. No shell tool.']
         usage = [session.status()]
-        if session.requests and session.complete_usage and session.split_usage:
-            usage.append(f'{session.input_tokens:,} input · {session.output_tokens:,} output')
+        if session.tokens is not None and all('input_tokens' in phase['counts'] and 'output_tokens' in phase['counts']
+                                              for phase in session.phases):
+            incoming = sum(phase['counts']['input_tokens'] for phase in session.phases)
+            outgoing = sum(phase['counts']['output_tokens'] for phase in session.phases)
+            usage.append(f'{incoming:,} input · {outgoing:,} output')
         yield 'Last request', usage
         yield 'Preferences', [ui.pref.warning or (str(ui.pref.directory / 'cli.json') if ui.pref.directory else 'This run only')]
     elif page == 'Activity':

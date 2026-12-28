@@ -31,6 +31,73 @@ fn reviewed_snapshot_required() {
 }
 
 #[test]
+fn change_evidence_needs_current_success_and_tests() {
+    assert!(tool_loop::supports_change(true, true, true));
+    assert!(!tool_loop::supports_change(false, true, true));
+    assert!(!tool_loop::supports_change(true, false, true));
+    assert!(!tool_loop::supports_change(true, true, false));
+}
+
+#[test]
+fn grouped_reads_require_admission_independence_and_current_results() {
+    assert!(tool_loop::may_group(2, true, true));
+    assert!(tool_loop::may_group(4, true, true));
+    assert!(!tool_loop::may_group(1, true, true));
+    assert!(!tool_loop::may_group(5, true, true));
+    assert!(!tool_loop::may_group(2, false, true));
+    assert!(!tool_loop::may_group(2, true, false));
+    assert!(tool_loop::may_publish(true, true, true));
+    assert!(!tool_loop::may_publish(false, true, true));
+    assert!(!tool_loop::may_publish(true, false, true));
+    assert!(!tool_loop::may_publish(true, true, false));
+}
+
+#[test]
+fn verification_reserves_read_edit_test_and_answer() {
+    // Attempts left after the call. A full read can use the fourth slot;
+    // a page must leave that slot available for the full read.
+    assert!(tool_loop::leaves_room(3, 0, 1));
+    assert!(!tool_loop::leaves_room(3, 0, 0));
+    assert!(tool_loop::leaves_room(2, 0, 2));
+    assert!(!tool_loop::leaves_room(1, 2, 2));
+    assert!(!tool_loop::leaves_room(1, 1, 1));
+    assert!(tool_loop::leaves_room(1, 1, 3));
+    assert!(!tool_loop::leaves_room(0, 1, 3));
+    assert!(!tool_loop::leaves_room(0, 2, 0));
+}
+
+#[test]
+fn repair_requires_fresh_failure_and_room_for_recheck() {
+    assert!(tool_loop::may_repair(0, true, true));
+    assert!(tool_loop::may_repair(1, true, true));
+    assert!(!tool_loop::may_repair(2, true, true));
+    assert!(!tool_loop::may_repair(0, false, true));
+    assert!(!tool_loop::may_repair(0, true, false));
+}
+
+#[test]
+fn promotion_requires_local_and_independent_checks_and_review() {
+    assert!(tool_loop::may_promote(true, true, true, true));
+    assert!(!tool_loop::may_promote(false, true, true, true));
+    assert!(!tool_loop::may_promote(true, false, true, true));
+    assert!(!tool_loop::may_promote(true, true, false, true));
+    assert!(!tool_loop::may_promote(true, true, true, false));
+}
+
+#[test]
+fn execution_requires_the_right_phase_identity_and_start_window() {
+    assert!(tool_loop::may_advance(1, 1, true, true));
+    assert!(!tool_loop::may_advance(1, 1, true, false));
+    assert!(!tool_loop::may_advance(2, 1, true, true));
+    assert!(!tool_loop::may_advance(2, 2, false, true));
+    assert!(tool_loop::may_advance(2, 2, true, false));
+    assert!(!tool_loop::may_advance(2, 3, true, true));
+    assert!(tool_loop::may_advance(3, 3, true, false));
+    assert!(!tool_loop::may_advance(0, 0, true, true));
+    assert!(!tool_loop::may_advance(4, 4, true, true));
+}
+
+#[test]
 fn early_pause_preserves_double_checks() {
     assert!(!tool_loop::pause_reads(2, true));
     assert!(tool_loop::pause_reads(3, true));
@@ -124,10 +191,7 @@ fn duplicate_id_not_appended() {
     assert!(l.pending.len() == 1);
 }
 
-/// A3 — a matching result completes exactly its call: `complete` removes
-/// the FIRST pending entry with that id and returns true; the other calls
-/// keep their order. Break it (remove the last match, or remove by the
-/// wrong index) and this fails.
+/// A3 — completing the head leaves the next call available to complete.
 #[test]
 fn complete_matching_removes_first() {
     let mut l = Loop::new(tools(), 4);
@@ -138,6 +202,72 @@ fn complete_matching_removes_first() {
     assert!(l.pending[0].id == "c2");
     assert!(l.complete("c2") == true);
     assert!(l.pending.len() == 0);
+}
+
+fn admit_run(l: &mut Loop, id: &str) {
+    match l.attempt(id, "run", "") {
+        Some(Verdict::Run { id: accepted, .. }) => assert_eq!(accepted.as_str(), id),
+        _ => assert!(false),
+    }
+}
+
+fn assert_completion_state(l: &Loop, spent: usize, pending: &[&str]) {
+    assert!(l.tools.len() == 1);
+    assert!(l.tools[0].name == "run");
+    assert!(l.tools[0].program == "sh");
+    assert!(l.budget == 5);
+    assert_eq!(l.spent, spent);
+    assert_eq!(l.pending.len(), pending.len());
+    for i in 0..pending.len() {
+        assert_eq!(l.pending[i].id.as_str(), pending[i], "pending index {}", i);
+    }
+}
+
+/// A3 — a middle completion preserves the order of both sides of the match.
+#[test]
+fn complete_middle_preserves_siblings() {
+    let mut l = Loop::new(tools(), 5);
+    for id in ["a", "b", "c", "d"] {
+        admit_run(&mut l, id);
+    }
+    assert_completion_state(&l, 4, &["a", "b", "c", "d"]);
+    assert!(l.complete("b"));
+    assert_completion_state(&l, 4, &["a", "c", "d"]);
+
+    // A4 / R4 — each miss must leave all three siblings intact.
+    for id in ["absent", "", "b"] {
+        assert!(!l.complete(id));
+        assert_completion_state(&l, 4, &["a", "c", "d"]);
+    }
+
+    // Reuse spends the last attempt. A cut still permits completion.
+    admit_run(&mut l, "b");
+    assert_completion_state(&l, 5, &["a", "c", "d", "b"]);
+    assert!(l.over_budget());
+    assert!(!l.attempt("e", "run", "").is_some());
+    assert_completion_state(&l, 5, &["a", "c", "d", "b"]);
+    assert!(l.complete("b"));
+    assert_completion_state(&l, 5, &["a", "c", "d"]);
+}
+
+#[test]
+fn close_batch_drains_without_charging() {
+    let mut l = Loop::new(tools(), 5);
+    l.close_batch();
+    assert_completion_state(&l, 0, &[]);
+    admit_run(&mut l, "a");
+    admit_run(&mut l, "ab");
+    l.close_batch();
+    assert_completion_state(&l, 2, &[]);
+    assert!(!l.complete("a"));
+    for id in ["ab", "a", "b"] {
+        admit_run(&mut l, id);
+    }
+    assert!(!l.attempt("c", "run", "").is_some());
+    l.close_batch();
+    assert_completion_state(&l, 5, &[]);
+    l.close_batch();
+    assert_completion_state(&l, 5, &[]);
 }
 
 /// A4 / R4 — a stale or duplicate result is refused: an id that names no

@@ -1,0 +1,73 @@
+{
+  "results": {
+    "edit": {
+      "compact": {
+        "passed": 6,
+        "attempted": 6,
+        "missing_usage": 0,
+        "tokens": 52642,
+        "input": 50644,
+        "output": 1998,
+        "cached": 0,
+        "timeouts": 0,
+        "median_seconds": 3.7547,
+        "p95_seconds": 4.418419,
+        "output_tok_s": 89.96,
+        "tokens_per_pass": 8773.666666666666,
+        "savings_pct_vs_stock": 50.5,
+        "attempts": 30,
+        "edits": 12,
+        "checks": 6,
+        "miss": 0,
+        "regression": 0,
+        "inconclusive": 0,
+        "false_accept": 0,
+        "requests": 24,
+        "pauses": 0,
+        "pages": 0,
+        "searches": {},
+        "grading_seconds": 0.699983,
+        "compacted": 6
+      },
+      "stock": {
+        "passed": 6,
+        "attempted": 6,
+        "missing_usage": 0,
+        "tokens": 106343,
+        "input": 104270,
+        "output": 2073,
+        "cached": 0,
+        "timeouts": 0,
+        "median_seconds": 5.2643,
+        "p95_seconds": 6.874554,
+        "output_tok_s": 65.92,
+        "tokens_per_pass": 17723.833333333332,
+        "attempts": 30,
+        "edits": 12,
+        "checks": 6,
+        "miss": 0,
+        "regression": 0,
+        "inconclusive": 0,
+        "false_accept": 0,
+        "requests": 24,
+        "pauses": 0,
+        "pages": 0,
+        "searches": {},
+        "grading_seconds": 0.692819,
+        "compacted": 0
+      },
+      "compact_vs_stock_95": {
+        "success_points": [
+          0.0,
+          0.0
+        ],
+        "savings_pct": [
+          42.02,
+          54.62
+        ]
+      }
+    }
+  },
+  "manifest": "8f49eb676860f8b5d186bab2e24dbc5ab9b37a5fb84fc104df65fe32eddebb6c",
+  "records": "6076b2b33730dddb865d7ff1e4cd87d0fbb94011be2fad80c8f181f658067e30"
+}

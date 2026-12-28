@@ -61,13 +61,13 @@ pub struct Settings {
 impl Settings {
     /// The settings the `agent` binary runs with: `OPENRATTLE_URL` or
     /// `http://127.0.0.1:8080` for the host, `OPENRATTLE_MODEL` or
-    /// `qwythos-35b` for the model, `OPENRATTLE_KEY` for the key, and the
+    /// `qwen4-35b` for the model, `OPENRATTLE_KEY` for the key, and the
     /// default system prompt for the system prompt.
     pub fn from_environment() -> Settings {
         let (host, port) = endpoint_from_environment();
         Settings {
             host: Host { host, port },
-            model: env_or("OPENRATTLE_MODEL", "qwythos-35b"),
+            model: env_or("OPENRATTLE_MODEL", "qwen4-35b"),
             key: env_or("OPENRATTLE_KEY", ""),
             system: env_or(
                 "OPENRATTLE_SYSTEM",

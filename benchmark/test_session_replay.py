@@ -11,11 +11,17 @@ from pathlib import Path
 from replay import from_response, replay
 
 
+class FixtureServer(HTTPServer):
+    first: dict
+    requests: list[dict]
+
+
 class Script(BaseHTTPRequestHandler):
-    def log_message(self, *_):
+    def log_message(self, format, *_):
         pass
 
     def do_POST(self):
+        assert isinstance(self.server, FixtureServer)
         body = self.rfile.read(int(self.headers["Content-Length"]))
         self.server.requests.append(json.loads(body))
         response = self.server.first if len(self.server.requests) == 1 else {
@@ -31,13 +37,13 @@ class Script(BaseHTTPRequestHandler):
 
 def run_session(first, arm, budget):
     binary = Path(os.environ["OPENRATTLE_TEST_REPL"]).resolve()
-    with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Script) as server:
+    with tempfile.TemporaryDirectory() as tmp, FixtureServer(("127.0.0.1", 0), Script) as server:
         server.requests = []
         server.first = first
         path = Path(tmp)
         (path / "one").write_text("first marker")
         (path / "two").write_text("second marker")
-        env = {"PATH": "/usr/bin:/bin", "OPENRATTLE_CONTROL": arm, "OPENRATTLE_MODEL": "fixture",
+        env = {"PATH": "/usr/bin:/bin", "OPENRATTLE_CONTROL": arm,
                "OPENRATTLE_URL": f"http://127.0.0.1:{server.server_port}",
                "OPENRATTLE_TRACE": "trace.jsonl", "OPENRATTLE_BUDGET": str(budget)}
         thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
@@ -70,6 +76,7 @@ class SessionTest(unittest.TestCase):
                 baseline, left = run_session(first, "conventional", cap)
                 controlled, right = run_session(first, "controlled", cap)
                 self.assertEqual(left[0], right[0])
+                self.assertEqual(left[0]["model"], "qwen4-35b")
                 self.assertEqual(baseline.witness, expected)
                 self.assertEqual(controlled.witness, expected)
                 self.assertEqual(baseline.dispatches, 2)

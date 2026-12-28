@@ -43,6 +43,8 @@ class InstallerTests(unittest.TestCase):
         notice = self.launcher.resolve().parent / 'notices/opencode/LICENSE'
         self.assertIn('Copyright (c) 2025 opencode', notice.read_text())
         self.assertEqual(notice.read_bytes(), (ROOT / 'notices/opencode/LICENSE').read_bytes())
+        self.assertEqual((self.launcher.resolve().parent / 'notices/skills.txt').read_bytes(),
+                         (ROOT / 'notices/skills.txt').read_bytes())
 
     def test_never_overwrites_unrelated_executable_or_link(self):
         self.launcher.parent.mkdir(parents=True)

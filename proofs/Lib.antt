@@ -4,16 +4,60 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use [], None, ◌≡◌, ◌++◌
-from Rattle.agent.crate.needs use message-text_of-returns-goal
-from Rattle.agent.contracts use message-Part-Value
+from Prim.Native.Nat use min, suc, zero, ◌≤◌
+from RattleDescriptions.Calls use ThisCall
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, false, leb, refl, take, true, ℕ, ⊤, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌↔◌
+from RattleOwnership.References use MutValue, RefValue
+from Rattle.agent.crate.contracts use
+    tool_loop-impl-Loop-is_pending-Ghosts, tool_loop-impl-Loop-is_pending-ensures
+from Rattle.agent.crate.invariants use Closing, begin_close, close_head
+from Rattle.agent.crate.needs use
+    tool_loop-impl-Loop-close_batch-known-10 as CloseExit,
+    tool_loop-impl-Loop-close_batch-loop-self-init-goal,
+    tool_loop-impl-Loop-close_batch-loop-self-preserved-goal,
+    tool_loop-impl-Loop-close_batch-returns-clause-drained-goal,
+    tool_loop-impl-Loop-close_batch-returns-clause-tools_preserved-goal,
+    tool_loop-impl-Loop-close_batch-returns-clause-cap_preserved-goal,
+    tool_loop-impl-Loop-close_batch-returns-clause-spent_preserved-goal,
+    message-text_of-returns-goal, tool_loop-impl-Loop-complete-loop-index-preserved-goal,
+    tool_loop-impl-Loop-complete-returns-then-eq-clause-on_success-goal,
+    tool_loop-impl-Loop-complete-returns-clause-absent-goal,
+    tool_loop-impl-Loop-is_pending-loop-index-preserved-goal,
+    tool_loop-impl-Loop-is_pending-returns-then-eq-clause-present-goal,
+    tool_loop-impl-Loop-is_pending-returns-clause-absent-goal,
+    tool_loop-impl-Loop-lookup-loop-index-preserved-goal,
+    tool_loop-impl-Loop-lookup-returns-then-eq-clause-selected-goal,
+    tool_loop-impl-Loop-lookup-returns-clause-selected-goal
+from Rattle.agent.contracts use
+    message-Part-Value, tool_loop-Loop-Value, tool_loop-Pending-Value as Pending,
+    tool_loop-Tool-Value as Tool, tool_loop-Verdict-Value as Verdict,
+    tool_loop-impl-Loop-dispatch-Ghosts, tool_loop-impl-Loop-dispatch-ensures,
+    tool_loop-impl-Loop-new-Ghosts, tool_loop-impl-Loop-new-ensures,
+    tool_loop-impl-Loop-attempt-Ghosts, tool_loop-impl-Loop-attempt-ensures,
+    tool_loop-impl-Loop-turn-Ghosts, tool_loop-impl-Loop-turn-ensures,
+    tool_loop-impl-Loop-complete-Ghosts, tool_loop-impl-Loop-complete-ensures,
+    tool_loop-impl-Loop-close_batch-Ghosts, tool_loop-impl-Loop-close_batch-ensures
+from Rattle.agent.types use Duplicate, EmptyId, Run, Unknown
 from Rattle.agent.specs use text_of
+from Rattle.agent.specs.tool-loop use
+    completes, completes_iff_pending, contains, remove_first, remove_first_split, remove_missing,
+    dispatched, same, same-refl
+from Rattle.alloc.specs.Lemmas.Rules use drop_one
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take, same_or_not
+from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.core.specs.Traits.Iterator use YieldsFirstRef
-from std.Path use subst, sym, ◌∙◌
-from std.List use append-nil, append_assoc
+from native.List use get_elem?, length-take, take-append-drop
+from std.Logic use inl, inr
+from std.Path use ap, subst, sym, ◌∙◌
+from std.List use append-nil, append_assoc, map, map-append
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+-- The library and its test variant share this file. Each explicit goal
+-- below must be available in both generated needs modules.
 
 -- At loop exit the iterator is exhausted (`in-None`), so the invariant
 -- `out ++ text_of remainder ≡ text_of parts` becomes `out ≡ text_of parts`,
@@ -22,15 +66,6 @@ pub ruleset default_tactic = (auto, append-nil, append_assoc)
 -- reduces it to `(remainder ≡ []) × …`, whose first half is the empty
 -- remainder. Rewriting that and `append-nil` into the invariant closes the
 -- goal.
---
--- This is the ONLY goal both theorems share. `//:agent` (the plain library)
--- and `//:agent.tests` are two theorems over the same proofs/ folder but with
--- different needs modules: the tests theorem's needs include the provider,
--- spawn and tests goals, the plain one's do not. A goal answer here must be
--- nameable from BOTH, so only message-text_of-returns belongs. Everything
--- else is discharged by the compiler inline (tool_loop, message) or left
--- unproved on purpose (provider, session, spawn — the FFI/network boundaries)
--- and the tests, which are negative RUNTIME tests run by tool_loop_test.
 pub message-text_of-returns {𝓁} : message-text_of-returns-goal {𝓁}
 message-text_of-returns known =
   let fact : YieldsFirstRef {A = message-Part-Value} known.loop-part.part-iterator known.next.result known.borrow-next.new =
@@ -44,3 +79,583 @@ message-text_of-returns known =
   -- computes to `[]`, and `append-nil` cancels `out ++ []` to `out`.
   sym (append-nil known.loop-part.out) ∙
   subst (λ it. known.loop-part.out ++ text_of it ≡ text_of known.args.message.now.parts) exit known.loop-part.invariant
+
+-- The new prefix adds only the entry just compared. The string comparison
+-- decides equality of the ID bytes; the old invariant covers earlier entries.
+pub tool_loop-impl-Loop-is_pending-loop-index-preserved {𝓁} :
+    tool_loop-impl-Loop-is_pending-loop-index-preserved-goal {𝓁}
+tool_loop-impl-Loop-is_pending-loop-index-preserved known j below found =
+    elim (same_or_not j known.loop-index.index) [
+      | inl same ↦ grind (text_eq-eq known.as_str.result.now known.args.id.now)
+      | inr other ↦ known.loop-index.invariant j omega found
+    ]
+
+pub tool_loop-impl-Loop-is_pending-returns-then-eq-clause-present {𝓁} :
+    tool_loop-impl-Loop-is_pending-returns-then-eq-clause-present-goal {𝓁}
+tool_loop-impl-Loop-is_pending-returns-then-eq-clause-present known _ =
+    (known.loop-index.index, grind (text_eq-eq known.as_str.result.now known.args.id.now))
+
+pub tool_loop-impl-Loop-is_pending-returns-clause-absent {𝓁} :
+    tool_loop-impl-Loop-is_pending-returns-clause-absent-goal {𝓁}
+tool_loop-impl-Loop-is_pending-returns-clause-absent known _ j found =
+    let inside = at_bound known.args.self.now.pending j found in
+    known.loop-index.invariant j omega found
+
+-- The name scan has the same prefix argument; the selected tool can have any program.
+pub tool_loop-impl-Loop-lookup-loop-index-preserved {𝓁} :
+    tool_loop-impl-Loop-lookup-loop-index-preserved-goal {𝓁}
+tool_loop-impl-Loop-lookup-loop-index-preserved known j p below found =
+    elim (same_or_not j known.loop-index.index) [
+      | inl same ↦ grind (text_eq-eq known.as_str.result.now known.args.name.now)
+      | inr other ↦ known.loop-index.invariant j p omega found
+    ]
+
+pub tool_loop-impl-Loop-lookup-returns-then-eq-clause-selected {𝓁} :
+    tool_loop-impl-Loop-lookup-returns-then-eq-clause-selected-goal {𝓁}
+tool_loop-impl-Loop-lookup-returns-then-eq-clause-selected known =
+    (grind (text_eq-eq known.as_str.result.now known.args.name.now),
+     known.loop-index.index, grind, known.loop-index.invariant)
+
+pub tool_loop-impl-Loop-lookup-returns-clause-selected {𝓁} :
+    tool_loop-impl-Loop-lookup-returns-clause-selected-goal {𝓁}
+tool_loop-impl-Loop-lookup-returns-clause-selected known j p found =
+    let inside = at_bound known.args.self.now.tools j found in
+    known.loop-index.invariant j p omega found
+
+pub tool_loop-impl-Loop-complete-loop-index-preserved {𝓁} :
+    tool_loop-impl-Loop-complete-loop-index-preserved-goal {𝓁}
+tool_loop-impl-Loop-complete-loop-index-preserved known j below found =
+    elim (same_or_not j known.loop-index.index) [
+      | inl same ↦ grind (text_eq-eq known.as_str.result.now known.args.id.now)
+      | inr other ↦ known.loop-index.invariant j omega found
+    ]
+
+-- Use the scan index as the witness for both the match and Vec::remove's rest.
+pub tool_loop-impl-Loop-complete-returns-then-eq-clause-on_success {𝓁} :
+    tool_loop-impl-Loop-complete-returns-then-eq-clause-on_success-goal {𝓁}
+tool_loop-impl-Loop-complete-returns-then-eq-clause-on_success known _ =
+    (known.loop-index.index,
+     grind (text_eq-eq known.as_str.result.now known.args.id.now),
+     known.loop-index.invariant,
+     grind)
+
+-- At loop exit every in-bounds index belongs to the scanned prefix.
+pub tool_loop-impl-Loop-complete-returns-clause-absent {𝓁} :
+    tool_loop-impl-Loop-complete-returns-clause-absent-goal {𝓁}
+tool_loop-impl-Loop-complete-returns-clause-absent known _ j found =
+    let inside = at_bound known.args.self.old.pending j found in
+    known.loop-index.invariant j omega found
+
+-- Project the compiler's Pending values without changing their order.
+abbrev pub pending_ids : List Pending → List (List ℕ)
+pending_ids = map (λ p. p.id)
+
+same_bytes : (x y : List ℕ) → (same x y ≡ true) ↔ (x ≡ y)
+unfolding same
+same_bytes [] [] = (λ _. refl, λ _. refl)
+same_bytes [] (_ ∷ _) = grind
+same_bytes (_ ∷ _) [] = grind
+same_bytes (_ ∷ xs) (_ ∷ ys) = grind only (same_bytes xs ys)
+
+-- The model puts the requested ID first; the implementation compares it last.
+pub same_id : (id bytes : List ℕ) → same id bytes ≡ text_eq bytes id
+same_id id bytes = grind only (same_bytes id bytes, text_eq-eq bytes id)
+
+missing : (id : List ℕ) (entries : List Pending) →
+    ((j : ℕ) → get_elem? entries j ≢ Some record { id = id; }) →
+    contains id (pending_ids entries) ≡ false
+missing id [] _ = refl
+missing id (p ∷ rest) absent =
+    let differs : same id p.id ≡ false =
+      grind only (absent 0, same_id id p.id, text_eq-eq p.id id) in
+    rw differs (missing id rest λ j. absent (suc j))
+
+contains_split : (id : List ℕ) (xs ys : List (List ℕ)) →
+    contains id (xs ++ id ∷ ys) ≡ true
+contains_split id [] ys = grind only (same-refl id)
+contains_split id (_ ∷ xs) ys = grind only (contains_split id xs ys)
+
+contains_at : {A : Type 0} → (key : A → List ℕ) (entries : List A) (i : ℕ) (entry : A) →
+    get_elem? entries i ≡ Some entry → contains (key entry) (map key entries) ≡ true
+contains_at key [] _ _ found = absurd (grind only found)
+contains_at key (_ ∷ _) zero entry found = grind only (found, same-refl (key entry))
+contains_at key (_ ∷ rest) (suc i) entry found = grind only (contains_at key rest i entry found)
+
+pub is_pending_projects {𝓁} :
+    (ghosts : tool_loop-impl-Loop-is_pending-Ghosts {𝓁}) (call : ThisCall)
+    (self : RefValue tool_loop-Loop-Value) (id : RefValue (List ℕ)) (result : Bool) →
+    tool_loop-impl-Loop-is_pending-ensures {𝓁} ghosts call self id result →
+    contains id.now (pending_ids self.now.pending) ≡ result
+is_pending_projects _ _ self id false post = missing id.now self.now.pending (post.lower.absent refl)
+is_pending_projects _ _ self id true post =
+    let (i, found) = post.lower.present refl in
+    contains_at (λ p. p.id) self.now.pending i (record { id = id.now; }) found
+
+-- Name membership uses the same byte comparison as ID membership.
+abbrev pub tool_names : List Tool → List (List ℕ)
+tool_names = map (λ t. t.name)
+
+missing_tool : (name : List ℕ) (tools : List Tool) →
+    ((j : ℕ) (p : List ℕ) → get_elem? tools j ≢ Some record { name = name; program = p; }) →
+    contains name (tool_names tools) ≡ false
+missing_tool name [] _ = refl
+missing_tool name (t ∷ rest) absent =
+    let differs : same name t.name ≡ false = grind only (absent 0 t.program, same_bytes name t.name) in
+    rw differs (missing_tool name rest λ j. absent (suc j))
+
+abbrev pub is_run : Verdict → Bool
+is_run (Run _ _ _) = true
+is_run _ = false
+
+-- The model scans tool names in the opposite argument order to contains.
+pub registered_name : (tools : List (List ℕ)) (name : List ℕ) → dispatched tools name ≡ contains name tools
+unfolding dispatched
+registered_name [] _ = refl
+registered_name (t ∷ rest) name =
+    grind only (same_bytes t name, same_bytes name t, registered_name rest name)
+
+pub dispatch_projects {𝓁} :
+    (ghosts : tool_loop-impl-Loop-dispatch-Ghosts {𝓁}) (call : ThisCall)
+    (self : RefValue tool_loop-Loop-Value) (id name args : RefValue (List ℕ)) (result : Verdict) →
+    tool_loop-impl-Loop-dispatch-ensures {𝓁} ghosts call self id name args result →
+    dispatched (tool_names self.now.tools) name.now ≡ is_run result
+dispatch_projects _ _ self _ name _ (Run _ program _) post =
+    let (_, _, i, found, _) = post.lower.selection in
+    registered_name (tool_names self.now.tools) name.now ∙
+    contains_at (λ t. t.name) self.now.tools i (record { name = name.now; program = program; }) found
+dispatch_projects _ _ self _ name _ (Unknown _ _) post =
+    registered_name (tool_names self.now.tools) name.now ∙ missing_tool name.now self.now.tools post.lower.selection.2
+dispatch_projects _ _ _ _ _ _ EmptyId post = absurd post.lower.selection
+dispatch_projects _ _ _ _ _ _ (Duplicate _) post = absurd post.lower.selection
+
+-- The turn tests the ID before dispatch. A run extends the old projection at its end.
+pub turn_projects {𝓁} :
+    (ghosts : tool_loop-impl-Loop-turn-Ghosts {𝓁}) (call : ThisCall)
+    (self : MutValue tool_loop-Loop-Value) (id name args : RefValue (List ℕ)) (result : Verdict) →
+    tool_loop-impl-Loop-turn-ensures {𝓁} ghosts call self id name args result →
+    let old = pending_ids self.old.pending in
+    let registered = dispatched (tool_names self.old.tools) name.now in
+    (cond (same id.now []) false (cond (contains id.now old) false registered) ≡ is_run result) ×
+    (pending_ids self.new.pending ≡ cond (is_run result) (old ++ [ id.now ]) old)
+turn_projects _ _ self id _ _ EmptyId post =
+    (grind only (same_bytes id.now [], post.lower.identity), ap pending_ids post.lower.pending)
+turn_projects _ _ self id _ _ (Duplicate _) post =
+    let (_, _, i, found) = post.lower.identity in
+    let present = contains_at (λ p. p.id) self.old.pending i (record { id = id.now; }) found in
+    (grind only present, ap pending_ids post.lower.pending)
+turn_projects _ _ self id name _ (Unknown _ _) post =
+    let absent = missing_tool name.now self.old.tools post.lower.selection.2 in
+    (grind only (absent, registered_name (tool_names self.old.tools) name.now), ap pending_ids post.lower.pending)
+turn_projects _ _ self id name _ (Run _ program _) post =
+    let (_, _, i, found, _) = post.lower.selection in
+    let registered = contains_at (λ t. t.name) self.old.tools i
+      (record { name = name.now; program = program; }) found in
+    let fresh = missing id.now self.old.pending post.lower.identity.1 in
+    (grind only (same_bytes id.now [], post.lower.identity.0, fresh, registered,
+                 registered_name (tool_names self.old.tools) name.now),
+     ap pending_ids post.lower.pending ∙ map-append (λ p. p.id) self.old.pending [ record { id = id.now; } ])
+
+-- A consequence of the generated normal-return contract, even with duplicate IDs.
+pub complete_projects {𝓁} :
+    (ghosts : tool_loop-impl-Loop-complete-Ghosts {𝓁}) (call : ThisCall)
+    (self : MutValue tool_loop-Loop-Value) (id : RefValue (List ℕ)) (result : Bool) →
+    tool_loop-impl-Loop-complete-ensures {𝓁} ghosts call self id result →
+    (contains id.now (pending_ids self.old.pending) ≡ result) ×
+    (completes id.now (pending_ids self.old.pending) ≡ result) ×
+    (remove_first id.now (pending_ids self.old.pending) ≡ pending_ids self.new.pending)
+complete_projects _ _ self id false post =
+    let old = self.old.pending in
+    let absent = missing id.now old (post.lower.absent refl) in
+    (absent, completes_iff_pending id.now (pending_ids old) ∙ absent,
+     remove_missing id.now (pending_ids old) absent ∙ sym (ap pending_ids (post.lower.on_refusal refl)))
+complete_projects _ _ self id true post =
+    let old = self.old.pending in
+    let (i, at_id, earlier, survivors) = post.lower.on_success refl in
+    let front = take i old in
+    let back = drop (i + 1) old in
+    -- A match in the projected prefix would give an earlier match in old.
+    let clear = missing id.now front λ j found.
+      let below : j < i = omega only (at_bound front j found, length-take i old) in
+      earlier j below (sym (at_take old i j below) ∙ found) in
+    let split : pending_ids old ≡ pending_ids front ++ id.now ∷ pending_ids back =
+      ap pending_ids (sym (take-append-drop i old) ∙ ap (front ++◌) (drop_one old i _ at_id))
+      ∙ map-append (λ p. p.id) front (record { id = id.now; } ∷ back) in
+    let rest : pending_ids self.new.pending ≡ pending_ids front ++ pending_ids back =
+      ap pending_ids survivors ∙ map-append (λ p. p.id) front back in
+    let present = ap (contains id.now) split
+      ∙ contains_split id.now (pending_ids front) (pending_ids back) in
+    (present, completes_iff_pending id.now (pending_ids old) ∙ present,
+     ap (remove_first id.now) split
+     ∙ remove_first_split id.now (pending_ids front) (pending_ids back) clear
+     ∙ sym rest)
+
+-- Each ID is nonempty and occurs nowhere to its right.
+abbrev pub ValidIds : List (List ℕ) → Type 0
+ValidIds [] = Unit
+ValidIds (x ∷ xs) = (x ≢ []) × (contains x xs ≡ false) × ValidIds xs
+
+pub new_valid {𝓁} : (ghosts : tool_loop-impl-Loop-new-Ghosts {𝓁}) (call : ThisCall)
+    (tools : List Tool) (budget : ℕ) (result : tool_loop-Loop-Value) →
+    tool_loop-impl-Loop-new-ensures {𝓁} ghosts call tools budget result →
+    ValidIds (pending_ids result.pending)
+new_valid _ _ _ _ result post = rw post.lower.1 tt
+
+absent_append : (x id : List ℕ) (xs : List (List ℕ)) →
+    contains x xs ≡ false → same x id ≡ false → contains x (xs ++ [ id ]) ≡ false
+absent_append x id [] _ differs = rw differs refl
+absent_append x id (y ∷ ys) clear differs =
+    let ne : same x y ≡ false = grind only clear in
+    rw ne (absent_append x id ys (rw ne at clear) differs)
+
+pub append_valid : (id : List ℕ) (xs : List (List ℕ)) →
+    ValidIds xs → id ≢ [] → contains id xs ≡ false → ValidIds (xs ++ [ id ])
+append_valid id [] _ nonempty _ = (nonempty, refl, tt)
+append_valid id (x ∷ xs) valid nonempty fresh =
+    let ne : same id x ≡ false = grind only fresh in
+    let rev : same x id ≡ false = grind only (ne, same_bytes x id, same_bytes id x) in
+    (valid.0, absent_append x id xs valid.1 rev,
+     append_valid id xs valid.2 nonempty (rw ne at fresh))
+
+absent_remove : (x id : List ℕ) (xs : List (List ℕ)) →
+    contains x xs ≡ false → contains x (remove_first id xs) ≡ false
+absent_remove x id [] _ = refl
+absent_remove x id (y ∷ ys) clear =
+    let ne : same x y ≡ false = grind only clear in
+    let tail = rw ne at clear in
+    go (same id y) tail (absent_remove x id ys tail)
+    where
+      go : (b : Bool) → contains x ys ≡ false → contains x (remove_first id ys) ≡ false →
+        contains x (cond b ys (y ∷ remove_first id ys)) ≡ false
+      go true tail _ = tail
+      go false _ rec = grind only (clear, rec)
+
+-- The requested ID is absent afterward, even if the operation was a miss.
+remove_valid : (id : List ℕ) (xs : List (List ℕ)) → ValidIds xs →
+    ValidIds (remove_first id xs) × (contains id (remove_first id xs) ≡ false)
+remove_valid id [] _ = (tt, refl)
+remove_valid id (x ∷ xs) valid =
+    go (same id x) refl (remove_valid id xs valid.2)
+    where
+      go : (b : Bool) → same id x ≡ b →
+        ValidIds (remove_first id xs) × (contains id (remove_first id xs) ≡ false) →
+        let rest = cond b xs (x ∷ remove_first id xs) in ValidIds rest × (contains id rest ≡ false)
+      go true hit _ = (valid.2, rw ((same_bytes id x).0 hit) valid.1)
+      go false miss rec =
+        ((valid.0, absent_remove x id xs valid.1, rec.0), rw miss rec.1)
+
+pub complete_valid {𝓁} :
+    (ghosts : tool_loop-impl-Loop-complete-Ghosts {𝓁}) (call : ThisCall)
+    (self : MutValue tool_loop-Loop-Value) (id : RefValue (List ℕ)) (result : Bool) →
+    tool_loop-impl-Loop-complete-ensures {𝓁} ghosts call self id result →
+    ValidIds (pending_ids self.old.pending) →
+    ValidIds (pending_ids self.new.pending) × (contains id.now (pending_ids self.new.pending) ≡ false)
+complete_valid g c self id result post valid =
+    subst (λ xs. ValidIds xs × (contains id.now xs ≡ false))
+      (complete_projects g c self id result post).2
+      (remove_valid id.now (pending_ids self.old.pending) valid)
+
+-- Consecutive completions under the same ID, with no intervening reservation.
+pub repeat_refused {𝓁} :
+    (g h : tool_loop-impl-Loop-complete-Ghosts {𝓁}) (c d : ThisCall)
+    (first second : MutValue tool_loop-Loop-Value) (id : RefValue (List ℕ)) (a b : Bool) →
+    tool_loop-impl-Loop-complete-ensures {𝓁} g c first id a →
+    tool_loop-impl-Loop-complete-ensures {𝓁} h d second id b →
+    ValidIds (pending_ids first.old.pending) → first.new.pending ≡ second.old.pending → b ≡ false
+repeat_refused g h c d first second id a b one two valid joined =
+    sym (complete_projects h d second id b two).0 ∙
+    ap (λ ps. contains id.now (pending_ids ps)) (sym joined) ∙
+    (complete_valid g c first id a one valid).1
+
+-- Every Some result has room and satisfies the very same generated turn contract.
+pub charged_turn {𝓁} :
+    (g : tool_loop-impl-Loop-attempt-Ghosts {𝓁}) (c : ThisCall)
+    (s : MutValue tool_loop-Loop-Value) (id name args : RefValue (List ℕ)) (v : Verdict) →
+    tool_loop-impl-Loop-attempt-ensures {𝓁} g c s id name args (Some v) →
+    (s.old.spent < s.old.budget) × tool_loop-impl-Loop-turn-ensures {𝓁} (record {}) c s id name args v
+charged_turn _ _ s _ _ _ v post =
+    let room : s.old.spent < s.old.budget = grind only post.lower.cut in
+    let spent : s.new.spent ≡ s.old.spent + 1 = grind only (room, post.lower.unnamed-2) in
+    let (identity, selection, pending) = post.lower.reservations v refl in
+    (room, record { lower = record {
+      value = spent; cap_preserved = post.lower.value; within_cap = omega only (room, spent, post.lower.value);
+      tools_preserved = post.lower.tools_preserved; identity = identity; selection = selection; pending = pending;
+    }; })
+
+-- State the payload independently so a weaker selection predicate cannot silently drop a field.
+pub run_fields {𝓁} :
+    (g : tool_loop-impl-Loop-attempt-Ghosts {𝓁}) (c : ThisCall)
+    (s : MutValue tool_loop-Loop-Value) (id name args : RefValue (List ℕ)) (key program input : List ℕ) →
+    tool_loop-impl-Loop-attempt-ensures {𝓁} g c s id name args (Some (Run key program input)) →
+    (key ≡ id.now) × (input ≡ args.now) × (i : ℕ) ×
+    (get_elem? s.old.tools i ≡ Some record { name = name.now; program = program; }) ×
+    ((j : ℕ) (p : List ℕ) → j < i → get_elem? s.old.tools j ≢ Some record { name = name.now; program = p; })
+run_fields g c s id name args key program input post =
+    (charged_turn g c s id name args (Run key program input) post).1.lower.selection
+
+pub turn_valid {𝓁} :
+    (g : tool_loop-impl-Loop-turn-Ghosts {𝓁}) (c : ThisCall)
+    (s : MutValue tool_loop-Loop-Value) (id name args : RefValue (List ℕ)) (v : Verdict) →
+    tool_loop-impl-Loop-turn-ensures {𝓁} g c s id name args v →
+    ValidIds (pending_ids s.old.pending) → ValidIds (pending_ids s.new.pending)
+turn_valid g c s id name args (Run key program input) post valid =
+    let fresh = missing id.now s.old.pending post.lower.identity.1 in
+    let split = (turn_projects g c s id name args (Run key program input) post).1 in
+    rw split (append_valid id.now (pending_ids s.old.pending) valid post.lower.identity.0 fresh)
+turn_valid _ _ _ _ _ _ EmptyId post valid = rw post.lower.pending valid
+turn_valid _ _ _ _ _ _ (Duplicate _) post valid = rw post.lower.pending valid
+turn_valid _ _ _ _ _ _ (Unknown _ _) post valid = rw post.lower.pending valid
+
+pub attempt_valid {𝓁} :
+    (ghosts : tool_loop-impl-Loop-attempt-Ghosts {𝓁}) (call : ThisCall)
+    (self : MutValue tool_loop-Loop-Value) (id name args : RefValue (List ℕ)) (result : Option Verdict) →
+    tool_loop-impl-Loop-attempt-ensures {𝓁} ghosts call self id name args result →
+    ValidIds (pending_ids self.old.pending) → ValidIds (pending_ids self.new.pending)
+attempt_valid _ _ self _ _ _ None post valid =
+    let kept : self.new ≡ self.old = grind only (post.lower.cut, post.lower.charged) in
+    rw kept valid
+attempt_valid g c s id name args (Some v) post valid =
+    turn_valid {𝓁} (record {}) c s id name args v (charged_turn g c s id name args v post).1 valid
+
+-- Finite chains of generated normal-return postconditions. The state index
+-- joins the entire post-state to the next pre-state, including pending order.
+pub data History {𝓁} (tools : List Tool) (cap : ℕ) : tool_loop-Loop-Value → Type 𝓁 where
+  created : (g : tool_loop-impl-Loop-new-Ghosts {𝓁}) (c : ThisCall)
+    (state : tool_loop-Loop-Value) →
+    tool_loop-impl-Loop-new-ensures {𝓁} g c tools cap state → History tools cap state
+  attempted : (g : tool_loop-impl-Loop-attempt-Ghosts {𝓁}) (c : ThisCall)
+    (s : MutValue tool_loop-Loop-Value) (id name args : RefValue (List ℕ)) (result : Option Verdict) →
+    History tools cap s.old → tool_loop-impl-Loop-attempt-ensures {𝓁} g c s id name args result → History tools cap s.new
+  turned : (g : tool_loop-impl-Loop-turn-Ghosts {𝓁}) (c : ThisCall)
+    (s : MutValue tool_loop-Loop-Value) (id name args : RefValue (List ℕ)) (v : Verdict) →
+    History tools cap s.old → s.old.spent < s.old.budget →
+    tool_loop-impl-Loop-turn-ensures {𝓁} g c s id name args v → History tools cap s.new
+  completed : (g : tool_loop-impl-Loop-complete-Ghosts {𝓁}) (c : ThisCall)
+    (s : MutValue tool_loop-Loop-Value) (id : RefValue (List ℕ)) (result : Bool) →
+    History tools cap s.old → tool_loop-impl-Loop-complete-ensures {𝓁} g c s id result → History tools cap s.new
+  batch_drained : (g : tool_loop-impl-Loop-close_batch-Ghosts {𝓁}) (c : ThisCall)
+    (s : MutValue tool_loop-Loop-Value) (result : ⊤) → History tools cap s.old →
+    tool_loop-impl-Loop-close_batch-ensures {𝓁} g c s result → History tools cap s.new
+
+pub history_valid {𝓁} : {tools : List Tool} {cap : ℕ} {s : tool_loop-Loop-Value} → History {𝓁} tools cap s →
+    ValidIds (pending_ids s.pending) × (s.tools ≡ tools) × (s.budget ≡ cap) × (s.spent ≤ cap)
+history_valid (created g c state post) =
+    (new_valid g c _ _ state post, post.lower.2, post.lower.3, omega only post.lower.0)
+history_valid (attempted g c s id name args result prior post) =
+    let (valid, registry, budget, bound) = history_valid prior in
+    (attempt_valid g c s id name args result post valid, post.lower.tools_preserved ∙ registry,
+     post.lower.value ∙ budget, grind only (budget, bound, post.lower.unnamed-2))
+history_valid (turned g c s id name args v prior _ post) =
+    let (valid, registry, budget, _) = history_valid prior in
+    (turn_valid g c s id name args v post valid, post.lower.tools_preserved ∙ registry,
+     post.lower.cap_preserved ∙ budget, omega only (budget, post.lower.cap_preserved, post.lower.within_cap))
+history_valid (completed g c s id result prior post) =
+    let (valid, registry, budget, bound) = history_valid prior in
+    ((complete_valid g c s id result post valid).0, post.lower.tools_preserved ∙ registry,
+     post.lower.cap_preserved ∙ budget, rw post.lower.spent_preserved bound)
+history_valid (batch_drained g c s result prior post) =
+    let (_, registry, budget, bound) = history_valid prior in
+    (rw (ap pending_ids post.lower.drained) tt, post.lower.tools_preserved ∙ registry, post.lower.cap_preserved ∙ budget,
+     rw post.lower.spent_preserved bound)
+
+pub tool_loop-impl-Loop-close_batch-loop-self-init {𝓁} : tool_loop-impl-Loop-close_batch-loop-self-init-goal {𝓁}
+tool_loop-impl-Loop-close_batch-loop-self-init _ = ([], begin_close)
+
+pub tool_loop-impl-Loop-close_batch-loop-self-preserved {𝓁} :
+    tool_loop-impl-Loop-close_batch-loop-self-preserved-goal {𝓁}
+tool_loop-impl-Loop-close_batch-loop-self-preserved known =
+    -- Use the call's own before/after state and postcondition. A miss would
+    -- contradict the match at index zero even without the runtime assertion.
+    let (ids, prior) = known.loop-self.invariant in
+    let s : MutValue tool_loop-Loop-Value = record { old = known.loop-self.self; new = known.assert!borrow-complete.new; } in
+    let id = known.assert!deref.result in
+    let head : get_elem? s.old.pending 0 ≡ Some record { id = id.now; } = grind in
+    let hit : known.assert!complete.result ≡ true = grind only (head, known.assert!complete.ensures.absent) in
+    let post = subst (tool_loop-impl-Loop-complete-ensures {𝓁} (record {}) known.this-call s id)
+      hit (record { lower = known.assert!complete.ensures; }) in
+    (ids ++ [ id.now ], close_head (record {}) known.this-call s id ids prior head post)
+
+pub closing_preserves {𝓁} : {start current : tool_loop-Loop-Value} {ids : List (List ℕ)} →
+    Closing {𝓁} start current ids → (current.tools ≡ start.tools) × (current.budget ≡ start.budget) ×
+    (current.spent ≡ start.spent) × (pending_ids start.pending ≡ ids ++ pending_ids current.pending)
+closing_preserves begin_close = (refl, refl, refl, refl)
+closing_preserves (close_head g c s id ids prior head post) =
+    let (tools, budget, spent, split) = closing_preserves prior in
+    let (i, _, earlier, rest) = post.lower.on_success refl in
+    let zero : i ≡ 0 = grind only (earlier 0, head) in
+    let tail : s.new.pending ≡ drop 1 s.old.pending = rw zero at rest in
+    let step : pending_ids s.old.pending ≡ id.now ∷ pending_ids s.new.pending =
+      ap pending_ids (drop_one s.old.pending 0 _ head ∙ ap (record { id = id.now; } ∷◌) (sym tail)) in
+    (post.lower.tools_preserved ∙ tools, post.lower.cap_preserved ∙ budget,
+     post.lower.spent_preserved ∙ spent,
+     split ∙ ap (ids ++◌) step ∙ sym (append_assoc ids [ id.now ] (pending_ids s.new.pending)))
+
+pub closing_order {𝓁} : {start current : tool_loop-Loop-Value} {ids : List (List ℕ)} →
+    Closing {𝓁} start current ids → current.pending ≡ [] → ids ≡ pending_ids start.pending
+closing_order {ids = ids} chain drained =
+    sym ((closing_preserves chain).3 ∙ ap (ids ++◌) (ap pending_ids drained) ∙ append-nil ids)
+
+-- This generated exit witness includes the actual loop invariant and final guard.
+pub close_exit {𝓁} : (exit : CloseExit {𝓁}) →
+    let s = exit.args.self in Closing {𝓁} s.old s.new (pending_ids s.old.pending) × (s.new.pending ≡ [])
+close_exit exit =
+    let (ids, chain) = exit.loop-self.invariant in
+    let empty : exit.loop-self.self.pending ≡ [] = grind in
+    let ordered = closing_order chain empty in
+    (rw exit.end-self (subst (Closing exit.args.self.old exit.loop-self.self) ordered chain), rw exit.end-self empty)
+
+pub tool_loop-impl-Loop-close_batch-returns-clause-drained {𝓁} :
+    tool_loop-impl-Loop-close_batch-returns-clause-drained-goal {𝓁}
+tool_loop-impl-Loop-close_batch-returns-clause-drained known = (close_exit known).1
+
+pub tool_loop-impl-Loop-close_batch-returns-clause-tools_preserved {𝓁} :
+    tool_loop-impl-Loop-close_batch-returns-clause-tools_preserved-goal {𝓁}
+tool_loop-impl-Loop-close_batch-returns-clause-tools_preserved known =
+    rw known.end-self (closing_preserves known.loop-self.invariant.1).0
+
+pub tool_loop-impl-Loop-close_batch-returns-clause-cap_preserved {𝓁} :
+    tool_loop-impl-Loop-close_batch-returns-clause-cap_preserved-goal {𝓁}
+tool_loop-impl-Loop-close_batch-returns-clause-cap_preserved known =
+    rw known.end-self (closing_preserves known.loop-self.invariant.1).1
+
+pub tool_loop-impl-Loop-close_batch-returns-clause-spent_preserved {𝓁} :
+    tool_loop-impl-Loop-close_batch-returns-clause-spent_preserved-goal {𝓁}
+tool_loop-impl-Loop-close_batch-returns-clause-spent_preserved known =
+    rw known.end-self (closing_preserves known.loop-self.invariant.1).2
+
+pub closing_history {𝓁} : {tools : List Tool} {cap : ℕ} {start current : tool_loop-Loop-Value} {ids : List (List ℕ)} →
+    Closing {𝓁} start current ids → History {𝓁} tools cap start → History {𝓁} tools cap current
+closing_history begin_close history = history
+closing_history (close_head g c s id ids prior _ post) history =
+    completed g c s id true (closing_history prior history) post
+
+-- Extend a prefix by constructing one generated success at index zero per remaining entry.
+finish_closing {𝓁} : (c : ThisCall) (start : tool_loop-Loop-Value) (ps : List Pending) (ids : List (List ℕ)) →
+    Closing {𝓁} start (record start { pending = ps; }) ids →
+    Closing {𝓁} start (record start { pending = []; }) (ids ++ pending_ids ps)
+finish_closing c start [] ids prior = rw (append-nil ids) prior
+finish_closing c start (p ∷ ps) ids prior =
+    let s : MutValue tool_loop-Loop-Value = record {
+      old = record start { pending = p ∷ ps; }; new = record start { pending = ps; };
+    } in
+    let next = close_head (record {}) c s (record { now = p.id; }) ids prior refl (record { lower = record {
+      tools_preserved = refl; cap_preserved = refl; spent_preserved = refl; pending_length = omega;
+      on_refusal = λ no. absurd (grind only no); on_success = λ _. (0, refl, (λ j no. absurd (omega only no)), refl);
+      absent = λ no. absurd (grind only no);
+    }; }) in
+    subst (Closing start (record start { pending = []; })) (append_assoc ids [ p.id ] (pending_ids ps))
+      (finish_closing c start ps (ids ++ [ p.id ]) next)
+
+-- Existence of an ordered contract chain between the given endpoints, even at exhaustion.
+pub closing_witness {𝓁} : (c : ThisCall) (start last : tool_loop-Loop-Value) →
+    last.tools ≡ start.tools → last.budget ≡ start.budget → last.spent ≡ start.spent → last.pending ≡ [] →
+    Closing {𝓁} start last (pending_ids start.pending)
+closing_witness c start last registry cap spent empty =
+    let final : last ≡ record start { pending = []; } = grind only (registry, cap, spent, empty) in
+    rw final (finish_closing c start start.pending [] begin_close)
+
+-- A batch is a fresh loop followed exclusively by attempts. Count even the cuts;
+-- record the requested ID only for Run, in the order of the attempts.
+abbrev pub runs_after : List (List ℕ) → List ℕ → Option Verdict → List (List ℕ)
+runs_after ids _ None = ids
+runs_after ids id (Some v) = cond (is_run v) (ids ++ [ id ]) ids
+
+pub data Batch {𝓁} (tools : List Tool) (cap : ℕ) : tool_loop-Loop-Value → ℕ → List (List ℕ) → Type 𝓁 where
+  fresh_batch : (g : tool_loop-impl-Loop-new-Ghosts {𝓁}) (c : ThisCall) (state : tool_loop-Loop-Value) →
+    tool_loop-impl-Loop-new-ensures {𝓁} g c tools cap state → Batch tools cap state 0 []
+  proposed : (g : tool_loop-impl-Loop-attempt-Ghosts {𝓁}) (c : ThisCall)
+    (s : MutValue tool_loop-Loop-Value) (id name args : RefValue (List ℕ)) (result : Option Verdict)
+    (n : ℕ) (ids : List (List ℕ)) → Batch tools cap s.old n ids →
+    tool_loop-impl-Loop-attempt-ensures {𝓁} g c s id name args result →
+    Batch tools cap s.new (suc n) (runs_after ids id.now result)
+
+pub batch_state {𝓁} : {tools : List Tool} {cap n : ℕ} {s : tool_loop-Loop-Value} {ids : List (List ℕ)} →
+    Batch {𝓁} tools cap s n ids → History {𝓁} tools cap s × (s.spent ≡ min n cap) × (pending_ids s.pending ≡ ids)
+batch_state (fresh_batch g c s post) = (created g c s post, omega only post.lower.0, rw post.lower.1 refl)
+batch_state (proposed g c s id name args None n ids prior post) =
+    let (history, spent, pending) = batch_state prior in
+    let kept : s.new ≡ s.old = grind only (post.lower.cut, post.lower.charged) in
+    (attempted g c s id name args None history post,
+     grind only (spent, kept, (history_valid history).2, post.lower.charged), rw kept pending)
+batch_state (proposed g c s id name args (Some v) n ids prior post) =
+    let (history, spent, pending) = batch_state prior in
+    let (room, turn) = charged_turn g c s id name args v post in
+    let projected = (turn_projects {𝓁} (record {}) c s id name args v turn).1 in
+    (attempted g c s id name args (Some v) history post,
+     omega only (room, spent, (history_valid history).2, turn.lower.value), rw pending at projected)
+
+-- Only an exit witness carries the loop's chain. Join on the entire pre-close state.
+pub batch_exit {𝓁} : {tools : List Tool} {cap n : ℕ} {ids : List (List ℕ)} → (exit : CloseExit {𝓁}) →
+    let s = exit.args.self in Batch {𝓁} tools cap s.old n ids →
+    Closing {𝓁} s.old s.new ids × History {𝓁} tools cap s.new × (s.new.pending ≡ []) × (s.new.spent ≡ min n cap)
+batch_exit exit batch =
+    let (history, spent, pending) = batch_state batch in
+    let (chain, empty) = close_exit exit in
+    let s = exit.args.self in
+    (subst (Closing s.old s.new) pending chain, closing_history chain history, empty, (closing_preserves chain).2 ∙ spent)
+
+-- The public normal-return contract exposes the endpoints without the loop witness.
+pub batch_closed {𝓁} : {tools : List Tool} {cap n : ℕ} {ids : List (List ℕ)} →
+    (g : tool_loop-impl-Loop-close_batch-Ghosts {𝓁}) (c : ThisCall) (s : MutValue tool_loop-Loop-Value) (result : ⊤) →
+    Batch {𝓁} tools cap s.old n ids → tool_loop-impl-Loop-close_batch-ensures {𝓁} g c s result →
+    History {𝓁} tools cap s.new × ValidIds ids × (s.new.pending ≡ []) × (s.new.spent ≡ min n cap)
+batch_closed _ c s _ batch post =
+    let (history, spent, pending) = batch_state batch in
+    (batch_drained (record {}) c s tt history post, subst ValidIds pending (history_valid history).0,
+     post.lower.drained, post.lower.spent_preserved ∙ spent)
+
+-- Labels of the five possible library returns, before any wire encoding.
+pub data Reply : Type 0 where
+  cut : Reply
+  empty_id : Reply
+  duplicate : Reply
+  unknown : Reply
+  run : Reply
+
+abbrev pub reply_of : Option Verdict → Reply
+reply_of None = cut
+reply_of (Some EmptyId) = empty_id
+reply_of (Some (Duplicate _)) = duplicate
+reply_of (Some (Unknown _ _)) = unknown
+reply_of (Some (Run _ _ _)) = run
+
+abbrev charged_reply : List Tool → List (List ℕ) → List ℕ → List ℕ → Reply
+charged_reply tools ids id name =
+    cond (same id []) empty_id (cond (contains id ids) duplicate (cond (dispatched (tool_names tools) name) run unknown))
+
+abbrev pub next_reply : List Tool → ℕ → ℕ → List (List ℕ) → List ℕ → List ℕ → Reply
+next_reply tools cap n ids id name = cond (leb cap n) cut (charged_reply tools ids id name)
+
+turn_reply {𝓁} : (c : ThisCall) (s : MutValue tool_loop-Loop-Value)
+    (id name args : RefValue (List ℕ)) (v : Verdict) →
+    tool_loop-impl-Loop-turn-ensures {𝓁} (record {}) c s id name args v →
+    charged_reply s.old.tools (pending_ids s.old.pending) id.now name.now ≡ reply_of (Some v)
+turn_reply _ _ id _ _ EmptyId post = grind only (same_bytes id.now [], post.lower.identity)
+turn_reply _ s id _ _ (Duplicate _) post =
+    let (_, nonempty, i, found) = post.lower.identity in
+    let present = contains_at (λ p. p.id) s.old.pending i (record { id = id.now; }) found in
+    grind only (same_bytes id.now [], nonempty, present)
+turn_reply _ s id name _ (Unknown _ _) post =
+    let fresh = missing id.now s.old.pending post.lower.identity.1 in
+    let absent = missing_tool name.now s.old.tools post.lower.selection.2 in
+    grind only (same_bytes id.now [], post.lower.identity.0, fresh, absent, registered_name (tool_names s.old.tools) name.now)
+turn_reply c s id name args (Run key program input) post =
+    let admitted = (turn_projects {𝓁} (record {}) c s id name args (Run key program input) post).0 in
+    grind only admitted
+
+-- n and ids belong to the preceding Batch, including all earlier cuts and refusals.
+pub batch_reply {𝓁} : {tools : List Tool} {cap n : ℕ} {ids : List (List ℕ)} →
+    (g : tool_loop-impl-Loop-attempt-Ghosts {𝓁}) (c : ThisCall) (s : MutValue tool_loop-Loop-Value)
+    (id name args : RefValue (List ℕ)) (result : Option Verdict) →
+    Batch {𝓁} tools cap s.old n ids → tool_loop-impl-Loop-attempt-ensures {𝓁} g c s id name args result →
+    next_reply tools cap n ids id.now name.now ≡ reply_of result
+batch_reply {tools} {cap} {n} {ids} _ _ s _ _ _ None prior post =
+    let (history, spent, _) = batch_state prior in
+    let budget = (history_valid history).2 in
+    let full : leb cap n ≡ true = grind only (spent, budget, post.lower.charged) in
+    rw full refl
+batch_reply {tools} {cap} {n} {ids} g c s id name args (Some v) prior post =
+    let (history, spent, pending) = batch_state prior in
+    let (_, registry, budget, _) = history_valid history in
+    let (room, turn) = charged_turn g c s id name args v post in
+    let available : leb cap n ≡ false = grind only (room, spent, budget) in
+    rw available (rw (registry, pending) at (turn_reply {𝓁} c s id name args v turn))

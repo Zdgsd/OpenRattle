@@ -42,7 +42,7 @@ The provider and executor are effectful boundaries. The state machine should rem
 | Module | Responsibility | Current boundary |
 |---|---|---|
 | src/message.rt | Message roles, parts and text extraction | Rattle implementation; an AnTT twin exists and is checker-admitted. |
-| src/tool_loop.rt | Tool lookup, dispatch, pending call IDs, completion, budget counter | Pure implementation with contracts on construction and spending. [Transition evidence](docs/TOOL-LOOP-TRANSITIONS.md) separates tests from theorems about the model. |
+| src/tool_loop.rt | Tool lookup, dispatch, pending call IDs, completion, budget counter | [Normal-return correspondence](docs/TOOL-LOOP-TRANSITIONS.md#admission-and-dispatch) for registration, admission and completion. [Finite histories](docs/TOOL-LOOP-TRANSITIONS.md#history-preservation) of these contracts preserve unique nonempty pending IDs, the registry and the budget bound. |
 | src/spawn.rt | Linux child process execution and wait-status handling | FFI / OS boundary; prototype, not a sandbox. |
 | src/provider.rt | HTTP request and provider response parsing | Network and protocol boundary; prototype. |
 | src/session.rt | Conversation loop connecting provider, state machine and process runner | Runtime orchestration; unproved boundary. |
@@ -81,7 +81,7 @@ The first target is the control state machine, not the model or terminal UI.
 6. Budget limits are enforced before accepting and executing each call, including within a batch.
 7. Every accepted transition preserves the state invariants.
 
-These are targets. The controlled session currently checks registration, pending identity and a per-call budget. Independent authorization, full transition preservation and correspondence between the model and running code remain open. See [the evidence table](docs/TOOL-LOOP-TRANSITIONS.md) for the exact scope.
+These are targets. The controlled session currently checks registration, pending identity and a per-call budget. The checked library contracts leave independent authorization, batch orchestration, late results after ID reuse and external effects open. See [the evidence table](docs/TOOL-LOOP-TRANSITIONS.md) for the exact scope.
 
 ## Proof discipline
 

@@ -9,7 +9,7 @@
 <p align="center">Review each diff before it changes your files. Replay past tool decisions offline.</p>
 
 <p align="center">
-  <a href="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml"><img src="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml/badge.svg?branch=main" alt="AnTT specifications CI"></a>
+  <a href="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml"><img src="https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml/badge.svg?branch=main" alt="AnTT specifications CI on main"></a>
   <a href="https://github.com/Zdgsd/OpenRattle/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Zdgsd/OpenRattle" alt="Apache-2.0 license"></a>
 </p>
 
@@ -44,6 +44,12 @@ The source installer looks for Git, curl, Bash, GCC/G++, make, patch, unzip and 
 There is **no public binary release**. If you already have a trusted local bundle, verify its SHA-256 against an independent digest before running `python3 -I OpenRattle-linux-x86_64.pyz`. It contains the native gate, AnTT checker and library and needs no network or compiler.
 
 </details>
+
+**Linux research preview.** Use OpenRattle with human review on a trusted, disposable project. Keep secrets and production repositories out of the workspace. The model can receive visible files, test output and project notes. [Security limits](#security-boundary)
+
+The [M0–M5 milestones](docs/DEVELOPMENT-PLAN.md#milestones) passed within their stated fixtures. **All three [production release requirements](docs/DEVELOPMENT-PLAN.md#production-release-gate) remain open:** real-repository workflow comparisons, signed installation and upgrade tests, and independent security review.
+
+[Install the preview](#install-the-linux-preview) · [Workspace guide](docs/WORKSPACE.md) · [Benchmark results](benchmark/README.md#workspace-results) · [Verification record](docs/RESEARCH.md#m5-verification-record)
 
 ## Try the workspace agent
 
@@ -91,13 +97,47 @@ openrattle /path/to/sample --url http://127.0.0.1:8080 --model your-model
 
 `--plain` keeps the line prompt; `--ask "your task"` runs one request. [Terminal and provider guide](docs/WORKSPACE.md#full-screen-terminal) · [Preview checks and limitations](docs/TERMINAL-CHECKS.md).
 
-OpenRattle runs the agent loop and tools. The optional Astra connection uses OpenCode for stateless text generation. Direct connections support Chat Completions (including `--stream`) and non-streaming Responses. **Your model can read visible files, test output and project notes.** Use `/skills`, `/guard` and `/check` to inspect what the agent remembers and replays.
+OpenRattle runs the agent loop and tools. Direct connections support Chat Completions (including `--stream` and compatible NVIDIA NIM deployments), non-streaming Responses and a subset of Anthropic Messages. The optional Astra connection uses OpenCode for stateless text generation.
+
+Interactive turns have **no total tool count cap by default**. Use `--budget 24` to set a limit, or Ctrl-C to interrupt. One-shot requests and pipes default to 24. Approval, per-batch checks and stall detection still apply. Inference can incur charges.
+
+### Choose a workflow
+
+| Goal | Start here | What happens |
+|---|---|---|
+| [Inspect Python code](docs/WORKSPACE.md#map-and-plan-python-changes) | `/map` or `/map NAME` | Find local definitions, absolute and package-relative import aliases and referencing scopes without importing project code. |
+| [Edit the working copy](docs/WORKSPACE.md#python-change-checks) | `/python-change TASK` | Each approved edit changes the project immediately. `CandidateReady` requires a reviewed change and current local test evidence. |
+| [Stage privately](docs/WORKSPACE.md#stage-and-review-python-changes) | `/stage-python TASK` | Inspect `/candidate` even after a restart. Run `/review-python /absolute/path/to/checks.json` with your own checks, then separately approve the combined diff. |
+| [Limit a change to selected files](docs/WORKSPACE.md#map-and-plan-python-changes) | In Build mode, `/plan label.py core.py` then `/stage-plan TASK` | The checklist suggests an import order. The agent can edit only the selected paths in the private candidate. Bare `/plan` switches to read-only mode. |
+| [Repair a failing test](docs/WORKSPACE.md#repair-a-failing-python-test) | `/repair-python TASK` | Reproduce one failing `unittest` alongside at least one pass, then stage a fix and allow up to two repairs. `/retry-repair TASK` can reopen a saved partial fix for fresh review. |
+| [Recover after interruption](docs/WORKSPACE.md#execution-journal-and-recovery) | `/journal` then `/recover` | Inspect and acknowledge an unknown operation before continuing. Recovery never repeats the operation. |
+
+Python checks need Bubblewrap, util-linux and user namespaces. Review each edit and test request in a terminal. Only typing exactly `yes` approves it. The [recipe digest](docs/WORKSPACE.md#python-change-checks) covers the three executables. A stage with an older receipt that omitted executable hashes needs fresh verification before grading. Project tests can misreport success.
+
+### Optional controls
+
+- [`--repo-search files` or `--repo-search python`](docs/WORKSPACE.md#finding-files-and-python-names) adds filename globs or Python name lookup. [`--read-pages`](docs/WORKSPACE.md#reading-by-line) enables line ranges. Editing an existing file still requires a full read.
+- [`--budget 12 --reserve-verification`](docs/WORKSPACE.md#reserving-time-to-verify) keeps room for testing and an answer on finite Python requests. It can stop work early.
+- [`--compact-context`](docs/WORKSPACE.md#compact-context) shortens repeated and pre-edit tool output and can remind the model to report a passing test.
+- [`--parallel-reads`](docs/WORKSPACE.md#parallel-reads) collects two to four independent full-file reads and rechecks them before delivery. Writes and tests stay serial.
+
+### Inspect a session
+
+- `/tools` lists the workspace tools. `/status` shows [model usage by phase](docs/WORKSPACE.md#reading-model-usage), the stop reason and output tokens per provider second when available.
+- `/memory` lists project notes. `/forget 2` removes one after confirmation and clears the chat.
+- `/skills` includes 11 bundled ECC prompt adaptations. Try `/use ecc/verification-loop Check my change`. `/ponytail on` enables compact coding guidance for the session. [Input-cost control](benchmark/README.md#ponytail-input-cost) · [Upstream credits](notices/skills.txt).
+
+### Workspace measurements
+
+**[Qwen4 35B workspace baseline](benchmark/m0-qwen4-35b/):** stock, compact Ponytail and full Ponytail each passed 6/6 attempts on three small Python tasks. Compact Ponytail used 20.88% more tokens per pass than stock. Ponytail stays opt-in. Broader coding quality remains unmeasured.
+
+**[Qwen4 35B planned changes](benchmark/m4-3-qwen4-35b/):** on three two-file fixtures, each arm accepted 6/6 cold and 6/6 returning. Compact context used 50.50% and 50.04% fewer tokens per accepted change respectively. Both arms used the same plan. The [earlier one-file comparison](benchmark/m4-2-qwen4-35b/) missed its margin. These trials predate parallel reads.
 
 [Workspace guide](docs/WORKSPACE.md) · [Build from source](#build-from-source) · [Security limits](#security-boundary)
 
 ## How did the same model perform with tool checks?
 
-In the December 23, 2026 pilot, Qwythos-35B attempted the same 30 tasks three times per configuration in OpenRattle's earlier **research REPL**. The controlled loop checks call IDs and enforces the limit inside each batch. The newer workspace agent, its [read-only verification files](docs/WORKSPACE.md#files-the-agent-can-read-but-cannot-change) and project memory came later.
+The December 23, 2026 [pilot manifest](benchmark/results/manifest.json) records the model ID `qwythos-35b`. The weights were not pinned. The earlier **research REPL** ran the same 30 tasks three times per configuration. The controlled loop checks call IDs and enforces the limit inside each batch. The newer workspace agent, its [read-only verification files](docs/WORKSPACE.md#files-the-agent-can-read-but-cannot-change) and project memory came later.
 
 | Pilot observation | Conventional | Controlled |
 |---|---:|---:|
@@ -147,7 +187,7 @@ OpenRattle is an independent research prototype. It has no official affiliation 
 | Dispatch | Only registered tool names resolve to executable programs. |
 | Call identity | Empty IDs and IDs already pending are refused. Completed IDs can be used again. |
 | Result matching | A result completes only a matching pending call. |
-| Lifecycle | A completed call cannot complete again. |
+| Lifecycle | With unique pending IDs, a repeat is refused until the ID is reserved again. A late result after reuse is ambiguous. |
 | Budget | A tool call cannot be accepted after the configured budget is spent. |
 
 The model can still propose bad code, misunderstand a task, or return malformed output. The purpose of the control plane is narrower: make the program's own tool-call transitions explicit and testable.
@@ -159,10 +199,12 @@ The model can still propose bad code, misunderstand a task, or return malformed 
 | Part | Status |
 |---|---|
 | Message model and tool loop | Implemented in Rattle. |
-| Selected Rattle contracts | Discharged for the message and tool-loop modules in the proof-enabled library target. |
+| [Offline comparison](benchmark/conformance/) | Python and Blood matched 336 measured transitions and identified the same eight seeded failures. The workspace runs without Blood. |
+| [Bounded concurrency](benchmark/README.md#m5-bounded-histories) | Both read completion orders preserved results. Replay separated four consistent histories, five invalid controls and two interrupted writes with unknown outcomes. |
+| Selected Rattle contracts | [Dispatch, admission and completion](docs/TOOL-LOOP-TRANSITIONS.md#admission-and-dispatch) on normal return. [Finite histories](docs/TOOL-LOOP-TRANSITIONS.md#history-preservation) of the specified transitions preserve unique nonempty pending IDs, the registry and the budget bound. |
 | AnTT specifications | 17 admitted declarations, 0 rejected, 0 holes across three spec files. The offline replay model is checked separately. |
 | Clean-checkout CI | Fetches pinned Rattle source, builds the checker, runs specs and a negative control, and uploads evidence. |
-| Workspace agent | Full-screen or plain terminal, bounded search and reads, reviewed single-file edits, session undo, optional isolated Python tests, local project memory and automatic decision replay. |
+| Workspace agent | Full-screen, plain and one-shot requests. Reviewed edits, private multi-file Python staging, isolated tests, repair, rollback and local decision replay. |
 | Provider, session, process runner | Prototype boundaries; excluded from the library proof set. |
 | Whole package, terminal, gate driver and research REPL | Unproved. |
 
@@ -218,7 +260,8 @@ Rattle contracts govern the control logic that is actually in scope. They do not
 
 - [Tool-loop transition table](docs/TOOL-LOOP-TRANSITIONS.md) — transitions, contracts, proof obligations, and negative tests.
 - [Strategy](STRATEGY.md) — architecture and verification boundaries.
-- [Roadmap](ROADMAP.md) — staged work and acceptance gates.
+- [2.0 development plan](docs/DEVELOPMENT-PLAN.md) — milestones, [OpenCode and Claude Code workflow criteria](docs/WORKFLOW-EVIDENCE.md) and evaluation targets.
+- [Roadmap](ROADMAP.md) — subsystem status and acceptance criteria.
 - [Contributing](CONTRIBUTING.md) — contributor workflow.
 - [Agent instructions](AGENTS.md) — guidance for coding agents working in this repository.
 - [AnTT CI workflow](https://github.com/Zdgsd/OpenRattle/actions/workflows/specs.yml) — checker run and evidence artifact.

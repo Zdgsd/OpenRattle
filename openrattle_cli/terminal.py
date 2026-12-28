@@ -7,30 +7,44 @@ import tempfile
 from pathlib import Path
 
 from .policy import ROOT, Policy, model_checker
-from .provider import Astra, Provider
+from .provider import Astra, Provider, descriptions
+from .runner import TOOLS_REQUIRED, test_tools_installed
 from .session import Session, count
-from .state import MAX_BATCH, SKILL, Project, project, valid_text
-from .workspace import Refused, Workspace
+from .skills import BUILTINS
+from .state import SKILL, Project, project, valid_text
+from .workspace import SEARCH_MODES, Refused, Workspace
 
 HELP = """Enter a coding request, or use a local command:
   /plan       Read only       /build    Allow reviewed edits and tests
   /models     Choose a model  /model ID   Set a direct model on this endpoint
   /tasks      Show checklist  /todo TEXT  Add task    /done N   Toggle task
   /changes    Review edits    /undo     Reverse the latest edit
+  /journal    Last request    /recover  Inspect an interrupted operation
+  /python-change TASK         Require a reviewed Python edit and current unittest results
+  /stage-python TASK          Review and test Python changes in a private candidate
+  /map [NAME]                 Python imports, definitions, aliases and referencing scopes
+  /plan FILE.py ...           Select a staged edit checklist; /plan refreshes it in read-only mode
+  /stage-plan TASK            Stage Python edits limited to the selected files
+  /repair-python TASK         Reproduce one failure, stage a fix and allow two repairs
+  /retry-repair TASK          Review a saved partial fix and start a fresh repair
+  /candidate                  Show the combined diff    /discard-candidate   Remove checkpoint
+  /review-python /path/to/checks.json    Check and review a staged candidate offline
+  /rollback-candidate         Review restoring promoted files from the checkpoint
   /check      Replay cases    /status   Last request, usage and time
+  /tools      List workspace tools and test prerequisites
   /guard [enable|reset]       Review the repeated-read policy
   /remember TEXT              Add a project note
-  /memory     List notes      /forget   Delete notes and clear chat
+  /memory     List notes      /forget [N]  Delete one or all notes and clear chat
+  /ponytail [on|off]          Inspect or change compact coding guidance
   /skill NAME TEXT            Save a reusable prompt
-  /skills     List prompts    /drop NAME   Delete a prompt
-  /use NAME [TASK]            Send a saved prompt to the model
+  /skills     List prompts    /drop NAME   Delete a project prompt
+  /use NAME [TASK]            Send a project or bundled ECC prompt
   /clear      Clear chat and read cache    /quit   End session
-The model receives notes on every request and skills only on /use."""
+The model receives notes on every request. /use adds a prompt to this chat."""
 
 
 def test_tools_available():
-    from .runner import BWRAP
-    return all(os.access(p, os.X_OK) for p in (BWRAP, '/usr/bin/prlimit', '/usr/bin/python3'))
+    return test_tools_installed()
 
 
 def doctor():
@@ -81,13 +95,13 @@ def choose_model(session, name, screen):
             if not model:
                 return
             try:
-                selected = direct = Provider(url, model, '')
+                selected = direct = Provider(url, model, '', read_pages=session.read_pages, repo_search=session.repo_search)
                 _ = selected.endpoint.port
             except ValueError as exc:
                 raise Refused('Use an HTTPS or loopback HTTP endpoint without credentials and a valid model ID.') from exc
         elif index == len(options) - 2:
             try:
-                selected = Astra()
+                selected = Astra(read_pages=session.read_pages, repo_search=session.repo_search)
             except (ValueError, OSError, RecursionError) as exc:
                 raise Refused('Astra unavailable. Start your local OpenCode v2 service configured for Xingchi.') from exc
         else:
@@ -123,7 +137,7 @@ def confirm(question):
         tell("Approval requires an interactive terminal. Declined.")
         return False
     try:
-        return input(f"\n{question} Type yes to approve [no] › ").strip() == "yes"
+        return input(f"\n{question} Type yes to approve [no] › ") == "yes"
     except EOFError:
         return False
 
@@ -157,9 +171,12 @@ def command(session, line, screen=None):
     elif screen and cmd == '/close':
         if w.confirm('Close this chat and discard its dialogue and draft? Edits and undo stay.'):
             screen.switch_chat(session, False, close=True)
-    elif cmd in ('/plan', '/build'):
+    elif cmd == '/build' or (cmd == '/plan' and not arg):
         session.plan = cmd == '/plan'
         tell('Plan · model tools are read-only.' if session.plan else 'Build · edits and tests require review.')
+        if session.plan and session.planned:
+            from .planning import plan
+            plan(session)
     elif cmd in ('/model', '/models'):
         choose_model(session, arg, screen)
     elif cmd in ('/todo', '/done', '/tasks'):
@@ -179,11 +196,69 @@ def command(session, line, screen=None):
         screen.toggle(cmd)
     elif cmd == "/status":
         tell(session.status())
+    elif cmd == "/journal":
+        tell(w.journal.summary())
+    elif cmd == "/recover":
+        session.clear()
+        if w.journal.pending and session.decision:
+            session.decision = ("Blocked", "interrupted operation; start a fresh request")
+        tell(w.journal.recover())
+    elif cmd in ("/map", "/plan", "/stage-plan"):
+        from .planning import plan, show_map
+
+        if cmd == "/map":
+            tell(show_map(w, arg))
+        elif cmd == "/plan":
+            plan(session, arg)
+        elif arg:
+            session.stage(arg, paths=plan(session, start=True))
+            tell(session.status())
+        else:
+            raise Refused("Use /stage-plan TASK after selecting files with /plan.")
+    elif cmd in ("/python-change", "/stage-python", "/repair-python", "/retry-repair"):
+        if not arg:
+            raise Refused(f"Use {cmd} TASK to request a Python edit and test run.")
+        if cmd == "/python-change":
+            session.turn(arg, python_change=True)
+        else:
+            session.stage(arg, repair=cmd == "/repair-python", retry=cmd == "/retry-repair")
+        tell(session.status())
+    elif cmd in ("/candidate", "/discard-candidate"):
+        from .candidate import Candidate
+
+        candidate = Candidate(w)
+        if cmd == "/candidate":
+            tell(candidate.summary())
+        else:
+            tell(candidate.discard())
+    elif cmd in ("/review-python", "/rollback-candidate"):
+        from .review import review, rollback
+
+        session.clear()
+        session.decision = None
+        session.accepted = session.failed_review = None
+        session.last = "Blocked · review did not complete. Inspect /journal."
+        if cmd == "/review-python":
+            path = Path(arg)
+            session.last, session.accepted = review(w, path)
+            if session.accepted is None:
+                session.failed_review = (path, w.journal.requests[-1]["calls"][0]["target"])
+        else:
+            session.last = rollback(w)
+        tell(session.status())
+    elif cmd == "/tools":
+        schemas = descriptions(session.read_pages, session.repo_search)
+        tools = {name: text for name, (text, _) in schemas.items()}
+        if not test_tools_installed():
+            tools["test"] = f"unavailable · {TOOLS_REQUIRED}"
+        tell("\n".join(f"{name} · {text}" for name, text in tools.items()))
     elif cmd == "/check":
         policy.check(state.early)
         if policy.verify:
             policy.verify(state.cases)
-        tell(report(policy))
+        if w.journal.pending:
+            raise Refused("Unresolved operation. Inspect /journal and use /recover.")
+        tell(f"{report(policy)} · {count(w.journal.check(), 'historical Python decision')} replayed")
     elif cmd == "/guard":
         if arg in ("enable", "reset"):
             tell(policy.select(arg == "enable", w.confirm))
@@ -191,6 +266,7 @@ def command(session, line, screen=None):
             tell(policy.propose())
     elif cmd == "/clear":
         session.clear()
+        session.planned = ()
         if screen:
             screen.clear()
         tell("Cleared chat and read cache. Session undo remains available.")
@@ -200,7 +276,7 @@ def command(session, line, screen=None):
         w.undo()
         session.clear()
     elif cmd == "/memory":
-        tell("\n".join(state.notes) or "No project notes.")
+        tell("\n".join(f"{i}. {note}" for i, note in enumerate(state.notes, 1)) or "No project notes.")
     elif cmd == "/remember":
         if not valid_text(arg) or len(state.notes) >= 12:
             raise Refused("Use /remember TEXT (1–512 printable characters, up to 12 notes).")
@@ -208,13 +284,25 @@ def command(session, line, screen=None):
         state.save()
         tell("Saved. This note goes to the model with future requests in this project.")
     elif cmd == "/forget":
-        if w.confirm("Remove all project notes and clear this chat?"):
-            state.notes.clear()
+        if arg and arg not in {str(i) for i in range(1, len(state.notes) + 1)}:
+            raise Refused("Use /memory to find the note number, then /forget N.")
+        target = f"note {arg}" if arg else "all project notes"
+        if w.confirm(f"Remove {target} and clear this chat?"):
+            if arg:
+                del state.notes[int(arg) - 1]
+            else:
+                state.notes.clear()
             state.save()
             session.clear()
             if screen:
                 screen.clear()
-            tell("Notes and chat cleared.")
+            tell("Note removed and chat cleared." if arg else "Notes and chat cleared.")
+    elif cmd == "/ponytail":
+        if arg not in ("", "on", "off"):
+            raise Refused("Use /ponytail on or /ponytail off.")
+        if arg:
+            session.ponytail = arg == "on"
+        tell(f"Ponytail guidance: {'on' if session.ponytail else 'off'} for this session.")
     elif cmd == "/skill":
         name, _, text = arg.partition(" ")
         if not SKILL.fullmatch(name) or not valid_text(text) or len(state.skills) >= 12:
@@ -225,13 +313,14 @@ def command(session, line, screen=None):
         state.save()
         tell(f"Saved. Run with /use {name}.")
     elif cmd == "/skills":
-        tell("\n".join(f"{k} · {v}" for k, v in state.skills.items()) or "No project skills.")
+        tell("\n".join(f"{k} · {v}" for k, v in (BUILTINS | state.skills).items()))
     elif cmd in ("/use", "/drop"):
         name, _, task = arg.partition(" ")
-        if name not in state.skills or (cmd == "/drop" and task):
+        prompts = BUILTINS | state.skills if cmd == "/use" else state.skills
+        if name not in prompts or (cmd == "/drop" and task):
             raise Refused("Unknown skill. Use /skills to list saved prompts.")
         if cmd == "/use":
-            session.turn(state.skills[name] + (f"\nTask: {task}" if task else ""))
+            session.turn(prompts[name] + (f"\nTask: {task}" if task else ""))
             tell(session.status())
         elif w.confirm(f"Delete skill {name}?"):
             del state.skills[name]
@@ -269,7 +358,10 @@ def interactive(session, screen=None):
 def workspace_session(args, root, state, provider, verify, screen=None):
     show, approve = (screen.tell, screen.confirm) if screen else (tell, confirm)
     policy = Policy(state, show, verify=verify)
-    session = Session(Workspace(root, policy, show, approve), provider, args.budget, view=screen)
+    session = Session(Workspace(root, policy, show, approve), provider, args.budget, ponytail=args.ponytail,
+                      read_pages=args.read_pages, repo_search=args.repo_search, reserve_verification=args.reserve_verification,
+                      compact_context=args.compact_context, parallel_reads=args.parallel_reads, view=screen)
+    risk = "No tool count cap. Provider charges can accumulate. Ctrl-C to interrupt."
     session.plan = args.plan
     if screen:
         screen.session = session
@@ -279,18 +371,28 @@ def workspace_session(args, root, state, provider, verify, screen=None):
         screen.configure(None if args.tour else root)
     else:
         show(report(policy))
-        show(f"OpenRattle · {root}\n{provider.model} at {provider.host} · {args.budget} attempts per request")
+        limit = risk if args.budget is None else f"{args.budget} attempts per request"
+        show(f"OpenRattle · {root}\n{provider.model} at {provider.host} · {limit}")
         show("Use a disposable project. Visible files, results and saved notes can go to the model.\n"
              "Edits and tests require review. /help for commands · Ctrl-C to interrupt.")
-    if args.ask is not None:
-        result = session.turn(args.ask)
+    if session.workspace.journal.pending:
+        show(session.workspace.journal.summary())
+    if args.ask is not None or args.python_change is not None or args.stage_python is not None:
+        change = args.ask is None
+        if args.stage_python is not None:
+            result = session.stage(args.stage_python)
+        else:
+            result = session.turn(args.python_change if change else args.ask, python_change=change)
         show(session.status())
+        if change:
+            return 0 if session.decision and session.decision[0] == "CandidateReady" else 1
         return 0 if result == "answered" else 1
     return interactive(session, screen)
 
 
 def full_screen(args):
-    if args.plain or args.demo or args.check or args.doctor or args.ask is not None:
+    if (args.plain or args.demo or args.check or args.doctor or args.ask is not None
+            or args.python_change is not None or args.stage_python is not None):
         return False
     if sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("TERM") not in (None, "", "dumb"):
         try:
@@ -309,6 +411,14 @@ def full_screen(args):
     if args.tui:
         raise ValueError("--tui requires an interactive terminal with curses. Try --plain.")
     return False
+
+
+def tool_budget(text):
+    if text == "unlimited":
+        return None
+    if not text.isascii() or not text.isdecimal() or int(text) < 1:
+        raise argparse.ArgumentTypeError("expected a positive tool count or unlimited")
+    return int(text)
 
 
 def start(args, verify, screen=None):
@@ -361,14 +471,20 @@ def start(args, verify, screen=None):
         raise ValueError('Choose a project separate from the installation, or run openrattle --tour.')
     with project(root) as state:
         if args.check:
-            tell(report(Policy(state, tell, verify=verify)))
+            policy = Policy(state, tell, verify=verify)
+            journal = Workspace(root, policy, tell, confirm).journal
+            if journal.pending:
+                tell(journal.summary())
+                return 1
+            tell(report(policy))
             return 0
         if args.astra:
-            provider = Astra()
+            provider = Astra(read_pages=args.read_pages, repo_search=args.repo_search)
         else:
             url = args.url or os.environ.get('OPENRATTLE_URL', 'http://127.0.0.1:8080')
-            model = args.model or os.environ.get('OPENRATTLE_MODEL', 'qwythos-35b')
-            provider = Provider(url, model, os.environ.get('OPENRATTLE_KEY', ''), args.stream)
+            model = args.model or os.environ.get('OPENRATTLE_MODEL', 'qwen4-35b')
+            provider = Provider(url, model, os.environ.get('OPENRATTLE_KEY', ''), stream=args.stream,
+                                read_pages=args.read_pages, repo_search=args.repo_search)
         return workspace_session(args, root, state, provider, verify, screen)
 
 
@@ -380,6 +496,8 @@ def main():
     mode.add_argument('--doctor', action='store_true', help='check local installation without contacting a provider')
     mode.add_argument("--check", action="store_true", help="replay local cases offline and exit")
     mode.add_argument("--ask", metavar="TASK", help="handle one request and exit; approvals still require a terminal")
+    mode.add_argument("--python-change", metavar="TASK", help="require a reviewed Python edit and current unittest results")
+    mode.add_argument("--stage-python", metavar="TASK", help="stage reviewed Python changes outside the project and test the candidate")
     mode.add_argument('--settings', action='store_true', help='open settings on their own, without a project or model')
     display = parser.add_mutually_exclusive_group()
     display.add_argument("--tui", action="store_true", help="require the full-screen interface (automatic on supported terminals)")
@@ -389,13 +507,35 @@ def main():
     parser.add_argument('--plan', action='store_true', help='start with read-only model tools')
     parser.add_argument('--stream', action='store_true', help='request streaming Chat Completions; TUI previews answer text')
     parser.add_argument("--astra", action="store_true", help="use GPT-6.3 Astra via your local OpenCode Xingchi connection")
-    parser.add_argument("--url", help="Chat Completions base URL or full /v1/responses endpoint")
+    parser.add_argument("--url", help="Chat Completions base URL, /v1/responses or /v1/messages endpoint")
     parser.add_argument("--model", help="model ID for a direct endpoint")
-    parser.add_argument("--budget", type=int, default=os.environ.get("OPENRATTLE_BUDGET", "24"),
-                        help="tool attempts per user request (1–64)")
+    parser.add_argument("--ponytail", action="store_true", help="use compact Ponytail coding guidance")
+    parser.add_argument("--read-pages", action="store_true", help="allow bounded line ranges on the read tool")
+    parser.add_argument("--repo-search", choices=SEARCH_MODES,
+                        help="enable filename globs (files) or globs plus Python name lookup (python)")
+    parser.add_argument("--reserve-verification", action="store_true",
+                        help="reserve room for a full read, edit, test and answer on finite Python changes")
+    parser.add_argument("--compact-context", action="store_true",
+                        help="shorten repeated or pre-edit reads and prompt for a report after passing Python tests")
+    parser.add_argument("--parallel-reads", action="store_true",
+                        help="collect 2–4 independent full-file reads together, rechecking the group before delivery")
+    parser.add_argument("--budget", type=tool_budget, default=os.environ.get("OPENRATTLE_BUDGET", argparse.SUPPRESS),
+                        help="positive tool count or unlimited (interactive: unlimited; one-shot and pipes: 24)")
     args = parser.parse_args()
-    if not 1 <= args.budget <= MAX_BATCH:
-        parser.error("budget must be 1–64")
+    one_shot = args.ask is not None or args.python_change is not None or args.stage_python is not None
+    if not hasattr(args, "budget"):
+        interactive_turn = not one_shot and sys.stdin.isatty() and sys.stdout.isatty()
+        args.budget = None if interactive_turn else 24
+    if args.plan and (args.python_change is not None or args.stage_python is not None):
+        parser.error('--plan permits only read-only model tools')
+    if args.ask is not None and not args.ask.strip():
+        parser.error("--ask requires a nonempty request")
+    if args.python_change is not None and not args.python_change.strip():
+        parser.error("--python-change requires a nonempty request")
+    if args.stage_python is not None and not args.stage_python.strip():
+        parser.error("--stage-python requires a nonempty request")
+    if args.tui and (one_shot or args.check or args.demo or args.doctor):
+        parser.error("--tui is for interactive sessions; omit --ask, --python-change, --stage-python, --check, --demo and --doctor")
     if args.directory and args.workspace:
         parser.error('choose either a directory or --workspace')
     if args.settings and (args.plain or args.directory or args.workspace or args.astra or args.url or args.model
@@ -403,10 +543,6 @@ def main():
         parser.error('--settings opens the interactive terminal without a project or model')
     if args.astra and (args.url is not None or args.model is not None or args.stream):
         parser.error('--astra selects its own provider and model; omit --url, --model and --stream')
-    if args.ask is not None and not args.ask.strip():
-        parser.error("--ask requires a nonempty request")
-    if args.tui and (args.ask is not None or args.check or args.demo or args.doctor):
-        parser.error('--tui is for interactive sessions; omit --ask, --check, --demo and --doctor')
     try:
         if args.doctor:
             return doctor()
@@ -439,7 +575,7 @@ def main():
             return curses.wrapper(launch)
         except curses.error as exc:
             raise RuntimeError('Terminal error. Check completed edits before restarting with --plain.') from exc
-    except (OSError, RuntimeError, ValueError, RecursionError, subprocess.TimeoutExpired) as exc:
+    except (OSError, RuntimeError, ValueError, RecursionError, subprocess.TimeoutExpired, Refused) as exc:
         print(f"OpenRattle stopped: {visible(exc)}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

@@ -1,0 +1,45 @@
+{
+  "schema": "openrattle/m5-checks-v1",
+  "revision": "cbd0b0cf51d05b1fce4a16abd6f93665e8cc16c9",
+  "gate": "6e923954252bb898c82b7ee99db900145f921fd5662ca65cc77aa3cc66e3dff7",
+  "histories": "0ea8e88bcb024feab51a31ec3a1eb82f239490a9454a0db904fbaf5252c6c0ad",
+  "model": "3ea96c73ce6cca6bc0a4a376016aaa29a6c31c8a3c7381409f199e35da8e6c67",
+  "results": {
+    "ordered": "consistent",
+    "reverse": "consistent",
+    "lost before": "inconclusive",
+    "lost after": "inconclusive",
+    "overlap": "consistent",
+    "cancelled": "consistent",
+    "stale": "violated",
+    "same client": "violated",
+    "duplicate effect": "violated",
+    "wrong resource": "violated",
+    "future": "violated"
+  },
+  "totals": {
+    "consistent": 4,
+    "inconclusive": 2,
+    "violated": 5
+  },
+  "blood_source": "f3fc22cb0beab5bef698feaf274a7d472deb61af",
+  "pins": {
+    "blood": "94a976eface5c6d2aa6e47ecc67791e0efbd041c6cc01b56c430428855e3d654",
+    "verify": "07a54cd6df732e476283257990e2c72249c0ace034529adf867281a587190ebb",
+    "std-store": "62e6680d062f48ac47656ea7ce9c7abfd2a104393e13d3e6e5a713933c87d5a1"
+  },
+  "blood_cc": "18d64d8feea51be92cb5e48c7127cd4e904c85b3c33d13e3b557a73b897ce4a8",
+  "tests_per_engine": 45,
+  "engines": [
+    {
+      "engine": "vm",
+      "target": "x86_64-unknown-linux-gnu",
+      "compiler": "304e45c17970d7fe438f25f2668b03057447f45fb0fcbbce49c83eeae045dd54"
+    },
+    {
+      "engine": "native",
+      "target": "x86_64-unknown-linux-gnu",
+      "compiler": "304e45c17970d7fe438f25f2668b03057447f45fb0fcbbce49c83eeae045dd54"
+    }
+  ]
+}

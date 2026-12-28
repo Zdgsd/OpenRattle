@@ -2,11 +2,15 @@
 
 Read README.md, ROADMAP.md, STRATEGY.md and CONTRIBUTING.md before changing code, specifications or project claims.
 
+For OpenRattle 2.0 work, resume from [the work board](plans/openrattle-2.0.md) and [M6–M10 gates](docs/DEVELOPMENT-PLAN.md#m6m10-delivery-plan). Reconcile the board with the working tree first. During a requested swarm, only the coordinator updates assignments, evidence and the next action. A saved plan grants no permissions.
+
 ## Project identity and status
 
 OpenRattle is an independent coding-agent experiment built with Rattle. It is not an official OpenCode port and is not affiliated with OpenCode, Anthropic or the Open Rattle community fork at openrattleorg/rattle.
 
 The workspace terminal (`./openrattle`, `openrattle_cli/`, `//:gate`) uses structured tools, native dispatch, explicit change/test review and local decision replay. See docs/WORKSPACE.md for the trust boundary. The separate benchmark REPL offers run and read. Its run invokes sh -c under the user's permissions with no sandbox or human approval gate.
+
+Use Qwen4 35B (`qwen4-35b`) for new live benchmarks. Follow the [M0 protocol](benchmark/README.md#m0-workspace-calibration) and check served weights, draft weights and the expected server alias separately. A routing label alone cannot establish model identity. If unavailable or inconsistent, report the blocker and continue with offline controls. Never substitute Astra. Keep the published pilot and B1 data frozen, including their recorded model IDs.
 
 The package manifest keeps proved = false. The REPL binary is configured unproved. Some library modules are explicitly excluded from proof in BUILD.bazel. Do not describe the whole agent as fully verified or production-safe.
 

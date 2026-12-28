@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from openrattle_cli import terminal
+from openrattle_cli import parallel, runner, terminal
 from openrattle_cli.policy import GATE, ROOT
 from openrattle_cli.provider import envelope, function_call
 from openrattle_cli.session import Session
@@ -47,6 +47,8 @@ class Window:
 
     def get_wch(self):
         key = next(self.keys)
+        if key is KeyboardInterrupt:
+            raise KeyboardInterrupt
         if key is None:
             raise curses.error('timeout')
         if key == curses.KEY_RESIZE:
@@ -396,6 +398,18 @@ class TerminalTests(unittest.TestCase):
         self.assertNotIn('0 reads ·', frames)
         self.assertNotIn('hello', frames)
 
+    def test_unlimited_budget_is_visible_and_can_be_limited_and_reset(self):
+        ui = self.screen([*'tool limit', curses.KEY_LEFT, '\x1b', None, *'tool limit', '\x12', '\x1b', None],
+                         width=116, height=34)
+        session = self.attach(ui)
+        session.budget = ui.budget = None
+        ui.tell('Ready')
+        self.assertIn('unlimited', self.window.frames[-1])
+        terminal.command(session, '/settings', ui)
+        self.assertEqual(session.budget, 24)
+        terminal.command(session, '/settings', ui)
+        self.assertIsNone(session.budget)
+
     def test_standalone_settings_and_project_selector_work_without_a_model(self):
         win = Window([*'scrollbar', curses.KEY_RIGHT, '\x1b', None], width=56, height=16)
         with patch.dict(os.environ, HOME=str(self.folder), TERM='xterm'), \
@@ -578,6 +592,12 @@ class TerminalTests(unittest.TestCase):
         self.assertIn('OpenRattle', self.window.frames[0])
         self.assertIn('fixture', self.window.frames[0])
 
+    def test_complete_staged_review_commands(self):
+        ui = self.screen('/rev\t\n/roll\t\n/retr\t\n')
+        self.assertEqual(ui.read(), '/review-python')
+        self.assertEqual(ui.read(), '/rollback-candidate')
+        self.assertEqual(ui.read(), '/retry-repair')
+
     def test_approval_is_fresh_exact_and_separate_from_history(self):
         ui = self.screen([*'yes\n', curses.KEY_UP, '\n', *'YES\n', 'y', '\x1b', None, *'yes\n', '\x04'])
         self.assertEqual(ui.read(), 'yes')
@@ -598,6 +618,17 @@ class TerminalTests(unittest.TestCase):
         self.assertFalse(ui.confirm('Apply this exact change?'))
         self.assertEqual(ui.read(), '/status')
         self.assertEqual(self.window.wait, -1)
+
+    def test_restore_requires_displaying_the_current_partial_diff_through_its_last_page(self):
+        ui = self.screen([*'yes\n', *([curses.KEY_NPAGE] * 4), *'yes\n'])
+        ui.tell('Model · earlier proposal')
+        ui.tell('Replace this private candidate:\n' + '-old\n' * 18 + 'With this earlier partial fix (still failing):\n+restored')
+        question = 'Restore this partial fix privately for a new repair request?'
+        self.assertFalse(ui.confirm(question))
+        self.assertIn('Replace this private candidate:', self.window.frames[-1])
+        self.assertNotIn('earlier proposal', self.window.frames[-1])
+        self.assertTrue(ui.confirm(question))
+        self.assertIn('+restored', self.window.frames[-1])
 
     def test_small_screen_suspends_input_and_long_review_is_pageable(self):
         ui = self.screen([*'yes\n', curses.KEY_RESIZE, curses.KEY_NPAGE, curses.KEY_NPAGE,
@@ -645,6 +676,58 @@ class TerminalTests(unittest.TestCase):
             finally:
                 if process.poll() is None:
                     process.kill()
+
+    @unittest.skipUnless(GATE.is_file(), 'build //:gate for native sessions')
+    def test_parallel_approvals_and_interruptions_match_across_workspace_clients(self):
+        for mode in ('ask', 'python-change', 'stage-python'):
+            for client in ('tui', 'plain', 'once', 'pipe'):
+                for answer in ('yes', 'no', ' yes ', 'deny test', 'interrupt') if client != 'pipe' else ('yes',):
+                    with self.subTest(mode=mode, client=client, answer=answer):
+                        self.review_case(mode, client, answer)
+
+    def review_case(self, mode, client, answer):
+        path = self.root / 'app.py'
+        path.write_text('value = 0\n')
+        (self.root / 'lib.py').write_text('other = 2\n')
+        pair = [function_call(p, 'read', json.dumps({'path': p})) for p in ('app.py', 'lib.py')]
+        edit = function_call('e', 'edit', '{"path":"app.py","old":"0","new":"1"}')
+        replies = [envelope('', pair), envelope('', [edit]), envelope('', [function_call('t', 'test', '{}')]),
+                   envelope('done', [])]
+        args = ['openrattle', '--workspace', str(self.root), '--parallel-reads', '--budget', '5']
+        task = 'fix' if mode == 'ask' else f'/{mode} fix'
+        interactive = client in ('tui', 'plain')
+        args += ['--' + client] if interactive else ['--' + mode, 'fix']
+        approved = client != 'pipe' and answer in ('yes', 'deny test')
+        tested = approved and answer == 'yes'
+        interrupted = answer == 'interrupt'
+        answers = ['yes', 'no' if answer == 'deny test' else 'yes'] if approved else [answer]
+        keys = [KeyboardInterrupt] if interrupted else list('\n'.join(answers) + '\n')
+        win = Window([*task, '\n', *keys, *'/quit\n'])
+        lines = [KeyboardInterrupt] if interrupted else answers
+        lines = [task, *lines, '/quit'] if interactive else lines
+        report = '.\n' + '-' * 70 + '\nRan 1 test in 0.001s\n\nOK\n'
+        with tempfile.TemporaryDirectory() as state, patch.dict(os.environ, XDG_STATE_HOME=state, TERM='xterm'), \
+                patch('sys.stdin.isatty', return_value=client != 'pipe'), patch('sys.stdout.isatty', return_value=True), \
+                patch('curses.wrapper', side_effect=lambda fn: fn(win)), patch('sys.stdout.write'), \
+                patch('sys.argv', args), patch('builtins.input', side_effect=lines) as stdin, \
+                patch.object(terminal.Provider, '__call__', side_effect=replies) as ask, \
+                patch.object(parallel, 'ordered', wraps=parallel.ordered) as groups, \
+                patch.object(runner, 'BWRAP', Path('/usr/bin/true')), patch.object(runner, 'sandbox', return_value=(0, report)) as run:
+            status = terminal.main()
+            data = json.loads(next(Path(state).rglob('journal.json')).read_bytes())['requests'][-1]
+            self.assertEqual(path.read_text(), 'value = 1\n' if approved and mode != 'stage-python' else 'value = 0\n')
+            self.assertEqual(any(Path(state).rglob('candidate.json')), approved and mode == 'stage-python')
+            self.assertEqual(run.call_count, int(tested))
+            self.assertEqual(groups.call_count, 1)
+            self.assertEqual(ask.call_count, 2 + approved + tested)
+            if client in ('pipe', 'tui'):
+                stdin.assert_not_called()
+            end = 'answered' if tested else 'interrupted' if interrupted else 'declined'
+            self.assertEqual(data['end']['outcome'], end)
+            events = [call['events'][-1] for call in data['calls']]
+            expected = ['completed', 'completed' if tested else 'declined'] if approved else ['cancelled' if interrupted else 'declined']
+            self.assertEqual(events, ['read-only', 'read-only', *expected])
+            self.assertEqual(status, 0 if interactive or tested else 130 if interrupted else 1)
 
     @unittest.skipUnless(GATE.is_file(), 'build //:gate for native sessions')
     def test_auto_tui_runs_real_review_and_commands_once_and_plain_remains_available(self):

@@ -1,0 +1,8 @@
+Package {
+    name: "openrattle-loop"
+    src: "."
+    deps: [Dep { name: "verify", source: .Path { path: "../pkg/verify" } }]
+    caps: []
+    test_caps: []
+    batches: [Batch { name: "loop", marks: [.Test, .Leaf], include: ["openrattle/*.blood"] }]
+}

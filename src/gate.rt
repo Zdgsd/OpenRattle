@@ -17,55 +17,123 @@ fn batch(cap: usize) -> Loop {
     Loop::new(tools, cap)
 }
 
-fn number(text: &str) -> usize {
-    assert!(text.len() > 0 && text.len() <= 3);
+fn number(text: &str) -> Option<usize> {
+    if text.len() == 0 || text.len() > 3 { return None; }
     let mut n = 0;
     for c in text.as_bytes() {
-        assert!(*c >= b'0' && *c <= b'9');
+        if *c < b'0' || *c > b'9' { return None; }
         n = n * 10 + (*c - b'0') as usize;
     }
-    n
+    Some(n)
 }
 
-fn bit(text: &str) -> bool {
-    assert!(text == "1" || text == "0");
-    text == "1"
-}
-
-// A batch reserves admitted IDs until every proposal in it is decided.
-fn close_batch(state: &mut Loop) {
-    while state.pending.len() > 0 {
-        let id = state.pending[0].id.clone();
-        assert!(state.complete(&id));
-    }
+fn bit(text: &str) -> Option<bool> {
+    if text == "1" { Some(true) } else if text == "0" { Some(false) } else { None }
 }
 
 #[unconfined]
 fn main() -> ExitCode {
+    match run() {
+        Some(()) => ExitCode::SUCCESS,
+        None => ExitCode::FAILURE,
+    }
+}
+
+#[unconfined]
+fn run() -> Option<()> {
     let stdin = io::stdin();
     let mut state = batch(0);
     loop {
         let mut line = String::new();
         match stdin.read_line(&mut line) {
             Ok(0) => {
-                close_batch(&mut state);
-                return ExitCode::SUCCESS;
+                state.close_batch();
+                return Some(());
             }
-            Err(_) => return ExitCode::FAILURE,
+            Err(_) => return None,
             Ok(_) => {}
         }
         let mut fields = line.split_whitespace();
-        let op = fields.next().unwrap_or("");
-        let a = fields.next().unwrap_or("");
+        let op = fields.next()?;
+        let a = fields.next()?;
         let b = fields.next().unwrap_or("");
+        if op == "group" || op == "publish" {
+            let c = bit(fields.next()?)?;
+            if fields.next().is_some() { return None; }
+            let allowed = if op == "group" {
+                tool_loop::may_group(number(a)?, bit(b)?, c)
+            } else {
+                tool_loop::may_publish(bit(a)?, bit(b)?, c)
+            };
+            if allowed { println!("allow"); } else { println!("deny"); }
+            continue;
+        }
+        if op == "reserve" {
+            let phase = number(b)?;
+            let action = number(fields.next()?)?;
+            if phase > 2 || action > 3 || fields.next().is_some() { return None; }
+            if tool_loop::leaves_room(number(a)?, phase, action) {
+                println!("allow");
+            } else {
+                println!("deny");
+            }
+            continue;
+        }
+        if op == "repair" {
+            let room = bit(fields.next()?)?;
+            if fields.next().is_some() { return None; }
+            if tool_loop::may_repair(number(a)?, bit(b)?, room) {
+                println!("allow");
+            } else {
+                println!("deny");
+            }
+            continue;
+        }
+        if op == "promote" {
+            let current = bit(fields.next()?)?;
+            let approved = bit(fields.next()?)?;
+            if fields.next().is_some() { return None; }
+            if tool_loop::may_promote(bit(a)?, bit(b)?, current, approved) {
+                println!("allow");
+            } else {
+                println!("deny");
+            }
+            continue;
+        }
+        if op == "advance" {
+            let same = bit(fields.next()?)?;
+            let live = bit(fields.next()?)?;
+            if fields.next().is_some() { return None; }
+            if tool_loop::may_advance(number(a)?, number(b)?, same, live) {
+                println!("allow");
+            } else {
+                println!("deny");
+            }
+            continue;
+        }
+        if op == "evidence" {
+            let current = bit(a)?;
+            let success = bit(b)?;
+            let exercised = bit(fields.next()?)?;
+            if fields.next().is_some() { return None; }
+            if tool_loop::supports_change(current, success, exercised) {
+                println!("CandidateReady");
+            } else if current && !success {
+                println!("VerificationFailed");
+            } else {
+                println!("VerificationIncomplete");
+            }
+            continue;
+        }
         if fields.next().is_some() {
-            return ExitCode::FAILURE;
+            return None;
         }
         if op == "batch" && b.len() == 0 {
-            close_batch(&mut state);
-            state = batch(number(a));
+            let cap = number(a)?;
+            state.close_batch();
+            state = batch(cap);
         } else if op == "call" && b.len() > 0 {
-            let id = if number(a) == 0 { "" } else { a };
+            let id = if number(a)? == 0 { "" } else { a };
             match state.attempt(id, b, "") {
                 Some(Verdict::Run { .. }) => println!("run"),
                 Some(Verdict::Duplicate { .. }) => println!("duplicate"),
@@ -74,11 +142,11 @@ fn main() -> ExitCode {
                 None => println!("cut"),
             }
         } else if op == "apply" {
-            if tool_loop::may_apply(bit(a), bit(b)) { println!("allow"); } else { println!("deny"); }
+            if tool_loop::may_apply(bit(a)?, bit(b)?) { println!("allow"); } else { println!("deny"); }
         } else if op == "reads" {
-            if tool_loop::pause_reads(number(a), bit(b)) { println!("pause"); } else { println!("continue"); }
+            if tool_loop::pause_reads(number(a)?, bit(b)?) { println!("pause"); } else { println!("continue"); }
         } else {
-            return ExitCode::FAILURE;
+            return None;
         }
     }
 }

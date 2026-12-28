@@ -162,7 +162,7 @@ def settings(ui, focus=0):
     if session is not None:
         group = 'Agent · this run only'
         options += (Setting('plan', 'Mode', group, 'Plan permits only list, read and search', False),
-                    Setting('budget', 'Tool limit', group, f'Attempts per request · launch cap {ui.budget}', ui.budget),
+                    Setting('budget', 'Tool limit', group, f'Attempts per request · launch cap {ui.budget or "unlimited"}', ui.budget),
                     Setting('stream', 'Streaming', group, 'Preview text from Chat Completions only', False),
                     Setting('model', 'Model', group, 'Offline tour · exit to connect' if ui.tour else
                             'Open connections · switching clears chats', None))
@@ -175,7 +175,7 @@ def settings(ui, focus=0):
         if key == 'plan':
             return 'Plan' if session.plan else 'Build'
         if key == 'budget':
-            return str(session.budget)
+            return str(session.budget or 'unlimited')
         if key == 'model':
             return ui.model
         if key == 'stream' and not streaming():
@@ -201,7 +201,13 @@ def settings(ui, focus=0):
         elif key == 'model' and event in ENTER and not ui.tour:
             choose_model(session, '', ui)
         elif key == 'budget':
-            session.budget = ui.budget if reset else min(ui.budget, max(1, session.budget + direction))
+            if reset:
+                session.budget = ui.budget
+            elif session.budget is None:
+                session.budget = 24
+            else:
+                limit = max(1, session.budget + direction)
+                session.budget = min(ui.budget, limit) if ui.budget is not None else limit
         elif key == 'plan' and not reset:
             session.plan = not session.plan
         elif key == 'stream' and streaming():

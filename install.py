@@ -16,12 +16,16 @@ ROOT = Path(__file__).resolve().parent
 BAZEL = 'https://releases.bazel.build/9.3.1/release/bazel-9.3.1-linux-x86_64'
 COMPILER = ('https://github.com/rattle-foundation/rattle/releases/download/'
             'v0.1.0-preview.2/rattle-x86_64-linux.tar.xz')
-APP = ('LICENSE', 'notices/opencode/LICENSE', 'openrattle', 'docs/WORKSPACE.md', 'benchmark/__init__.py', 'benchmark/replay.py',
+APP = ('LICENSE', 'notices/opencode/LICENSE', 'notices/skills.txt', 'openrattle', 'docs/WORKSPACE.md',
+       'benchmark/__init__.py', 'benchmark/replay.py',
        'benchmark/replay_checks.py', 'benchmark/proof/Lib.antt', 'benchmark/proof/antt-project.json',
        'openrattle_cli/__init__.py', 'openrattle_cli/demo.py', 'openrattle_cli/policy.py',
        'openrattle_cli/provider.py', 'openrattle_cli/render.py', 'openrattle_cli/runner.py',
        'openrattle_cli/session.py', 'openrattle_cli/settings.py', 'openrattle_cli/state.py', 'openrattle_cli/terminal.py',
-       'openrattle_cli/dialogs.py', 'openrattle_cli/panels.py',
+       'openrattle_cli/dialogs.py', 'openrattle_cli/panels.py', 'openrattle_cli/candidate.py',
+       'openrattle_cli/evidence.py', 'openrattle_cli/journal.py', 'openrattle_cli/parallel.py',
+       'openrattle_cli/planning.py', 'openrattle_cli/repair.py', 'openrattle_cli/review.py',
+       'openrattle_cli/skills.py', 'openrattle_cli/usage.py',
        'openrattle_cli/tui.py', 'openrattle_cli/workspace.py')
 
 
@@ -48,7 +52,7 @@ def build(folder):
         raise ValueError('The preview compiler requires AVX2. Use the offline installer instead.')
     print('1/3  Fetching pinned Rattle sources in a temporary directory…', flush=True)
     src = folder / 'src'
-    for name in ('src', 'tools/rattle-wiring'):
+    for name in ('src', 'specs', 'proofs', 'tools/rattle-wiring'):
         shutil.copytree(ROOT / name, src / name)
     for name in ('MODULE.bazel', 'BUILD.bazel', 'rattle.toml', 'tools/setup-rattle-source.sh'):
         shutil.copyfile(ROOT / name, src / name)
