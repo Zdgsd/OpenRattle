@@ -1,5 +1,6 @@
 """Local HTTP fixtures only. No account, network service or external model required."""
 import base64
+import io
 import json
 import subprocess
 import tempfile
@@ -86,6 +87,29 @@ class UsageTests(unittest.TestCase):
 
 
 class ProviderTests(unittest.TestCase):
+    def test_stream_previews_only_text_and_waits_for_complete_calls(self):
+        def event(delta, end=None):
+            return b'data: ' + json.dumps({'choices': [{'index': 0, 'delta': delta, 'finish_reason': end}]}).encode() + b'\r\n\r\n'
+
+        chunks = (event({'role': 'assistant', 'content': 'Looking'}) + event({'content': ' now'}) +
+                  event({'tool_calls': [{'index': 0, 'type': 'function', 'id': 'first',
+                                         'function': {'name': 'read', 'arguments': '{"path":'}}]}) +
+                  event({'tool_calls': [{'index': 0, 'function': {'arguments': '"a.py"}'}}]}, 'tool_calls'))
+        done = b'data: [DONE]\n\n'
+        preview = []
+        usage = b'data: {"choices":[],"usage":{"total_tokens":30}}\n\n'
+        raw = provider.read_stream(io.BytesIO(chunks + usage + done), preview.append)
+        text, calls = provider.parse_reply(raw)
+        self.assertEqual(text, 'Looking now')
+        self.assertEqual(preview, ['Looking', ' now'])
+        self.assertEqual(provider.arguments(calls[0]['function']), {'path': 'a.py'})
+        self.assertEqual(raw['usage']['total_tokens'], 30)
+        for partial in (chunks, chunks + event({'content': 'late'}) + done, event({'content': 'hi'}) + done,
+                        chunks.replace(b'"index": 0', b'"index": 2') + done,
+                        chunks.replace(b'"tool_calls"}', b'"length"}') + done, b'x' * 524289):
+            with self.assertRaises(ValueError):
+                provider.parse_reply(provider.read_stream(io.BytesIO(partial), preview.append))
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -102,6 +126,20 @@ class ProviderTests(unittest.TestCase):
                 sent.append((self.path, self.headers.get("Authorization"),
                              json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
                 reply = replies.pop(0)
+                if isinstance(reply, threading.Event):
+                    reply.set()
+                    self.connection.settimeout(4)
+                    try:
+                        self.rfile.read(1)
+                    except TimeoutError:
+                        pass
+                    return
+                if isinstance(reply, bytes):
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/event-stream')
+                    self.end_headers()
+                    self.wfile.write(reply)
+                    return
                 raw = json.dumps(reply).encode()
                 self.send_response(reply.get("http", 200))
                 self.send_header("Content-Length", str(len(raw)))
@@ -231,6 +269,39 @@ class ProviderTests(unittest.TestCase):
         for usage in [None, {"input_tokens": 5}, {"input_tokens": 5, "output_tokens": True},
                       {"input_tokens": 5, "output_tokens": 1, "cache_read_input_tokens": -1}]:
             self.assertIsNone(provider.messages_reply(final | {"usage": usage})["usage"])
+
+    def test_only_chat_can_stream_and_keeps_selected_search_schema(self):
+        for suffix in ('/v1/messages', '/v1/responses'):
+            with self.assertRaisesRegex(ValueError, 'Chat Completions'):
+                provider.Provider(self.url + suffix, 'fixture', '', stream=True)
+        api = provider.Provider(self.url, 'fixture', '', stream=True, read_pages=True, repo_search='python')
+        self.replies.append(b'data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+        self.assertEqual(provider.parse_reply(api([])), ('ok', []))
+        self.assertEqual(self.sent[0][2]['tools'], provider.tool_schemas(True, 'python'))
+
+    def test_cancel_closes_the_live_request_and_allows_another_stream(self):
+        api = provider.Provider(self.url, 'fixture', '', stream=True)
+        started = threading.Event()
+        self.replies.extend([started, b'data: {"choices":[{"index":0,"delta":{"content":"ok"},'
+                             b'"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'])
+        stopped = []
+
+        def first():
+            try:
+                api([])
+            except ValueError:
+                stopped.append(True)
+
+        thread = threading.Thread(target=first, daemon=True)
+        thread.start()
+        self.assertTrue(started.wait(timeout=2))
+        api.cancel()
+        thread.join(timeout=2)
+        self.assertEqual(stopped, [True])
+        text = []
+        self.assertEqual(provider.parse_reply(api([], text.append)), ('ok', []))
+        self.assertEqual(text, ['ok'])
+        self.assertTrue(all(body['stream'] for _, _, body in self.sent))
 
     def test_responses_translates_function_calls_and_results(self):
         api = provider.Provider(self.url + "/v1/responses", "fixture", "example", read_pages=True, repo_search="python")

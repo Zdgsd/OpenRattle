@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Package a local, already built Linux agent and checker. No downloads or installer."""
+"""Package the built Linux agent and checker as an offline installer or tarball."""
 import argparse
 import hashlib
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
+import zipapp
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = ROOT.parent / "rattle-fork"
+sys.path.insert(0, str(ROOT))
+from install import APP  # noqa: E402
 
 
 def copy(src, target):
@@ -25,13 +29,9 @@ def notices(source, out):
 
 
 def stage(folder):
-    for name in ("LICENSE", "notices/skills.txt", "openrattle", "docs/WORKSPACE.md",
-                 "benchmark/__init__.py", "benchmark/replay.py",
-                 "benchmark/replay_checks.py", "benchmark/proof/Lib.antt", "benchmark/proof/antt-project.json"):
+    for name in APP:
         copy(ROOT / name, folder / name)
     (folder / "openrattle").chmod(0o755)
-    for file in (ROOT / "openrattle_cli").glob("*.py"):
-        copy(file, folder / file.relative_to(ROOT))
     for src, name in [(ROOT / "bazel-bin/gate", "gate"),
                       (UPSTREAM / "antt/target/release/antt", "antt/bin/antt")]:
         target = folder / "runtime" / name
@@ -64,13 +64,19 @@ def stage(folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path, help="new .tar.gz path")
+    parser.add_argument("archive", type=Path, help="new .pyz installer or .tar.gz archive")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp) / "openrattle-linux-x86_64"
         stage(folder)
-        with tarfile.open(args.archive, "x:gz") as archive:
-            archive.add(folder, arcname=folder.name)
+        if args.archive.suffix == '.pyz':
+            copy(ROOT / 'install.py', folder / '__main__.py')
+            with args.archive.open('xb') as out:
+                zipapp.create_archive(folder, out, compressed=True, interpreter='/usr/bin/env -S python3 -IB')
+            args.archive.chmod(0o755)
+        else:
+            with tarfile.open(args.archive, "x:gz") as archive:
+                archive.add(folder, arcname=folder.name)
     print(hashlib.sha256(args.archive.read_bytes()).hexdigest(), args.archive)
 
 

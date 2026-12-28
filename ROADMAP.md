@@ -137,7 +137,7 @@ Build coding-agent features on top of the policy and execution boundary:
 
 ## Phase 5 — Provider and protocol hardening
 
-**Status: in progress.** The workspace agent supports non-streaming Chat Completions, Responses and a subset of Anthropic Messages with function tools, plus optional stateless Astra generation over an authenticated local OpenCode v2 connection. The [protocol fixtures](tests/test_providers.py) include a NIM-style Chat request. Live compatibility is deployment-specific. The pilot provider retains its original wire dialect.
+**Status: in progress.** The workspace agent supports Chat Completions with optional text streaming, non-streaming Responses and a subset of Anthropic Messages with function tools, plus optional stateless Astra generation over an authenticated local OpenCode v2 connection. The [protocol fixtures](tests/test_providers.py) include a NIM-style Chat request. Live compatibility is deployment-specific. The pilot provider retains its original wire dialect.
 
 - [ ] Define a provider-neutral request and response model.
 - [x] Require complete structured tool calls. The explicit Astra adapter requires a JSON envelope and never interprets ordinary prose as calls.
@@ -151,7 +151,7 @@ Build coding-agent features on top of the policy and execution boundary:
 
 ## Phase 6 — Terminal experience
 
-**Status: in progress.** The full-screen interface and `--plain` share a session, project notes and skills, diff review, undo, offline checks and a reviewed earlier pause after a repeated read incident. `--ask` runs a single request. History and undo last for the current session.
+**Status: in progress.** The [Linux installer](README.md#install-the-linux-preview), `--settings` and `--tour` support a guided first run. The TUI has searchable [terminal preferences](docs/WORKSPACE.md#terminal-settings), live theme previews, a session dashboard, a read-only edit browser, a task checklist, transcript search and in-memory chat tabs. Both interfaces share Plan and Build modes, project memory, diff review, undo and local checks. `--ask` runs a single request. Durable chat resume and provider-side cancellation remain open.
 
 - [x] Interactive TUI with task history, tool activity, scrollable review and request summaries.
 - [x] Uncapped interactive turns, optional finite limits, provider-time output tok/s, selective project-note deletion, bundled ECC prompts and an opt-in Ponytail mode.
@@ -159,7 +159,7 @@ Build coding-agent features on top of the policy and execution boundary:
 - [x] Capture a content-minimized first dispatch difference per batch; replay saved cases and contrasts before the next session.
 - [x] Compare a fixed read policy candidate to historical controls and require explicit selection.
 - [ ] Evaluate skill usefulness, false pauses and the cost of automatic checks on independently graded tasks.
-- [ ] Clear display of proof status, assumptions and unverified boundaries.
+- [x] Display local replay status, AnTT scope and unproved boundaries on the dashboard’s Checks page.
 - [ ] Session resume and cancellation.
 
 The UI may remain partly or entirely outside the verified core. It must never display a stronger verification claim than the underlying evidence supports.

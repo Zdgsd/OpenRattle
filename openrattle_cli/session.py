@@ -2,6 +2,7 @@
 import json
 import re
 import time
+from collections import deque
 from pathlib import Path
 
 from . import parallel, usage
@@ -79,13 +80,22 @@ class ReadContext:
 
 
 class Session:
-    def __init__(self, workspace, provider, budget, *, ponytail=False, read_pages=False, repo_search=None,
+    def __init__(self, workspace, provider, budget, *, view=None, ponytail=False, read_pages=False, repo_search=None,
                  reserve_verification=False, compact_context=False, parallel_reads=False, finish_hint=None):
         self.workspace = workspace
         self.policy = workspace.policy
         self.state = self.policy.state
         self.tell = workspace.tell
-        self.provider, self.budget = provider, budget
+        self.provider = provider
+        self.budget: int | None = budget
+        self.view = view
+        self.plan = False
+        self.tasks: list[tuple[bool, str]] = []
+        self.recent = deque(maxlen=32)
+        self.outcomes = deque(maxlen=96)
+        self.turn_number = self.attempts = 0
+        self.last_budget = budget
+        self.tokens = None
         self.ponytail = ponytail
         self.read_pages = read_pages
         self.repo_search = repo_search
@@ -158,6 +168,11 @@ class Session:
 
     def tool(self, fn, attempt):
         name = fn["name"]
+        if self.plan and name in ('edit', 'test'):
+            attempt['events'] = ['refused']
+            refusal = 'Plan mode is read-only. Only the user can switch to /build.'
+            self.tell(f'Skipped · {name} · {refusal}')
+            return refusal, None
         # Repair setup has its own preflight. Classify model calls before a retry clears the receipt.
         phase = self.verification_phase() if self.reserve and attempt["provider"] is not None else None
         if name == "test":
@@ -167,7 +182,7 @@ class Session:
         except (ValueError, RecursionError):
             attempt["events"] = ["invalid"]
             return "Invalid arguments. Follow the tool schema.", None
-        if phase is not None:
+        if phase is not None and self.budget is not None:
             action = name if name in ("edit", "test") else "other"
             if name == "read" and len(args) == 1 and args["path"].endswith(".py"):
                 action = "read"
@@ -203,7 +218,11 @@ class Session:
             detail = " · " + text.partition("\n")[0] if name == "read" and len(args) > 1 else ""
             if name == "search" and "mode" in args:
                 detail = " · " + args["mode"]
-            self.tell(f"{name.capitalize()} · {path}{detail}")
+            label = f"{name.capitalize()} · {path}{detail}"
+            if self.view:
+                self.view.tool(label, text)
+            else:
+                self.tell(label)
             attempt["events"] = ["read-only"]
             # The streak comparison uses the previous round only. A changed
             # result resets it. Results also enter the in-memory chat history.
@@ -232,6 +251,8 @@ class Session:
     def stage(self, prompt, *, repair=False, retry=False, paths=()):
         from .candidate import Candidate
 
+        if self.plan:
+            raise Refused('Plan mode is read-only. Switch to /build before staging.')
         original = self.workspace
         candidate = Candidate(original, repair=repair or retry)
         candidate.begin(prompt if retry else None)
@@ -246,6 +267,11 @@ class Session:
             self.workspace = original
 
     def turn(self, prompt, *, python_change=False):
+        if self.plan and python_change:
+            raise Refused('Plan mode is read-only. Switch to /build before requesting changes.')
+        self.turn_number += 1
+        self.last_budget = self.budget
+        self.tokens = None
         self.checked_workspace = self.workspace
         self.accepted = self.failed_review = None
         self.python_change = python_change
@@ -314,6 +340,7 @@ class Session:
                     self.decision = ("Blocked", outcome)
             stop = self.stop_reason or outcome
             tokens, output = usage.totals(self.phases, outcome)
+            self.tokens = tokens
             spend = f"{tokens:,} tokens" if tokens is not None else "tokens unknown"
             if output is not None and self.provider_seconds > 0:
                 rate = output / self.provider_seconds
@@ -324,6 +351,15 @@ class Session:
                          f"{time.monotonic()-start:.1f}s")
             if stop != outcome:
                 self.last += " · " + stop.replace("_", " ")
+            self.recent.append(f'Turn {self.turn_number} · {self.last}')
+            if journal.active:
+                for n, op in enumerate(journal.active['calls'], journal.active['omitted'] + 1):
+                    result = op.get('result', {})
+                    event = op['events'][-1]
+                    label = 'returned' if event == 'read-only' else result.get('outcome', event)
+                    if 'code' in result:
+                        label = f"process exit {result['code']}"
+                    self.outcomes.append(f"Turn {self.turn_number} · #{n} · {op['tool']} · {label}")
             if self.phases:
                 self.last += "\n" + "\n".join(usage.describe(self.phases))
             if self.repair and self.repair.best and (not self.decision or self.decision[0] != "CandidateReady"):
@@ -346,7 +382,7 @@ class Session:
         started = time.perf_counter()
         try:
             try:
-                raw = self.provider(messages)
+                raw = self.view.request(self.provider, messages) if self.view else self.provider(messages)
             finally:
                 elapsed = time.perf_counter() - started
                 self.provider_seconds += elapsed
@@ -368,6 +404,8 @@ class Session:
     def _turn(self, prompt):
         self.workspace.stale.clear()
         system = SYSTEM + ("\n" + PONYTAIL if self.ponytail else "")
+        if self.plan:
+            system += '\nPlan mode is read-only. Use only list, read and search. Propose steps without editing or testing.'
         if self.python_change:
             system += ("\nPython change request: edit only .py files. Request the test tool after the last edit. "
                        "Describe any missing or failed checks. The user decides whether to accept the change.")
@@ -422,7 +460,7 @@ class Session:
         refused_rounds = 0
         context = ReadContext() if self.compact_context else None
         while remaining is None or remaining > 0:
-            if self.reserve and remaining <= 4:
+            if self.reserve and remaining is not None and remaining <= 4:
                 messages[0] = {"role": "system", "content": system + "\n" + self.verification_hint(remaining)}
             elif self.finish_hint and self.python_change:
                 receipt = self.evidence.receipt

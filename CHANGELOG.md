@@ -25,7 +25,10 @@ All notable changes to OpenRattle are documented here. The format follows [Keep 
 
 ### Changed
 
-- The Linux preview instructions pin `01ea63a`, which includes the [M0–M5 workspace changes](docs/DEVELOPMENT-PLAN.md#milestones). The [production release gate](docs/DEVELOPMENT-PLAN.md#production-release-gate) remains open.
+- The Linux installer and offline bundle include the [M0–M5 workspace changes](docs/DEVELOPMENT-PLAN.md#milestones), review commands and bundled skill notices. The [production release gate](docs/DEVELOPMENT-PLAN.md#production-release-gate) remains open.
+- Interactive requests default to an unlimited tool count. Set `--budget 24` for a finite limit. One-shot and piped requests default to 24, and a single batch remains limited to 64.
+- Direct connections default to `qwen4-35b`. Chat Completions retains optional text streaming; Responses and Anthropic Messages use complete replies.
+- `/plan` enters read-only mode and refreshes any selected Python checklist. `/plan FILE.py ...` selects files without changing mode. Switch to `/build` before staging.
 - Plain and one-shot workspace approvals now require exactly `yes`, matching the full-screen prompt. Surrounding spaces decline the request.
 - The full-screen partial restore review displays the proposed replacement and requires reaching the last page before approval.
 - Python verification now checks the reviewed executables and invalidates stale results before grading, retry or promotion. Older checkpoints without executable digests need fresh verification.

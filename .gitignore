@@ -7,6 +7,11 @@ bazel-*
 # python
 __pycache__/
 
+# Local workspace installers and portable bundles
+OpenRattle-*.pyz
+OpenRattle-*.pyz.sha256
+OpenRattle-*.tar.gz
+
 # CI-local evidence artifact
 evidence-record.json
 
