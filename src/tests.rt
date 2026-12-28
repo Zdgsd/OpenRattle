@@ -191,10 +191,7 @@ fn duplicate_id_not_appended() {
     assert!(l.pending.len() == 1);
 }
 
-/// A3 — a matching result completes exactly its call: `complete` removes
-/// the FIRST pending entry with that id and returns true; the other calls
-/// keep their order. Break it (remove the last match, or remove by the
-/// wrong index) and this fails.
+/// A3 — completing the head leaves the next call available to complete.
 #[test]
 fn complete_matching_removes_first() {
     let mut l = Loop::new(tools(), 4);
@@ -205,6 +202,72 @@ fn complete_matching_removes_first() {
     assert!(l.pending[0].id == "c2");
     assert!(l.complete("c2") == true);
     assert!(l.pending.len() == 0);
+}
+
+fn admit_run(l: &mut Loop, id: &str) {
+    match l.attempt(id, "run", "") {
+        Some(Verdict::Run { id: accepted, .. }) => assert_eq!(accepted.as_str(), id),
+        _ => assert!(false),
+    }
+}
+
+fn assert_completion_state(l: &Loop, spent: usize, pending: &[&str]) {
+    assert!(l.tools.len() == 1);
+    assert!(l.tools[0].name == "run");
+    assert!(l.tools[0].program == "sh");
+    assert!(l.budget == 5);
+    assert_eq!(l.spent, spent);
+    assert_eq!(l.pending.len(), pending.len());
+    for i in 0..pending.len() {
+        assert_eq!(l.pending[i].id.as_str(), pending[i], "pending index {}", i);
+    }
+}
+
+/// A3 — a middle completion preserves the order of both sides of the match.
+#[test]
+fn complete_middle_preserves_siblings() {
+    let mut l = Loop::new(tools(), 5);
+    for id in ["a", "b", "c", "d"] {
+        admit_run(&mut l, id);
+    }
+    assert_completion_state(&l, 4, &["a", "b", "c", "d"]);
+    assert!(l.complete("b"));
+    assert_completion_state(&l, 4, &["a", "c", "d"]);
+
+    // A4 / R4 — each miss must leave all three siblings intact.
+    for id in ["absent", "", "b"] {
+        assert!(!l.complete(id));
+        assert_completion_state(&l, 4, &["a", "c", "d"]);
+    }
+
+    // Reuse spends the last attempt. A cut still permits completion.
+    admit_run(&mut l, "b");
+    assert_completion_state(&l, 5, &["a", "c", "d", "b"]);
+    assert!(l.over_budget());
+    assert!(!l.attempt("e", "run", "").is_some());
+    assert_completion_state(&l, 5, &["a", "c", "d", "b"]);
+    assert!(l.complete("b"));
+    assert_completion_state(&l, 5, &["a", "c", "d"]);
+}
+
+#[test]
+fn close_batch_drains_without_charging() {
+    let mut l = Loop::new(tools(), 5);
+    l.close_batch();
+    assert_completion_state(&l, 0, &[]);
+    admit_run(&mut l, "a");
+    admit_run(&mut l, "ab");
+    l.close_batch();
+    assert_completion_state(&l, 2, &[]);
+    assert!(!l.complete("a"));
+    for id in ["ab", "a", "b"] {
+        admit_run(&mut l, id);
+    }
+    assert!(!l.attempt("c", "run", "").is_some());
+    l.close_batch();
+    assert_completion_state(&l, 5, &[]);
+    l.close_batch();
+    assert_completion_state(&l, 5, &[]);
 }
 
 /// A4 / R4 — a stale or duplicate result is refused: an id that names no

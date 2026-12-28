@@ -4,13 +4,15 @@
 
 OpenRattle should solve repository tasks, preserve working behavior through repairs, and show exactly what supports each completion claim. The model proposes changes. Rattle controls execution. Independent checks determine which requirements the resulting patch satisfies. The developer retains approval authority.
 
-The [roadmap](../ROADMAP.md) tracks implementation status by subsystem. The [benchmark index](../benchmark/README.md#workspace-results) separates live comparisons from offline controls. Each checked milestone links to its evidence and scope.
+**Working from this session:** start with the [2.0 work board](../plans/openrattle-2.0.md) for the next assignment, file owners, dependencies and verification commands. The [roadmap](../ROADMAP.md) tracks implementation status by subsystem. The [benchmark index](../benchmark/README.md#workspace-results) separates live comparisons from offline controls.
 
-## Production target: OpenCode workflows
+## Production target: OpenCode and Claude Code workflows
 
-**Expanded December 27, 2026.** Target the everyday coding workflows of [OpenCode V2](https://opencode.ai/docs/cli/tui/) on real repositories. OpenRattle is still a research preview. The [workspace guide](WORKSPACE.md) describes what ships today. The requirements below are release criteria. A scripted demo alone cannot qualify a release.
+**Expanded December 27, 2026.** Use the [W01–W14 evidence matrix](WORKFLOW-EVIDENCE.md) to track everyday development against OpenCode 2.6.7 and Claude Code 2.1.358. The [comparative research](AGENT-COMPARISON.md) explains which ideas to test and where previous results transfer poorly. The [workspace guide](WORKSPACE.md) describes what ships today. The requirements below are release criteria. A scripted demo alone cannot qualify a release.
 
-Pin an OpenCode release, configuration and platform for each comparison. Maintain a table of user action, expected result, observed behavior, test, version and known differences. Exercise both products on disposable projects with the same initial files. Record intentional differences in permissions, execution and proof reporting. Preserve upstream licenses and notices when adapting source.
+Pin the client, configuration and platform for each comparison. Record the user action, expected result, observed behavior, test, version and known differences. Start with identical files on disposable projects. Preserve stricter approval rules and upstream licenses. Match OpenCode live only if **every** model call can use the pinned Qwen4 deployment under equivalent limits. [Claude Code's gateway policy](https://code.claude.com/docs/en/llm-gateway) excludes non-Claude routing from support. Record that live comparison as unavailable; keep documentation, offline checks and third-party results separate.
+
+The earlier milestones established these research fixtures. The broader user outcomes in the last two columns carry forward into M6–M10.
 
 | Milestone | Required workflow | Evidence before release |
 |---|---|---|
@@ -45,7 +47,7 @@ Cover streaming text and structured tools, parallel calls, usage and cache field
 
 - [ ] Publish a versioned parity matrix, including failures and unsupported workflows. Run end-to-end tests on held-out repositories with real multi-file tasks and interrupted sessions.
 - [ ] Test signed, checksummed packages on every supported platform from a clean install through upgrade, migration, rollback and uninstall. Include dependency inventory, third-party notices, diagnostics and a support policy.
-- [ ] Require independent security review of permissions, secret handling, isolation, plugins and recovery. Exercise long sessions, storage pressure, offline behavior, network failures and cancellation. Block release on lost user edits, unapproved effects, cross-project leakage or unsupported acceptance.
+- [ ] Require independent security review of permissions, secret handling, isolation, plugins and recovery. Resolve critical and high-severity findings. Exercise long sessions, storage pressure, offline behavior, network failures and cancellation. Block release on lost user edits, unapproved effects, cross-project leakage or unsupported acceptance.
 
 ## Workflow for every change
 
@@ -138,6 +140,72 @@ Build on the existing [workspace agent](WORKSPACE.md), [`Loop::attempt`](../src/
 - Evaluate optional read-only explorers, additional candidate generation and MCP/IDE adapters separately. Keep a single writer. Validate each adapter's input and route every effect through the same controller and approval policy.
 
 - [x] **M5 acceptance for the workspace fixtures:** [Replay](../benchmark/README.md#m5-bounded-histories) found four consistent histories and five invalid controls. The two interrupted writes remained inconclusive; recovery recorded the observed version without replaying either write. Both completion orders preserved results. [Client and recovery controls](RESEARCH.md#m5-concurrency-and-recovery) cover full-screen, plain, one-shot and piped workspace requests through the native gate. [Parallel reads](WORKSPACE.md#parallel-reads) stay opt-in. The release criteria for editors, extensions and other OpenCode workflows remain open.
+
+## M6–M10 delivery plan
+
+**Open as of December 27, 2026.** Develop M6 and M7 together. Each new effect waits for its own policy, refusal cases and recovery checks. Start measuring cost and quality immediately. Keep one writer, bounded independent reads and fresh human review of promotion. Leave compaction, verification reservation and parallel reads opt-in.
+
+### M6 — Complete the coding workflow
+
+The [Python map](WORKSPACE.md#map-and-plan-python-changes) lists top-level definitions and links unambiguous absolute and package-relative `from` imports. The two fixed Python recipes [identify their executables](WORKSPACE.md#python-change-checks). A separate [offline inventory](../benchmark/recipe_inputs.py) compares shared dependencies and read-only mounts on two fixed projects on one host, including SQLite imports. [Sandbox controls](../tests/test_executor.py) observe direct-child reaping and closure of the output pipe. General symbol resolution, runtime dependency identity, atomic launch, other project recipes and arbitrary descendant lifecycles remain open.
+
+- [ ] **Find and plan (W02–W03).** Clarify scope before changing it. Support bounded glob, literal and regex search, symbol locations, references, diagnostics and language servers. Test aliases, duplicate names, truncation and invalidation after edits. Retain literal fallback. A preview or cached symbol cannot replace a fresh full read for an exact replacement.
+- [ ] **Verify and repair (W05).** Qualify reviewed, isolated build, test, lint and type-check recipes for Python and TypeScript/JavaScript first, then Go, Rust and Java. Qualify C/C++, Rattle and Blood separately. Bind tools, dependencies, arguments, directory, environment, network and limits to review. Require child cleanup and meaningful results. Preserve the original fix, passing behavior and best supported candidate during repair.
+- [ ] **Change and recover (W04, W06–W07).** Stage create, patch, rename, delete and format operations together. Show actual Git status, diff and history. Isolate branches and worktrees; review selected hunks, commits and remote operations separately. Detect conflicts and preserve dirty files through rollback and restart.
+- [ ] **Exit demonstration:** reproduce a defect across a Python service and TypeScript client, verify both, review one diff, interrupt promotion, reconcile without repeating a write, and show which checks remain applicable. Repeat with a declined change and an external edit. Retain receipts.
+
+### M7 — Prove and enforce the control rules
+
+For each row extend the [transition evidence](TOOL-LOOP-TRANSITIONS.md) with the implementation, contract, corresponding model property, counterexample on a weakened rule and remaining assumptions. Specify the mapping between model states and implementation states, then check preservation by each transition and across a batch. Track correspondence separately from differential tests.
+
+The [admission and completion proofs](TOOL-LOOP-TRANSITIONS.md#admission-and-dispatch) connect the normal-return contracts to registration, exact payloads, ordered append, refusal and first-match removal. [Induction over finite histories](TOOL-LOOP-TRANSITIONS.md#history-preservation) establishes unique nonempty pending IDs, unchanged registry and cap, and spend within cap. [Batch closure](TOOL-LOOP-TRANSITIONS.md#batch-closure) joins a fresh sequence of attempts to the library loop's generated exit evidence. Driver correspondence and identity across clients remain open. Local runtime tests exercise reset, EOF and a stale parallel read after provider ID reuse.
+
+| Obligation | Required behavior and negative case |
+|---|---|
+| Registry, identity and completion | Only a registered proposal advances. Preserve unique nonempty pending IDs. `Loop::complete` consumes exactly one matching pending entry, preserves the others and leaves misses unchanged. Reject duplicate completion and disambiguate late results after provider ID reuse with an execution identity. |
+| Budget and terminal states | Charge refusals, retries, batches and children consistently. Cut before exceeding a limit, including between calls and before another model round. Distinguish missing, failed, denied, cancelled and successful results. |
+| Authorization and editing (W14) | Default deny. Bind a permit to the exact action, arguments, workspace, candidate, resource versions, scope and expiry. Changed bytes, recipe, client or expired review require revalidation. Nested and child actions cannot enlarge authority. |
+| Context, memory and evidence | Preserve instructions and outstanding obligations through compaction. Scope facts by project, revision and origin. A summary, generated test, model answer, empty suite or old receipt cannot establish acceptance. Recheck both target and preservation requirements after repair. |
+| Cancellation and recovery | Revoked authority starts no further work. Reconcile lost returns before retry; restore no approval on restart. Keep logical completion distinct from exactly-once external effects. |
+
+- [ ] **Exit:** discharge every declared in-scope obligation with a reproducible verdict and negative control, publish the correspondence argument, and list all exclusions. Keep `proved = false`. Report Rattle verdicts, AnTT admission, Blood finite checks, runtime tests and external review [individually](../STRATEGY.md#verification-levels).
+
+### M8 — Complete the platform
+
+- [ ] **Sessions and providers (W01, W03, W07–W09).** Stream complete structured calls safely, interrupt and switch providers with disclosure consent. Persist searchable sessions with resume, fork, export, deletion and project-scoped memory. The local workspace now records [per-phase counts and stop reasons](WORKSPACE.md#reading-model-usage), including failed calls. Reconcile each call against independent provider records in the evaluation harness.
+- [ ] **Extensions and delegation (W10–W11).** Discover skills and tools on demand, verify updates and support rollback. Add cancellable jobs, read-only children with shared limits, MCP, plugins and hooks. Apply policy inside nested calls. Reject stale child results and report their cost.
+- [ ] **Clients (W12–W14).** Version headless events and CI exits. Add ACP/editor, web and remote clients, selected image/PDF input, web research and disposable browser tests with separate network consent. Treat external content as data.
+- [ ] **Exit:** replay the same approval, denial, partial response, cancellation, restart and recovery scenarios through every supported client. Publish unsupported combinations and missing integrations per workflow.
+
+### M9 — Measure efficiency and reliability
+
+**Primary metric:** `1,000,000 × independently accepted changes / total inference tokens`. Count all attempts, failures, retries, summaries, reviews, repairs and children, including the final answer. Count cached input once. Report fresh input, cache, output, reasoning where known, actual cost, energy when measured, p50/p95 latency, human effort and first-attempt and three-run success separately. Missing usage blocks a full savings claim. Tokens per acceptance are undefined at zero acceptances. Grade the submitted diff independently on a clean tree; human approval remains separate.
+
+**Experiment order** from the [research review](AGENT-COMPARISON.md#4-research-that-should-change-engineering-decisions): (1) separate observation retirement and completion guidance, (2) test cache-aware context under a separate serving protocol, (3) enrich search and diagnostics, (4) load skills and tools selectively, (5) validate edits deterministically, (6) preserve fixes during repair, (7) compare fresh read-only review at equal total budget, (8) test when to stop, (9) share revision-bound repository knowledge, (10) evaluate interrupted and continuous maintenance. Measure initial context, schema cost and requests before the first edit: retaining the first two inputs on the M4.3 trajectories [limits gains to about 2.9×](AGENT-COMPARISON.md#the-first-two-calls-set-a-limit).
+
+| Proposed stage | Required evidence before advancement |
+|---|---|
+| Offline controls | The [scripted rehearsal](../benchmark/CONTEXT-FACTORS.md#offline-rehearsal) exercises the four settings on one toy project. Qualify each new task separately: broken original fails target, preserved behaviors pass, reference and alternate valid implementations pass. Reject plausible wrong, partial, regressing, empty, stale and altered-grader cases. Screen generated tests independently. |
+| [Factorial calibration](../benchmark/CONTEXT-FACTORS.md) | 12 new tasks from ≥6 projects × 3 repetitions × cold/returning × 4 configurations = **288 attempts**. Both versus neither is primary. Calibration alone cannot change a default. |
+| Matched pilot after recipe qualification | 15 multilingual issues plus five interactive tasks in split and concatenated forms × three repetitions × two clients (OpenRattle and OpenCode) = **150 sessions**. Match authority, hardware, model and total budget across turns. |
+| Confirmation | Size for observed variability and repository clustering before sampling. Target ≥500 fresh tasks across ≥30 repositories, with sealed material, blinded review, separate interrupted and sequential tasks, and independent reproduction. |
+
+Before any live study [register and freeze](AGENT-COMPARISON.md#new-benchmark-ladder) the code, gate, equipment, budget, eligibility, paired order, seeds, grader and task digests, analysis and stop rule. Require [Qwen4 35B main and draft weights](../benchmark/qwen4-35b.json), verified serving settings and separate `qwythos-35b` alias check. Never substitute Astra. Preserve all closed series, including failures and undefined estimates. Keep hidden checks outside the writer's reach.
+
+| Planning targets vs frozen baseline | First | Longer term |
+|---|---:|---:|
+| Tokens per accepted change / efficiency | −20% / 1.25× | −90% / 10× |
+| Unnecessary model requests / redundant reads | −20% / −40% | −60% / −90% |
+| Median speedup | 1.5× | 3–5× |
+| First-attempt / consistent three-run acceptance | +3–5 / +5 percentage points | +10 / +15 percentage points |
+| Regression rate | −25% | −75% |
+| Unsupported acceptance, unauthorized effects or lost edits on mandatory controls | 0 | 0 |
+
+- [ ] **Decision:** use stock `7014f4e` for covered workflows. Freeze the first qualified baseline separately for each new capability. Require a positive paired 95% lower bound on savings in each primary stratum, no observed loss in acceptance, repeatability or blinded quality, a nonnegative lower bound on the acceptance difference and zero critical control failures before changing defaults. Keep repetitions together and cluster confirmation by repository. A claim of fewer errors requires a positive lower bound on the reduction of a predefined error class. A **10×** claim requires the lower 95% bound on the efficiency ratio to reach 10 on unseen repositories under the same gates. Never multiply separate gains.
+
+### M10 — Qualify the release
+
+- [ ] Close the [three release requirements](#production-release-gate). Publish the versioned workflow results, trusted boundaries, independent reproductions, long-session results and unresolved limitations. Require reproducible builds, signed artifacts, clean lifecycle tests and operating and recovery documentation per platform. A time limit can reduce the deliverable; it cannot close an evidence gap.
 
 ## Evidence to keep
 

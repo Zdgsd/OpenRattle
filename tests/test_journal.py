@@ -9,10 +9,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from openrattle_cli import journal, runner
+from openrattle_cli import journal, runner, usage
+from openrattle_cli.evidence import ChangeEvidence
 from openrattle_cli.policy import GATE, ROOT, Policy
 from openrattle_cli.provider import envelope, function_call
-from openrattle_cli.session import Session
+from openrattle_cli.session import Deadline, Session
 from openrattle_cli.state import Project
 from openrattle_cli.terminal import command
 from openrattle_cli.workspace import Refused, Workspace
@@ -294,6 +295,160 @@ work.edit("app.py", "", "original")
         self.assertEqual([op["events"][-1] for op in calls], ["read-only", "invalid", "refused-unknown"])
         self.assertFalse(self.session().workspace.journal.pending)
 
+    def test_inference_is_historical_private_and_optional_on_legacy_requests(self):
+        raw = {"total_tokens": 9, "completion_tokens": 2, "detail": "private payload"}
+        question = self.session(call("list", path=".") | {"usage": raw}, ANSWER)
+        self.assertEqual(question.turn("private question"), "answered")
+        saved = self.path.read_text()
+        self.assertNotIn("private", saved)
+        reopened = self.session()
+        command(reopened, "/journal")
+        for label in ("answered", "2 model requests", "initial · tools", "9 tokens", "initial · answer", "12 tokens"):
+            self.assertIn(label, self.log[-1])
+        self.assertEqual(reopened.status(), "No requests yet.")
+        data = json.loads(saved)
+        del data["requests"][0]["end"]["inference"]
+        data["checksum"] = journal.digest(data["requests"])
+        self.path.write_text(json.dumps(data))
+        self.assertEqual(self.session(ANSWER).turn("new"), "answered")
+        legacy, new = self.session().workspace.journal.requests
+        self.assertEqual(legacy, data["requests"][0])
+        self.assertEqual(new["end"]["inference"]["requests"], 1)
+
+    def test_inference_rejects_inconsistent_or_unbounded_summaries_on_restart(self):
+        self.assertEqual(self.session(ANSWER).turn("question"), "answered")
+        text = self.path.read_text()
+        for section, key, replacement in [
+                ("end", "tokens", 1), ("end", "output", None), ("end", "inference", None),
+                ("inference", "requests", 2), ("inference", "stop", "budget"), ("inference", "phases", []),
+                ("row", "phase", "untrusted"), ("row", "phase", "repair"), ("row", "phase", "after_edit"),
+                ("row", "phase", "after_test"), ("row", "outcome", "tools"), ("row", "provider_us", -1),
+                ("row", "missing", 1), ("row", "requests", True), ("counts", "output_tokens", False),
+                ("counts", "reasoning_tokens", 4), ("counts", "input_tokens", 12), ("counts", "cached_tokens", 2),
+                ("counts", "private", 1)]:
+            data = json.loads(text)
+            end = data["requests"][0]["end"]
+            row = end["inference"]["phases"][0]
+            target = {"end": end, "inference": end["inference"], "row": row, "counts": row["counts"]}[section]
+            target[key] = replacement
+            data["checksum"] = journal.digest(data["requests"])
+            self.path.write_text(json.dumps(data))
+            with self.subTest(section=section, key=key), self.assertRaises(ValueError):
+                self.session()
+
+    def test_inference_distinguishes_no_call_from_a_missing_result(self):
+        session = self.session(ANSWER)
+        with patch.object(runner, "BWRAP", self.base / "missing"):
+            self.assertEqual(session.turn("no sandbox", python_change=True), "Blocked")
+        session.provider.assert_not_called()
+        end = self.latest()["end"]
+        self.assertEqual(end["inference"], {"stop": "unavailable", "requests": 0, "phases": []})
+        self.assertEqual((end["tokens"], end["output"]), (None, None))
+        self.assertIn("0 model requests", self.session().workspace.journal.summary())
+
+    def test_inference_interrupted_while_recording_answer_keeps_history_readable(self):
+        session = self.session(EDIT, TEST, ANSWER)
+        record = usage.record
+
+        def interrupt(phases, phase, outcome, elapsed, counts):
+            if outcome == "answer":
+                raise KeyboardInterrupt
+            return record(phases, phase, outcome, elapsed, counts)
+
+        with patch.object(runner, "sandbox", return_value=(0, ONE_TEST)), patch.object(usage, "record", side_effect=interrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            session.turn("fix", python_change=True)
+        self.assertEqual(self.file.read_text(), "private_source = 1\n")
+        end = self.session().workspace.journal.requests[-1]["end"]
+        self.assertEqual((end["outcome"], end["decision"], end["tokens"]), ("interrupted", "Blocked", None))
+        data = end["inference"]
+        self.assertEqual(data["requests"], session.provider.call_count)
+        last = data["phases"][-1]
+        self.assertEqual((last["phase"], last["outcome"], last["missing"]), ("after_test", "interrupted", 1))
+
+    def test_inference_interrupt_supersedes_a_pending_pause(self):
+        session = self.session(*([call("list", path=".")] * 4))
+        turn = session._turn
+
+        def interrupt(prompt):
+            self.assertEqual(turn(prompt), "paused")
+            raise KeyboardInterrupt
+
+        with patch.object(session, "_turn", side_effect=interrupt), self.assertRaises(KeyboardInterrupt):
+            session.turn("inspect")
+        end = self.session().workspace.journal.requests[-1]["end"]
+        self.assertEqual((end["outcome"], end["inference"]["stop"]), ("interrupted", "interrupted"))
+
+    def test_inference_interrupt_while_displaying_provider_timeout(self):
+        error = ValueError("connection failed")
+        error.__cause__ = TimeoutError()
+        session = self.session(error)
+        with patch.object(session, "tell", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            session.turn("inspect")
+        end = self.session().workspace.journal.requests[-1]["end"]
+        self.assertEqual(end["inference"]["stop"], "interrupted")
+        self.assertEqual(end["inference"]["phases"][0]["outcome"], "timeout")
+        self.assertIsNone(end["tokens"])
+
+    def test_inference_deadline_while_returning_a_decision_cancels_readiness(self):
+        counts = {"usage": {"total_tokens": 7, "output_tokens": 2}}
+        session = self.session(EDIT | counts, TEST | counts, ANSWER)
+
+        assess = ChangeEvidence.assess
+
+        class ExpiringDecision(tuple):
+            expired = False
+
+            def __bool__(self):
+                if not self.expired:
+                    self.expired = True
+                    raise Deadline
+                return True
+
+        with patch.object(runner, "sandbox", return_value=(0, ONE_TEST)), \
+                patch.object(ChangeEvidence, "assess", lambda e, w: ExpiringDecision(assess(e, w))), \
+                self.assertRaises(Deadline):
+            session.turn("fix", python_change=True)
+        end = self.session().workspace.journal.requests[-1]["end"]
+        self.assertEqual((end["outcome"], end["decision"], end["inference"]["stop"]), ("interrupted", "Blocked", "timeout"))
+        self.assertEqual((end["tokens"], end["output"]), (None, None))
+        self.assertNotIn("CandidateReady", session.status())
+
+    def test_inference_test_recorded_but_receipt_not_delivered(self):
+        session = self.session(EDIT, TEST, call("list", path="."), ANSWER)
+        cleanup = tempfile.TemporaryDirectory.cleanup
+
+        def failed_cleanup(tmp):
+            cleanup(tmp)
+            raise OSError("temporary directory cleanup failed")
+
+        with patch.object(runner, "sandbox", return_value=(0, ONE_TEST)), \
+                patch.object(tempfile.TemporaryDirectory, "cleanup", failed_cleanup):
+            self.assertEqual(session.turn("fix", python_change=True), "VerificationIncomplete")
+        self.assertIsNone(session.evidence.receipt)
+        saved = self.session().workspace.journal.requests[-1]
+        self.assertEqual(saved["calls"][1]["result"], {"code": 0, "tests": 1})
+        self.assertIsNone(saved["end"]["observed"])
+        self.assertEqual([r["phase"] for r in saved["end"]["inference"]["phases"]], ["initial", "after_edit", "after_edit"])
+
+    def test_inference_tool_batch_counts_must_fit_the_charged_attempts(self):
+        pair = envelope("", [function_call(str(i), "list", '{"path":"."}') for i in range(2)])
+        self.assertEqual(self.session(pair, ANSWER).turn("two calls in one batch"), "answered")
+        text = self.path.read_text()
+        for batches in (0, 3):
+            data = json.loads(text)
+            usage = data["requests"][0]["end"]["inference"]
+            usage["requests"] = batches + 1
+            if batches:
+                usage["phases"][0].update(requests=batches, missing=batches)
+            else:
+                usage["phases"].pop(0)
+                data["requests"][0]["end"].update(tokens=12, output=3)
+            data["checksum"] = journal.digest(data["requests"])
+            self.path.write_text(json.dumps(data))
+            with self.subTest(batches=batches), self.assertRaises(ValueError):
+                self.session()
+
     def test_bounded_history_does_not_impose_a_tool_cap_or_drop_pending(self):
         replies = [call("read", path=f"missing{i}") for i in range(3)]
         session = self.session(*([*replies, call("list", path=".")] * 34), EDIT)
@@ -302,6 +457,20 @@ work.edit("app.py", "", "original")
         self.assertEqual(session.attempts, 137)
         self.assertEqual(self.latest()["omitted"], 9)
         self.assertEqual(len(self.latest()["calls"]), 128)
+        usage = self.latest()["end"]["inference"]
+        self.assertEqual((usage["requests"], usage["stop"]), (137, "unknown_edit"))
+        row, = usage["phases"]
+        self.assertEqual((row["requests"], row["missing"], row["counts"]), (137, 137, {}))
+        saved = self.path.read_text()
+        data = json.loads(saved)
+        short = data["requests"][-1]["end"]["inference"]
+        short["requests"] = 2
+        short["phases"][0].update(requests=2, missing=2)
+        data["checksum"] = journal.digest(data["requests"])
+        self.path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "tool batch"):
+            self.session()
+        self.path.write_text(saved)
         session = self.session(*([ANSWER] * 17))
         command(session, "/journal")
         self.assertIn("9 earlier", self.log[-1])
@@ -478,7 +647,8 @@ else:
 
     def test_test_receipt_retains_recipe_identity_without_local_install_path(self):
         binary = self.private / "fixture-bwrap"
-        binary.touch()
+        binary.write_bytes(b"fixture")
+        binary.chmod(0o700)
         with patch.object(runner, "BWRAP", binary), patch.object(runner, "sandbox", return_value=(0, ONE_TEST)):
             session = self.session(EDIT, TEST, ANSWER)
             self.assertEqual(session.turn("fix", python_change=True), "CandidateReady")
@@ -494,6 +664,42 @@ else:
         for work in (session.workspace, self.session().workspace):
             with self.assertRaises(RuntimeError):
                 work.journal.result(ticket, result)
+
+    def test_clock_failure_after_start_stops_the_turn_and_allows_recovery(self):
+        for staged, sample in itertools.product((False, True), (1, 2)):
+            session = self.session(EDIT, TEST, ANSWER)
+            history = session.workspace.journal
+            reads = 0
+
+            def fail_clock():
+                nonlocal reads
+                if history.pending and history.pending["tool"] == "test":
+                    reads += 1
+                    if reads == sample:
+                        raise OSError("clock unavailable")
+                return 100
+
+            with self.subTest(staged=staged, sample=sample), patch.object(journal, "clock", fail_clock), \
+                    patch.object(runner, "sandbox", return_value=(0, ONE_TEST)) as run:
+                with self.assertRaisesRegex(RuntimeError, "clock"):
+                    if staged:
+                        session.stage("fix")
+                    else:
+                        session.turn("fix", python_change=True)
+                run.assert_not_called()
+                self.assertEqual(session.provider.call_count, 2)
+                self.assertEqual(self.latest()["end"]["decision"], "Blocked")
+                restored = self.session(ANSWER)
+                self.assertIsNotNone(restored.workspace.journal.pending)
+                self.assertEqual(restored.turn("next"), "paused")
+                restored.provider.assert_not_called()
+                command(restored, "/recover")
+                self.assertIsNone(self.session().workspace.journal.pending)
+                run.assert_not_called()
+            if staged:
+                command(self.session(), "/discard-candidate")
+            else:
+                self.file.unlink()
 
     def test_gate_io_failure_reporting_a_test_stops_before_any_more_requests(self):
         for action in (2, 3):

@@ -10,7 +10,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from openrattle_cli import runner
+from openrattle_cli import journal, runner
 from openrattle_cli.policy import GATE, Policy
 from openrattle_cli.provider import envelope, function_call
 from openrattle_cli.session import Session
@@ -138,6 +138,45 @@ class CandidateTests(unittest.TestCase):
             confirm.assert_not_called()
             run.assert_not_called()
         self.unchanged()
+
+    def test_probe_rechecks_recipe_and_expiry_after_persisting_start(self):
+        self.stage()
+        for drift in ("recipe", "expiry"):
+            session = self.session()
+            history = session.workspace.journal
+            start = history.start
+
+            def persist(ticket, target):
+                start(ticket, target)
+                if drift == "recipe":
+                    runner.PROBE = (*runner.PROBE, "-v")
+                else:
+                    clock.return_value = ticket.expires
+
+            with self.subTest(drift=drift), patch.object(journal, "clock", return_value=1) as clock, \
+                    patch.object(history, "start", side_effect=persist), patch.object(runner, "PROBE", runner.PROBE), \
+                    patch.object(runner, "sandbox", return_value=(0, "[0]\n")) as probe:
+                with self.assertRaisesRegex(Refused, "expired|changed"):
+                    self.review(session)
+                probe.assert_not_called()
+                self.assertEqual(history.requests[-1]["calls"][-1]["result"], {"outcome": "no-report"})
+                self.assertIsNone(self.session().workspace.journal.pending)
+                self.unchanged()
+
+    def test_review_displays_the_recipe_identifiers_before_approval(self):
+        def approve(_):
+            operation = session.workspace.journal.requests[-1]["calls"][-1]
+            if operation["tool"] in ("test", "grade"):
+                self.assertIn(operation["target"]["recipe"], self.log[-1])
+                if operation["tool"] == "grade":
+                    self.assertIn(operation["target"]["local_recipe"], self.log[-1])
+            return True
+
+        session = self.session(READ, EDIT, CREATE, TEST, ANSWER, approve=approve)
+        with patch.object(runner, "sandbox", side_effect=[PASS, (0, "[1]\n")]):
+            self.assertEqual(session.stage("change two files"), "CandidateReady")
+            self.review(session)
+        self.assertIn("Accepted", session.status())
 
     def test_refusal_at_either_review_never_promotes_or_reuses_a_grade(self):
         self.stage()
@@ -407,6 +446,24 @@ class CandidateTests(unittest.TestCase):
             self.assertIn("stale", self.log[-1])
             self.assertIn("VerificationIncomplete", session.status())
 
+    def test_command_only_recipe_replays_after_upgrade_but_cannot_authorize_grading(self):
+        prior = digest([runner.sandbox_argv("<snapshot>"), runner.SECONDS, runner.LIMIT])
+        with patch.object(runner, "recipe_id", return_value=prior):
+            self.stage()
+        saved = self.path.read_bytes()
+        approve = Mock(return_value=True)
+        session = self.session(approve=approve)
+        self.assertIn("historical only · stage-python · CandidateReady", session.workspace.journal.summary())
+        command(session, "/candidate")
+        self.assertIn("VerificationIncomplete", self.log[-1])
+        self.assertIn("return 1", self.log[-1])
+        with patch.object(runner, "sandbox") as run, self.assertRaisesRegex(Refused, "current CandidateReady"):
+            self.review(session)
+        run.assert_not_called()
+        approve.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), saved)
+        self.unchanged()
+
     def test_modified_project_tests_do_not_qualify_for_the_external_review(self):
         session = self.session(call("edit", path="test_fake.py", old="", new="pass"), TEST, ANSWER)
         with patch.object(runner, "sandbox", return_value=PASS):
@@ -429,12 +486,28 @@ class CandidateTests(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("OPENRATTLE_TEST_BWRAP"), "set a trusted OPENRATTLE_TEST_BWRAP")
     def test_external_function_checks_in_real_sandbox_can_override_local_success(self):
-        (self.root / "test_public.py").write_text("import unittest, app\nclass Case(unittest.TestCase):\n"
-                                                 "    def test_value(self): self.assertEqual(app.value(), 1)\n")
+        (self.root / "test_public.py").write_text("import unittest, app, lib\nclass Case(unittest.TestCase):\n"
+                                                 "    def test_value(self): self.assertEqual((app.value(), lib.value), (1, 1))\n")
+        steps = [reply | {"usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}}
+                 for reply in (READ, EDIT, CREATE, TEST)]
+        answer = ANSWER | {"usage": {"prompt_tokens": 10, "completion_tokens": 3, "total_tokens": 13}}
         with patch.object(runner, "BWRAP", Path(os.environ["OPENRATTLE_TEST_BWRAP"])):
-            session = self.session(READ, EDIT, CREATE, TEST, ANSWER)
-            command(session, "/stage-python change two files")
-            self.assertIn("CandidateReady", session.status())
+            for final, usage, counts in [(ANSWER, "tokens unknown", (None, None)), (answer, "41 tokens", (41, 11))]:
+                approve = Mock(return_value=True)
+                session = self.session(*steps, final, approve=approve)
+                command(session, "/stage-python change two files")
+                self.assertEqual((session.attempts, session.edits, session.checks, approve.call_count), (4, 2, 1, 3))
+                status = session.status()
+                self.assertIn("CandidateReady", status)
+                self.assertIn("answered · 5 model requests", status)
+                self.assertIn(usage, status)
+                end = self.session().workspace.journal.requests[-1]["end"]
+                self.assertEqual((end["outcome"], end["decision"]), ("answered", "CandidateReady"))
+                self.assertEqual((end["tokens"], end["output"]), counts)
+                self.unchanged()
+                if counts[0] is None:
+                    self.assertNotIn("tok/s", status)
+                    command(self.session(), "/discard-candidate")
             for expected, verdict in [(0, "VerificationFailed"), (1, "Accepted")]:
                 self.cases["cases"][0]["expected"] = expected
                 self.plan.write_text(json.dumps(self.cases))
@@ -477,6 +550,8 @@ class CandidateTests(unittest.TestCase):
         session, verdict = self.page_retry(True)
         self.assertEqual((verdict, session.decision), ("Blocked", ("Blocked", "budget")))
         self.assertEqual((session.attempts, session.requests), (12, 12))
+        self.assertIn("budget · 12 model requests", session.status())
+        self.assertEqual(self.session().workspace.journal.requests[-1]["end"]["outcome"], "budget")
         self.assertIsNone(session.accepted)
         with self.assertRaisesRegex(Refused, "CandidateReady"):
             self.review(session)

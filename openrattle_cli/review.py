@@ -22,7 +22,7 @@ def read_plan(work, path):
         if not path.is_absolute() or path.resolve(strict=True).is_relative_to(work.root):
             raise Refused("Use /review-python with an absolute path to private JSON outside the project.")
         plan = read_private(path)
-    except (OSError, ValueError, RecursionError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:  # Path.resolve raises RuntimeError on loops before Python 3.13.
         raise Refused("Cannot read private checks. Use a regular, user-owned 0600 JSON file.") from exc
     if (not plan or plan.keys() != {"schema", "task", "paths", "cases"}
             or plan["schema"] != "openrattle/python-checks-v1" or not isinstance(plan["task"], str)
@@ -63,15 +63,21 @@ def updated(files, change):
 
 
 def checks_current(work, path, target):
-    return (digest(read_plan(work, path)) == target["checks"] and runner.recipe_id(probe=True) == target["recipe"]
-            and runner.recipe_id() == target["local_recipe"])
+    return (digest(read_plan(work, path)) == target["checks"] and runner.recipe_id() == target["local_recipe"]
+            and runner.recipe_id(probe=True) == target["recipe"])
 
 
-def still_accepted(work, path, target):
+def review_current(work, path, target, *, promoted):
     try:
-        return (not work.journal.pending and not work.journal.failed and checks_current(work, path, target)
-                and runner.snapshot_id(runner.sources(work)) == target["snapshot"])
-    except (Refused, OSError):
+        if work.journal.pending or work.journal.failed or not checks_current(work, path, target):
+            return False
+        if not promoted:
+            # The failed grade belongs to the private snapshot, not the working copy.
+            work = Candidate(work)
+            if not work.saved or work.saved["checksum"] != target["checkpoint"]:
+                return False
+        return runner.snapshot_id(runner.sources(work)) == target["snapshot"]
+    except (Refused, OSError, ValueError, RecursionError):
         return False
 
 
@@ -101,7 +107,7 @@ def write_group(work, candidate, target, changes, path=None):
 def review(work, path):
     candidate = Candidate(work)
     stage = candidate.request()
-    if not stage or not candidate.saved or candidate.decision() != "CandidateReady" or not runner.test_tools_installed():
+    if not stage or not candidate.saved or candidate.decision() != "CandidateReady":
         raise Refused("Review requires a current CandidateReady checkpoint, its execution history and Bubblewrap.")
     plan = read_plan(work, path)
     changes = sorted(candidate.net(), key=lambda c: c.path)
@@ -118,6 +124,8 @@ def review(work, path):
     target = {"base": candidate.initial, "snapshot": runner.snapshot_id(files), "checkpoint": candidate.saved["checksum"],
               "stage": digest(stage), "request": stage["id"], "checks": digest(plan), "local_recipe": runner.recipe_id(),
               "recipe": runner.recipe_id(probe=True), "cases": len(cases)}
+    if target["local_recipe"] is None or target["recipe"] is None:
+        raise Refused("Cannot identify the local or private Python recipe. Check the test executables.")
 
     def current():
         return (candidate.decision() == "CandidateReady" and candidate.request() is stage
@@ -131,6 +139,7 @@ def review(work, path):
         journal.attempt("grade", None, target, "run")
         with journal.operation("grade", target) as ticket:
             work.tell(f"Independent checks · {len(cases)} cases · {target['checks']}\n"
+                      f"Local recipe · {target['local_recipe']}\nPrivate recipe · {target['recipe']}\n"
                       f"Python snapshot {target['snapshot']}\nBubblewrap · read-only copy · inputs visible to project code. "
                       "Expected values stay on the host. No results go to the model.")
             if not journal.approve(ticket, "Run the private checks in Bubblewrap?"):
@@ -142,17 +151,21 @@ def review(work, path):
                     raise Refused("Candidate or checks changed before grading.")
                 journal.start(ticket, target)
                 try:
+                    candidate.check_base()
+                    if not checks_current(work, path, target):
+                        raise Refused("Checks changed before grading. Request fresh review.")
+                    journal.require_live(ticket)
                     code, output = runner.sandbox(tmp, probe=True)
                 except (Refused, OSError, KeyboardInterrupt):
                     journal.result(ticket, {"outcome": "no-report"})
                     raise
                 passed = code == 0 and output == expected
                 journal.result(ticket, {"code": code, "matched": passed})
+        if not current():
+            raise Refused("Candidate or checks changed during grading.")
         if not passed:
             outcome, decision = "failed", ("VerificationFailed", "independent checks failed")
         else:
-            if not current():
-                raise Refused("Candidate or checks changed during grading.")
             journal.attempt("promote", None, target, "run")
             with journal.operation("promote", target) as ticket:
                 work.tell(f"Independent checks passed · {len(cases)} cases · {target['checks']}\n"

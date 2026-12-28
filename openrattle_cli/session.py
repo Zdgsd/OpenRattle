@@ -4,12 +4,12 @@ import re
 import time
 from pathlib import Path
 
-from . import parallel
+from . import parallel, usage
 from .evidence import ChangeEvidence
 from .policy import LABEL
-from .provider import SYSTEM, arguments, function_call, parse_reply
+from .provider import SYSTEM, RejectedReply, arguments, function_call, normalize_usage, parse_reply
 from .repair import Repair, StopRepair
-from .runner import run_tests, test_tools_installed
+from .runner import TOOLS_REQUIRED, run_tests, test_tools_installed
 from .skills import PONYTAIL
 from .state import MAX_BATCH
 from .workspace import Declined, ReadRequired, Refused
@@ -21,6 +21,10 @@ class UnknownEdit(Exception):
 
 class VerificationLimit(Exception):
     """Stop the batch before a tool uses a reserved slot."""
+
+
+class Deadline(Exception):
+    """A whole-turn deadline must propagate through tool handlers that catch OSError."""
 
 
 def count(n, noun):
@@ -76,7 +80,7 @@ class ReadContext:
 
 class Session:
     def __init__(self, workspace, provider, budget, *, ponytail=False, read_pages=False, repo_search=None,
-                 reserve_verification=False, compact_context=False, parallel_reads=False):
+                 reserve_verification=False, compact_context=False, parallel_reads=False, finish_hint=None):
         self.workspace = workspace
         self.policy = workspace.policy
         self.state = self.policy.state
@@ -87,21 +91,30 @@ class Session:
         self.repo_search = repo_search
         self.reserve_verification = reserve_verification
         self.compact_context = compact_context
+        # The offline comparison varies the reminder independently. The CLI couples both.
+        self.finish_hint = compact_context if finish_hint is None else finish_hint
         self.parallel_reads = parallel_reads
         self.planned = self.edit_scope = ()
         self.history = []
         self.last = "No requests yet."
         self.accepted: tuple[Path, dict] | None = None
+        self.failed_review: tuple[Path, dict] | None = None
         self.decision: tuple[str, str] | None = None
         self.edits = self.checks = 0
+        self.phases: list[dict] = []
+
+    @property
+    def requests(self):
+        return sum(row["requests"] for row in self.phases)
 
     def status(self):
-        if self.accepted:
-            from .review import still_accepted
+        review = self.accepted or self.failed_review
+        if review:
+            from .review import review_current
 
-            if not still_accepted(self.workspace, *self.accepted):
-                self.accepted = None
-                self.last = "VerificationIncomplete · project or checks changed since review. See /journal."
+            if not review_current(self.workspace, *review, promoted=self.accepted is not None):
+                self.accepted = self.failed_review = None
+                self.last = "VerificationIncomplete · project, candidate or checks changed since review. See /journal."
         if not self.decision:
             return self.last
         journal = self.workspace.journal
@@ -234,19 +247,17 @@ class Session:
 
     def turn(self, prompt, *, python_change=False):
         self.checked_workspace = self.workspace
-        self.accepted = None
+        self.accepted = self.failed_review = None
         self.python_change = python_change
         self.reserve = self.reserve_verification and python_change and self.budget is not None
         self.evidence = ChangeEvidence()
         self.repair = Repair() if getattr(self.workspace, "repair", False) else None
         self.decision = None
-        self.edits = self.checks = self.attempts = self.requests = 0
+        self.edits = self.checks = self.attempts = 0
         self.compacted = 0
-        self.tokens = 0
-        self.output_tokens = 0
+        self.phases = []
+        self.stop_reason = None
         self.provider_seconds = 0.0
-        self.complete_output = True
-        self.complete_usage = True
         start = time.monotonic()
         outcome = "interrupted"
         journal = self.workspace.journal
@@ -261,12 +272,13 @@ class Session:
         try:
             if python_change and not test_tools_installed():
                 outcome = "unavailable"
-                self.decision = ("Blocked", "Bubblewrap and util-linux required for Python changes")
+                self.decision = ("Blocked", TOOLS_REQUIRED)
                 return "Blocked"
             try:
                 result = self._turn(prompt)
             except (StopRepair, VerificationLimit) as exc:
                 self.tell(str(exc))
+                self.stop_reason = "verification_budget" if isinstance(exc, VerificationLimit) else "repair"
                 self.decision = ("Blocked", str(exc))
                 outcome = "paused"
                 return "Blocked"
@@ -280,35 +292,78 @@ class Session:
             return outcome
         except UnknownEdit:
             self.clear()
-            outcome = "paused"
+            self.stop_reason = "unknown_edit"
             self.tell("Edit outcome unknown. Stopped the batch. Inspect the files and /journal before retrying.")
             if python_change:
                 self.decision = ("Blocked", "edit outcome unknown")
-                return "Blocked"
-            return outcome
+            outcome = "paused"
+            return "Blocked" if python_change else outcome
+        except (Deadline, KeyboardInterrupt) as exc:
+            # A deadline can arrive after assessment, before the decision is returned.
+            outcome = "interrupted"
+            self.stop_reason = "timeout" if isinstance(exc, Deadline) else None
+            raise
         finally:
             if outcome == "interrupted":
+                if self.stop_reason != "timeout":
+                    self.stop_reason = None
                 if self.parallel_reads:
                     # Delivery can stop after caching the group, before the provider sees it.
                     self.clear()
-                self.complete_usage = False
                 if python_change or self.evidence.reviewed:
                     self.decision = ("Blocked", outcome)
-            usage = f"{self.tokens:,} tokens" if self.complete_usage and self.requests else "tokens unknown"
-            if self.complete_usage and self.complete_output and self.provider_seconds > 0:
-                rate = self.output_tokens / self.provider_seconds
-                usage += f" · {self.output_tokens:,} output · {rate:.1f} tok/s (provider time)"
+            stop = self.stop_reason or outcome
+            tokens, output = usage.totals(self.phases, outcome)
+            spend = f"{tokens:,} tokens" if tokens is not None else "tokens unknown"
+            if output is not None and self.provider_seconds > 0:
+                rate = output / self.provider_seconds
+                spend += f" · {output:,} output · {rate:.1f} tok/s (provider time)"
             tools = count(self.attempts, "tool") if self.budget is None else f"{self.attempts}/{self.budget} tools"
             self.last = (f"{outcome} · {count(self.requests, 'model request')} · {tools} · "
-                         f"{count(self.edits, 'edit')} · {count(self.checks, 'test run')} · {usage} · "
+                         f"{count(self.edits, 'edit')} · {count(self.checks, 'test run')} · {spend} · "
                          f"{time.monotonic()-start:.1f}s")
+            if stop != outcome:
+                self.last += " · " + stop.replace("_", " ")
+            if self.phases:
+                self.last += "\n" + "\n".join(usage.describe(self.phases))
             if self.repair and self.repair.best and (not self.decision or self.decision[0] != "CandidateReady"):
                 self.last += "\n" + self.repair.best
-            known = self.complete_usage and self.requests
-            journal.end(outcome, self.decision, self.tokens if known else None,
-                        self.output_tokens if known and self.complete_output else None, self.evidence.observed)
+            journal.end(outcome, self.decision, tokens, output, self.evidence.observed,
+                        inference={"stop": stop, "requests": self.requests, "phases": self.phases})
             if self.decision and self.decision[0] == "CandidateReady":
                 self.state.learn("edit-test", self.tell)
+
+    def model_request(self, messages):
+        phase = "initial"
+        if self.repair and not self.repair.passed and len(self.repair.seen) > 1:
+            phase = "repair"
+        elif self.edits:
+            phase = "after_test" if self.evidence.receipt else "after_edit"
+        # Reserve a missing observation first, including for an interrupt during aggregation.
+        completed = self.phases
+        self.phases = usage.record(completed, phase, "interrupted", 0, None)
+        outcome, counts, elapsed = "interrupted", None, 0.0
+        started = time.perf_counter()
+        try:
+            try:
+                raw = self.provider(messages)
+            finally:
+                elapsed = time.perf_counter() - started
+                self.provider_seconds += elapsed
+            if isinstance(raw, dict):
+                counts = normalize_usage(raw.get("usage"))
+            text, calls = parse_reply(raw)
+            outcome = "tools" if calls else "answer"
+            return text, calls
+        except (ValueError, RecursionError, TimeoutError, Deadline) as exc:
+            if isinstance(exc, RejectedReply):
+                counts = normalize_usage(exc.usage)
+            outcome = "model_error"
+            if isinstance(exc, (TimeoutError, Deadline)) or isinstance(exc.__cause__, TimeoutError):
+                outcome = self.stop_reason = "timeout"
+            raise
+        finally:
+            self.phases = usage.record(completed, phase, outcome, elapsed, counts)
 
     def _turn(self, prompt):
         self.workspace.stale.clear()
@@ -344,7 +399,10 @@ class Session:
                     report, _ = self.tool(call["function"], attempt)
                 except Refused as exc:
                     self.tell(exc)
-                    return "declined" if isinstance(exc, Declined) else "paused"
+                    if isinstance(exc, Declined):
+                        return "declined"
+                    self.stop_reason = "repair"
+                    return "paused"
                 except OSError as exc:
                     raise UnknownEdit from exc
                 if step == "baseline":
@@ -366,38 +424,20 @@ class Session:
         while remaining is None or remaining > 0:
             if self.reserve and remaining <= 4:
                 messages[0] = {"role": "system", "content": system + "\n" + self.verification_hint(remaining)}
+            elif self.finish_hint and self.python_change:
+                receipt = self.evidence.receipt
+                hint = ""
+                if self.evidence.changed() and receipt and receipt.code == 0 and receipt.tests:
+                    hint = "\nIf the requested work is complete, report the test result now. Further edits require a new test."
+                messages[0] = {"role": "system", "content": system + hint}
             if context:
                 self.compacted += context.compact(messages)
-                if self.python_change and not (self.reserve and remaining <= 4):
-                    receipt = self.evidence.receipt
-                    hint = ""
-                    if self.evidence.changed() and receipt and receipt.code == 0 and receipt.tests:
-                        hint = "\nIf the requested work is complete, report the test result now. Further edits require a new test."
-                    messages[0] = {"role": "system", "content": system + hint}
-            self.requests += 1
-            started = time.perf_counter()
             try:
-                raw = self.provider(messages)
-                self.provider_seconds += time.perf_counter() - started
-                text, calls = parse_reply(raw)
+                text, calls = self.model_request(messages)
             except (ValueError, RecursionError) as exc:
-                self.complete_usage = False
                 self.clear()
                 self.tell(f"Model request stopped: {exc}. Check /changes before retrying. Session undo is available.")
                 return "model_error"
-            usage = raw.get("usage")
-            if not isinstance(usage, dict):
-                usage = {}
-            total = usage.get("total_tokens")
-            output = usage.get("output_tokens", usage.get("completion_tokens"))
-            if type(total) is int and 0 < total < 2**63:
-                self.tokens += total
-                if type(output) is int and 0 <= output <= total:
-                    self.output_tokens += output
-                else:
-                    self.complete_output = False
-            else:
-                self.complete_usage = False
             reply = {"role": "assistant", "content": text}
             if not calls:
                 self.history = [*messages[1:], reply]
@@ -481,6 +521,7 @@ class Session:
                 refused_rounds = 0 if progressed else refused_rounds + 1
                 if refused_rounds == 4:
                     self.tell("Paused · four consecutive rounds without a completed tool. Review the refusals.")
+                    self.stop_reason = "no_progress"
                     return "paused"
             if observations and all(observations):
                 streak = streak + 1 if observations == previous else 1
@@ -489,6 +530,7 @@ class Session:
                     self.state.observe(self.state.stalls, streak)
                     self.tell(f"Paused · {streak} identical read-only rounds with unchanged results.")
                     self.tell(self.policy.propose())
+                    self.stop_reason = "read_stall"
                     return "paused"
                 longest = max(longest, streak)
             else:

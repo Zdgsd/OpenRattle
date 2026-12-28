@@ -161,12 +161,12 @@ class Policy:
                 expected.append(verdict)
         if not self.binary.is_file():
             raise RuntimeError("Missing native gate. Build //:gate or use the complete OpenRattle bundle.")
-        result = subprocess.run([self.binary], input="\n".join(lines) + "\n", text=True,
+        result = subprocess.run([self.binary], input=("\n".join(lines) + "\n").encode("ascii"),
                                 capture_output=True, timeout=5, env={}, cwd="/")
-        actual = result.stdout.splitlines()
-        if result.returncode or actual != expected:
+        # A missing final LF or a different separator is a malformed gate reply.
+        if result.returncode or result.stdout != "".join(v + "\n" for v in expected).encode("ascii"):
             raise RuntimeError("Rattle policy check failed. Stopped before releasing this operation.")
-        return actual
+        return expected
 
     def check(self, early):
         self.run(guard_checks(self.state, early))

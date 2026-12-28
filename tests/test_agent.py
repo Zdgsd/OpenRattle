@@ -514,6 +514,18 @@ class AgentTests(Fixture):
         session.turn("two")
         self.assertIn("tokens unknown", session.status())
 
+    def test_contradictory_token_counts_invalidate_the_turn_without_changing_dispatch(self):
+        good = {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}
+        bad = good | {"total_tokens": 10}
+        for first, last in ((bad, good), (good, bad)):
+            session = self.session([READ | {"usage": first}, ANSWER | {"usage": last}])
+            self.assertEqual(session.turn("inspect"), "answered")
+            self.assertEqual(self.requests[-1][-1]["content"], self.path.read_text())
+            self.assertIn("tokens unknown", session.status())
+            self.assertNotIn("tok/s", session.status())
+            end = self.workspace.journal.requests[-1]["end"]
+            self.assertEqual((end["tokens"], end["output"]), (None, None))
+
     def test_output_rate_uses_provider_time_and_complete_observations(self):
         first = READ | {"usage": {"total_tokens": 50, "completion_tokens": 10}}
         last = ANSWER | {"usage": {"total_tokens": 80, "output_tokens": 30}}
@@ -558,6 +570,7 @@ class AgentTests(Fixture):
         self.assertEqual({line.split()[0] for line in self.log[-1].splitlines()},
                          {"read", "list", "search", "edit", "test"})
         self.assertIn("unavailable", self.log[-1])
+        self.assertIn("Python", self.log[-1])
         self.assertFalse(self.requests)
 
     def test_uncapped_turn_crosses_batches_and_keeps_native_guard(self):
@@ -684,6 +697,58 @@ class AgentTests(Fixture):
         with self.assertRaisesRegex(RuntimeError, "model mismatch"):
             self.session([batch]).turn("edit")
         self.assertFalse((self.root / "new").exists())
+
+    def test_gate_requires_complete_lf_terminated_verdicts_before_releasing_a_batch(self):
+        pair = [call(key="a", path="source.txt"), call(key="b", path="source.txt")]
+        self.assertEqual(self.policy.batch(pair, 2), ["run", "run"])
+
+        def reply(args, **options):
+            return subprocess.CompletedProcess(args, 0, stdout=wire.decode() if options.get("text") else wire)
+
+        with patch("openrattle_cli.policy.subprocess.run", side_effect=reply):
+            for wire in (b"run\nrun", b"run\rrun\n", b"run\r\nrun\n", b"run\vrun\n", b"run\nrun\n\n", b"run\n\xff\n"):
+                with self.subTest(wire=wire), self.assertRaisesRegex(RuntimeError, "policy check failed"):
+                    self.policy.batch(pair, 2)
+            wire = b"allow"
+            with self.assertRaisesRegex(RuntimeError, "policy check failed"):
+                self.policy.may_promote(True, True, True, True)
+            wire = b"run"
+            self.workspace.confirm = Mock(return_value=True)
+            with self.assertRaisesRegex(RuntimeError, "policy check failed"):
+                self.session([response(call("edit", path="new", old="", new="x"))]).turn("edit")
+            self.workspace.confirm.assert_not_called()
+            self.assertFalse((self.root / "new").exists())
+
+    def test_gate_matches_raw_ids_across_batch_boundaries(self):
+        from itertools import product
+        from openrattle_cli import policy
+
+        # Distinct UTF-8 spellings must stay distinct through projection to local numbers.
+        ids = ("", "é", "e\u0301")
+        choices = list(product(ids, ("read", "other")))
+        checks = []
+        for cap in range(1, 5):
+            for batch in product(choices, repeat=4):
+                keys, steps, expected = {}, [], []
+                for i, (key, name) in enumerate(batch):
+                    steps.append(policy.project(keys, key, name, i == 0, policy.TOOLS))
+                    # Only an earlier admitted read can reserve this raw ID.
+                    if i >= cap:
+                        expected.append("cut")
+                    elif not key:
+                        expected.append("empty_id")
+                    elif (key, "read") in batch[:i]:
+                        expected.append("duplicate")
+                    else:
+                        expected.append("run" if name == "read" else "unknown")
+                commands = list(policy.dispatch(cap, steps, (name for _, name in batch)))
+                self.assertEqual([v for _, v in commands], [None, *expected], (cap, batch))
+                checks.extend(commands)
+        # One native process must reset both spend and reservations at each batch marker.
+        self.assertEqual(len(self.policy.run(checks)), 4 * 6**4 * 4)
+        calls = [call(key=ids[1]), call(key=ids[2])] + [call(key=str(n)) for n in range(62)]
+        self.assertEqual(self.policy.batch(calls, 63), ["run"] * 63 + ["cut"])
+        self.assertEqual(self.policy.batch(calls, 64), ["run"] * 64)
 
     def test_unknown_empty_cut_and_fresh_budget_next_turn(self):
         first = response(call("run", "id1", script="never"), call("edit", "id2", path="n", old="", new="x"))
@@ -887,6 +952,77 @@ class AgentTests(Fixture):
         result = subprocess.run([ROOT / "openrattle", "--check"], cwd=self.root, env=env,
                                 capture_output=True, text=True, check=True, timeout=10)
         self.assertIn("1 dispatch case", result.stdout)
+
+    def test_token_cache_accounting_follows_the_reply_protocol(self):
+        from openrattle_cli.provider import messages_reply, responses_reply
+
+        def responses(usage):
+            return responses_reply({"status": "completed", "usage": usage, "output": [{
+                "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "done"}]}]})
+
+        def messages(usage):
+            return messages_reply({"type": "message", "role": "assistant", "stop_reason": "end_turn",
+                                   "content": [{"type": "text", "text": "done"}], "usage": usage})
+
+        inclusive = {"input_tokens": 8, "output_tokens": 2, "input_tokens_details": {"cached_tokens": 3},
+                     "cache_read_input_tokens": 3}
+        separate = {"prompt_tokens": 5, "completion_tokens": 2, "cache_read_input_tokens": 3}
+        incomplete = {"input_tokens": 5, "output_tokens": 2, "cache_read_input_tokens": 4,
+                      "cache_creation_input_tokens": None}
+        for reply, total in [(responses(inclusive | {"total_tokens": 10}), 10),
+                             (responses(inclusive | {"total_tokens": 13}), None), (responses(inclusive), None),
+                             (messages(separate), 10), (messages(incomplete | {"total_tokens": 7}), None),
+                             (messages(incomplete | {"total_tokens": 12}), 12)]:
+            with self.subTest(usage=reply["usage"]):
+                session = self.session([reply])
+                self.assertEqual(session.turn("inspect"), "answered")
+                self.assertIn(f"{total} tokens" if total else "tokens unknown", session.status())
+                self.assertEqual("tok/s" in session.status(), total is not None)
+                end = self.workspace.journal.requests[-1]["end"]
+                self.assertEqual((end["tokens"], end["output"]), (total, 2 if total else None))
+
+    def test_parallel_reads_reject_a_stale_result_after_provider_id_reuse(self):
+        from concurrent.futures import Future
+
+        (self.root / "two.txt").write_text("second")
+        pair = response(call(key="a", path="source.txt"), call(key="b", path="two.txt"))
+        edit = response(call("edit", path="source.txt", old="Private", new="Other"))
+        result = Future.result
+        for stale in (False, True):
+            returns = []
+
+            def deliver(future):
+                returns.append(result(future))
+                # Replay the previous two.txt return after its new sibling has matched.
+                return returns[1] if stale and len(returns) == 4 else returns[-1]
+
+            s = self.session([pair, pair, edit, ANSWER] if stale else [pair, pair, ANSWER])
+            s.parallel_reads = True
+            self.workspace.confirm = Mock(return_value=True)
+            with self.subTest(stale=stale), patch.object(Future, "result", deliver), \
+                    patch.object(self.workspace, "remember", wraps=self.workspace.remember) as remember:
+                if stale:
+                    with self.assertRaisesRegex(RuntimeError, "Unexpected result identity"):
+                        s.turn("inspect")
+                    self.assertEqual((s.requests, remember.call_count), (2, 2))
+                    self.assertFalse(s.history or self.workspace.seen)
+                else:
+                    self.assertEqual(s.turn("inspect"), "answered")
+                    tools = [m for m in self.requests[-1] if m["role"] == "tool"]
+                    self.assertEqual([(m["tool_call_id"], m["content"]) for m in tools],
+                                     [("a", self.path.read_text()), ("b", "second")] * 2)
+                request = self.workspace.journal.requests[-1]
+                ids, payloads = zip(*returns)
+                self.assertEqual(payloads[:2], payloads[2:])
+                self.assertEqual(len(set(ids)), 4)
+                self.assertEqual(ids, tuple(c["id"] for c in request["calls"]))
+                if stale:
+                    self.assertEqual(request["end"]["outcome"], "interrupted")
+                    self.assertEqual([c["events"] for c in request["calls"]], [["read-only"]] * 2 + [["refused"]] * 2)
+                    self.assertEqual(s.turn("retry edit"), "answered")
+                    self.assertIn("Read this file", self.requests[-1][-1]["content"])
+                    self.workspace.confirm.assert_not_called()
+                    self.assertEqual(self.path.read_text(), "Private fixture\n")
 
 
 @unittest.skipUnless(GATE.is_file(), "build //:gate for Python change checks")
@@ -1143,3 +1279,137 @@ class Example(unittest.TestCase):
             self.test_file.write_text("import time\ntime.sleep(5)\n")
             with patch.object(runner, "SECONDS", 0.3), self.assertRaisesRegex(Refused, "time limit"):
                 runner.run_tests(self.workspace)
+
+
+@unittest.skipUnless(GATE.is_file(), "build //:gate for model accounting")
+class InferenceTests(Fixture):
+    def setUp(self):
+        super().setUp()
+        policy = Policy(self.state, self.log.append)
+        self.workspace = Workspace(self.root, policy, policy.tell, lambda _: True)
+        self.counts = {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7,
+                       "prompt_tokens_details": {"cached_tokens": 3}, "completion_tokens_details": {"reasoning_tokens": 1}}
+
+    def end(self):
+        return self.workspace.journal.requests[-1]["end"]
+
+    def test_token_phases_count_batches_once_and_separate_the_actual_answer(self):
+        batch = response(call(path="source.txt"), call("edit", "other", path="app.py", old="", new="x = 1"))
+        script = [batch, response(call("test")), READ, ANSWER]
+        session = self.session([reply | {"usage": self.counts} for reply in script])
+        with patch.object(runner, "BWRAP", Path("/usr/bin/true")), patch.object(runner, "sandbox", return_value=(0, ONE_TEST)), \
+                patch("openrattle_cli.session.time.perf_counter", side_effect=[1, 2, 10, 12, 13, 16, 20, 24]):
+            self.assertEqual(session.turn("fix", python_change=True), "CandidateReady")
+        self.assertEqual((session.attempts, session.requests, session.provider_seconds), (4, 4, 10))
+        end = self.end()
+        self.assertEqual((end["tokens"], end["output"]), (28, 8))
+        usage = end["inference"]
+        self.assertEqual((usage["stop"], usage["requests"]), ("answered", 4))
+        self.assertEqual([(r["phase"], r["outcome"], r["requests"], r["provider_us"]) for r in usage["phases"]], [
+            ("initial", "tools", 1, 1000000), ("after_edit", "tools", 1, 2000000),
+            ("after_test", "tools", 1, 3000000), ("after_test", "answer", 1, 4000000)])
+        for row in usage["phases"]:
+            self.assertEqual(row["counts"], {"input_tokens": 5, "cached_tokens": 3, "output_tokens": 2,
+                                             "reasoning_tokens": 1, "total_tokens": 7})
+        self.assertIn("after test · answer", session.status())
+        self.assertIn("8 output · 0.8 tok/s", session.status())
+
+    def test_token_partial_phase_preserves_only_observed_counts_and_complete_details(self):
+        first = READ | {"usage": self.counts}
+        session = self.session([first, READ, READ | {"usage": {"total_tokens": 12}}, ANSWER | {"usage": self.counts}])
+        self.assertEqual(session.turn("inspect"), "answered")
+        end = self.end()
+        self.assertEqual((end["tokens"], end["output"]), (None, None))
+        tools, answer = end["inference"]["phases"]
+        self.assertEqual((tools["requests"], tools["missing"], tools["counts"]), (3, 1, {"total_tokens": 19}))
+        self.assertEqual((answer["phase"], answer["outcome"], answer["counts"]["total_tokens"]), ("initial", "answer", 7))
+        self.assertIn("19 observed", session.status())
+        self.assertIn("1 missing", session.status())
+        self.assertNotIn("tok/s", session.status())
+
+    def test_token_errors_and_interruptions_charge_invocations_and_time(self):
+        for failure, outcome in [(ValueError("connection failed"), "model_error"), (KeyboardInterrupt(), "interrupted")]:
+            api = Mock(side_effect=[READ | {"usage": self.counts}, failure])
+            session = Session(self.workspace, api, None)
+            with self.subTest(outcome=outcome), patch("openrattle_cli.session.time.perf_counter", side_effect=[1, 3, 6, 9]):
+                if outcome == "interrupted":
+                    with self.assertRaises(KeyboardInterrupt):
+                        session.turn("read")
+                else:
+                    self.assertEqual(session.turn("read"), outcome)
+                self.assertEqual((session.provider_seconds, session.requests, api.call_count), (5, 2, 2))
+                end = self.end()
+                self.assertEqual((end["tokens"], end["output"], end["outcome"]), (None, None, outcome))
+                rows = end["inference"]["phases"]
+                self.assertEqual([(r["outcome"], r["missing"], r["provider_us"]) for r in rows],
+                                 [("tools", 0, 2000000), (outcome, 1, 3000000)])
+                self.assertEqual(rows[0]["counts"]["total_tokens"], 7)
+                self.assertEqual(rows[1]["counts"], {})
+                self.assertNotIn("tok/s", session.status())
+
+    def test_token_usage_survives_rejected_replies_without_dispatch(self):
+        chat = {"choices": [READ["choices"][0] | {"finish_reason": "length"}], "usage": self.counts}
+        messages = {"type": "message", "role": "assistant", "stop_reason": "max_tokens", "content": [],
+                    "usage": {"input_tokens": 5, "cache_creation_input_tokens": 4, "cache_read_input_tokens": 3,
+                              "output_tokens": 2}}
+        for path, raw, total in [("/v1", chat, 7), ("/v1/responses", {"status": "incomplete", "usage": self.counts}, 7),
+                                 ("/v1/messages", messages, 14), ("/v1/messages", messages | {"usage": {}}, None)]:
+            with self.subTest(path=path, total=total), patch("openrattle_cli.provider.post", return_value=raw):
+                session = Session(self.workspace, Provider("http://localhost" + path, "fixture", None), 12)
+                self.assertEqual(session.turn("inspect"), "model_error")
+                self.assertEqual((session.attempts, session.requests), (0, 1))
+                end = self.end()
+                self.assertEqual(end["tokens"], total)
+                row, = end["inference"]["phases"]
+                self.assertEqual((row["outcome"], row["counts"].get("total_tokens")), ("model_error", total))
+                if total == 14:
+                    self.assertEqual((row["counts"]["input_tokens"], row["counts"]["cache_creation_tokens"]), (12, 4))
+
+    def test_token_stop_distinguishes_pauses_budget_and_local_interruption(self):
+        for reply, budget, stop in [(READ, None, "read_stall"), (response(call("unknown")), None, "no_progress"),
+                                    (READ, 2, "budget")]:
+            session = self.session([reply | {"usage": self.counts}] * 4, budget)
+            self.assertEqual(session.turn("inspect"), "budget" if budget else "paused")
+            self.assertEqual(self.end()["inference"]["stop"], stop)
+            self.assertIn(stop.replace("_", " "), session.status())
+        session = self.session([READ | {"usage": self.counts}])
+        with patch.object(session, "tell", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            session.turn("local interruption")
+        end = self.end()
+        row, = end["inference"]["phases"]
+        self.assertEqual((end["inference"]["stop"], row["outcome"], row["counts"]["total_tokens"]), ("interrupted", "tools", 7))
+        self.assertIsNone(end["tokens"])
+        self.assertNotIn("tok/s", session.status())
+
+    def test_token_timeout_preserves_the_provider_and_benchmark_error_paths(self):
+        error = ValueError("model connection failed")
+        error.__cause__ = TimeoutError()
+        for failure, outcome in [(error, "model_error"), (TimeoutError(), "interrupted")]:
+            session = Session(self.workspace, Mock(side_effect=[READ | {"usage": self.counts}, failure]), 4)
+            with self.subTest(outcome=outcome):
+                if outcome == "model_error":
+                    self.assertEqual(session.turn("slow"), outcome)
+                else:
+                    with self.assertRaises(TimeoutError):
+                        session.turn("slow")
+                end = self.end()
+                self.assertEqual((end["outcome"], end["inference"]["stop"]), (outcome, "timeout"))
+                self.assertEqual(end["inference"]["phases"][-1]["outcome"], "timeout")
+                self.assertIn("timeout", session.status())
+                self.assertIsNone(end["tokens"])
+                self.assertIsNone(end["output"])
+                self.assertNotIn("tok/s", session.status())
+                reopened = Workspace(self.root, self.workspace.policy, self.log.append, Mock())
+                self.assertIn("timeout", reopened.journal.summary())
+
+    def test_token_messages_cache_creation_and_reads_must_fit_in_inclusive_input(self):
+        counts = {"input_tokens": 1, "output_tokens": 2, "cache_creation_input_tokens": 3,
+                  "input_tokens_details": {"cached_tokens": 2}}
+        reply = {"type": "message", "role": "assistant", "stop_reason": "end_turn",
+                 "content": [{"type": "text", "text": "done"}]}
+        api = Provider("http://localhost/v1/messages", "fixture", None)
+        for raw, total in [(counts, None), (counts | {"cache_read_input_tokens": 2}, 8)]:
+            with patch("openrattle_cli.provider.post", return_value=reply | {"usage": raw}):
+                self.assertEqual(Session(self.workspace, api, 1).turn("inspect"), "answered")
+            self.assertEqual(self.end()["tokens"], total)
+            self.workspace.journal.check()

@@ -23,7 +23,7 @@ from benchmark.workspace_tasks import TASKS, FixtureWorkspace, probe, scripted
 from openrattle_cli import runner
 from openrattle_cli.policy import GATE, ROOT, Policy
 from openrattle_cli.provider import TOOLS, post
-from openrattle_cli.session import Session
+from openrattle_cli.session import Deadline, Session
 from openrattle_cli.state import Project
 from openrattle_cli.workspace import MAX_FILE
 
@@ -142,10 +142,6 @@ def token_total(observations, outcome):
     if not observations or outcome == "timeout" or None in observations:
         return None
     return sum(u["input"] + u["output"] for u in observations)
-
-
-class Deadline(Exception):
-    """Kept distinct from OSError, which the provider and workspace handle locally."""
 
 
 def grade(task, outcome, edits, candidate):

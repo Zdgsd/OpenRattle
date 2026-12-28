@@ -12,6 +12,79 @@ from openrattle_cli import provider
 from openrattle_cli.policy import GATE, ROOT
 
 
+class UsageTests(unittest.TestCase):
+    def test_total_survives_missing_or_invalid_details_without_inventing_counts(self):
+        total = {"total_tokens": 10}
+        for invalid in (None, False, -1, 11, 2.5, "2", []):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(provider.normalize_usage(total | {"completion_tokens": invalid}), total)
+        self.assertEqual(provider.normalize_usage(total), total)
+        self.assertEqual(provider.normalize_usage(total | {"completion_tokens": 0}), total | {"output_tokens": 0})
+        counts = total | {"input_tokens": 8, "output_tokens": 2}
+        for bad_cache, bad_reasoning in [("bad", []), ({"cached_tokens": 9}, {"reasoning_tokens": 3}),
+                                         ({"cached_tokens": False}, {"reasoning_tokens": -1})]:
+            usage = counts | {"input_tokens_details": bad_cache, "output_tokens_details": bad_reasoning}
+            self.assertEqual(provider.normalize_usage(usage), counts)
+
+    def test_unknown_or_contradictory_usage_is_unusable(self):
+        for usage in [None, [], {}, {"prompt_tokens": 5, "completion_tokens": 2},
+                      {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 10},
+                      {"input_tokens": 8, "output_tokens": 3, "total_tokens": 10}]:
+            with self.subTest(usage=usage):
+                self.assertIsNone(provider.normalize_usage(usage))
+        for total in (True, 0, -1, 1.0, "10", 2**63):
+            self.assertIsNone(provider.normalize_usage({"total_tokens": total}))
+
+    def test_mixed_token_aliases_must_agree_with_each_other_and_the_total(self):
+        counts = {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7}
+        aliases = {"prompt_tokens": 5, "completion_tokens": 2}
+        for usage in [counts | {"completion_tokens": 2, "total_tokens": 10},
+                      {"prompt_tokens": 5, "output_tokens": 2, "total_tokens": 10},
+                      {"input_tokens": 5, "completion_tokens": 2, "total_tokens": 10},
+                      aliases | {"output_tokens": 3, "total_tokens": 7},
+                      aliases | {"input_tokens": 6, "total_tokens": 7}]:
+            with self.subTest(usage=usage):
+                self.assertIsNone(provider.normalize_usage(usage))
+        details = {"prompt_tokens_details": {"cached_tokens": 3}, "output_tokens_details": {"reasoning_tokens": 1}}
+        self.assertEqual(provider.normalize_usage(counts | aliases | details),
+                         counts | {"cached_tokens": 3, "reasoning_tokens": 1})
+        self.assertEqual(provider.normalize_usage(counts | {"completion_tokens": []}), counts)
+
+    def test_detail_aliases_must_agree_when_both_are_valid(self):
+        counts = {"input_tokens": 8, "output_tokens": 2, "total_tokens": 10}
+        for primary, alias, name in [("input", "prompt", "cached_tokens"),
+                                     ("output", "completion", "reasoning_tokens")]:
+            details = counts | {alias + "_tokens_details": {name: 1}}
+            for value in (1, None, False, 2):
+                with self.subTest(name=name, value=value):
+                    usage = details | {primary + "_tokens_details": {name: value}}
+                    expected = None if value == 2 else counts | {name: 1}
+                    self.assertEqual(provider.normalize_usage(usage), expected)
+
+    def test_messages_usage_is_independent_of_tool_calls(self):
+        message = {"type": "message", "role": "assistant", "stop_reason": "tool_use",
+                   "content": [{"type": "tool_use", "name": "read", "id": "r", "input": {"path": "a"}}]}
+        expected = ("", [provider.function_call("r", "read", '{"path": "a"}')])
+        plain = {"input_tokens": 5, "output_tokens": 2}
+        counts = plain | {"cache_read_input_tokens": 3, "cache_creation_input_tokens": 1}
+        total = {"total_tokens": 11}
+        for usage, normalized in [
+            (plain, plain | {"total_tokens": 7}), ([], None), (total, total),
+            (counts | {"total_tokens": 7}, None), (counts | {"total_tokens": False}, None),
+            (counts | total | {"input_tokens": 2**62, "cache_read_input_tokens": 2**62}, None),
+            (counts | total | {"cache_creation_input_tokens": -1}, total | {"output_tokens": 2}),
+            (counts | total | {"cache_read_input_tokens": []}, total | {"output_tokens": 2}),
+        ]:
+            with self.subTest(usage=usage):
+                reply = provider.messages_reply(message | {"usage": usage})
+                self.assertEqual(provider.parse_reply(reply), expected)
+                if normalized is None:
+                    self.assertIsNone(reply["usage"])
+                else:
+                    self.assertEqual(reply["usage"]["total_tokens"], normalized["total_tokens"])
+                    self.assertEqual(provider.normalize_usage(reply["usage"]), normalized)
+
+
 class ProviderTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -62,7 +135,10 @@ class ProviderTests(unittest.TestCase):
         messages: list[dict] = [{"role": "system", "content": "instructions"}, {"role": "user", "content": "look"}]
         reply = api(messages)
         _, calls = provider.parse_reply(reply)
-        self.assertEqual(reply["usage"]["total_tokens"], 37)
+        self.assertEqual(reply["usage"], first["usage"] | {"total_tokens": 37})
+        self.assertEqual(provider.normalize_usage(reply["usage"]),
+                         {"input_tokens": 27, "cached_tokens": 5, "cache_creation_tokens": 2,
+                          "output_tokens": 10, "total_tokens": 37})
         self.assertEqual([provider.arguments(c["function"]) for c in calls], [{"path": "a"}, {"path": "b"}])
         messages.append({"role": "assistant", "content": "", "tool_calls": calls})
         messages.extend({"role": "tool", "tool_call_id": k, "content": "data"} for k in ("a", "b"))
@@ -87,8 +163,15 @@ class ProviderTests(unittest.TestCase):
 
     def test_nim_style_chat_preserves_model_name_and_bearer_auth(self):
         api = provider.Provider(self.url + "/v1", "vendor/model", "example")
-        self.replies.append(provider.envelope("done", []))
-        self.assertEqual(provider.parse_reply(api([{"role": "user", "content": "hello"}])), ("done", []))
+        usage = {"prompt_tokens": 11, "completion_tokens": 2, "total_tokens": 13,
+                 "prompt_tokens_details": {"cached_tokens": 7}, "completion_tokens_details": {"reasoning_tokens": 1}}
+        self.replies.append(provider.envelope("done", [], usage))
+        reply = api([{"role": "user", "content": "hello"}])
+        self.assertEqual(provider.parse_reply(reply), ("done", []))
+        self.assertEqual(provider.normalize_usage(reply["usage"]),
+                         {"input_tokens": 11, "output_tokens": 2, "total_tokens": 13,
+                          "cached_tokens": 7, "reasoning_tokens": 1})
+        self.assertEqual(reply["usage"], usage)
         path, auth, body = self.sent[0]
         self.assertEqual((path, auth, body["model"]), ("/v1/chat/completions", "Bearer example", "vendor/model"))
         self.assertNotIn("x-api-key", self.headers[0])
@@ -151,7 +234,8 @@ class ProviderTests(unittest.TestCase):
 
     def test_responses_translates_function_calls_and_results(self):
         api = provider.Provider(self.url + "/v1/responses", "fixture", "example", read_pages=True, repo_search="python")
-        usage = {"input_tokens": 11, "output_tokens": 2, "total_tokens": 13}
+        usage = {"input_tokens": 11, "output_tokens": 2, "total_tokens": 13,
+                 "input_tokens_details": {"cached_tokens": 7}, "output_tokens_details": {"reasoning_tokens": 1}}
         action = {"type": "function_call", "id": "item1", "call_id": "ref1", "name": "read",
                   "arguments": '{"path":"sample.py"}', "status": "completed"}
         self.replies.extend([{"status": "completed", "output": [{"type": "reasoning"}, action], "usage": usage},
@@ -163,7 +247,10 @@ class ProviderTests(unittest.TestCase):
         reply = api(messages)
         _, calls = provider.parse_reply(reply)
         self.assertEqual(calls[0]["id"], "ref1")
-        self.assertEqual(reply["usage"]["total_tokens"], 13)
+        self.assertEqual(provider.normalize_usage(reply["usage"]),
+                         {"input_tokens": 11, "output_tokens": 2, "total_tokens": 13,
+                          "cached_tokens": 7, "reasoning_tokens": 1})
+        self.assertEqual(reply["usage"], usage)
         messages += [{"role": "assistant", "content": "", "tool_calls": calls},
                      {"role": "tool", "tool_call_id": "ref1", "content": "file data"}]
         self.assertEqual(provider.parse_reply(api(messages)), ("Done", []))

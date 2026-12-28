@@ -27,7 +27,7 @@ The [M0–M5 milestones](docs/DEVELOPMENT-PLAN.md#milestones) passed within thei
 
 ## Try the workspace agent
 
-The commands below cover the [research branch](https://github.com/Zdgsd/OpenRattle/tree/research/first-divergence). The [Linux installation instructions](#install-the-linux-preview) pin a revision that includes staged Python changes, recovery and optional parallel reads. When updating an existing checkout, rebuild `//:gate` alongside the CLI.
+The commands below cover the research checkout. The [Linux installation instructions](#install-the-linux-preview) pin `01ea63a`, which includes staged Python changes, recovery and optional parallel reads. Executable hashing, phase-level usage reports and package-relative map links require the [updated local sources](plans/openrattle-2.0.md#wave-5--local-changes-on-7014f4e). When updating an existing checkout, rebuild `//:gate` alongside the CLI.
 
 From an extracted Linux x86-64 bundle or a checkout built with `bazel build //:gate`:
 
@@ -57,14 +57,14 @@ Interactive turns have **no total tool count cap by default**. Use `--budget 24`
 
 | Goal | Start here | What happens |
 |---|---|---|
-| [Inspect Python code](docs/WORKSPACE.md#map-and-plan-python-changes) | `/map` or `/map NAME` | See local imports, definitions or scopes referencing a name without importing project code. |
+| [Inspect Python code](docs/WORKSPACE.md#map-and-plan-python-changes) | `/map` or `/map NAME` | Find local definitions, absolute and package-relative import aliases and referencing scopes without importing project code. |
 | [Edit the working copy](docs/WORKSPACE.md#python-change-checks) | `/python-change TASK` | Each approved edit changes the project immediately. `CandidateReady` requires a reviewed change and current local test evidence. |
 | [Stage privately](docs/WORKSPACE.md#stage-and-review-python-changes) | `/stage-python TASK` | Inspect `/candidate` even after a restart. Run `/review-python /absolute/path/to/checks.json` with your own checks, then separately approve the combined diff. |
 | [Limit a change to selected files](docs/WORKSPACE.md#map-and-plan-python-changes) | `/plan label.py core.py` then `/stage-plan TASK` | The checklist suggests an import order. The agent can edit only the selected paths in the private candidate. |
 | [Repair a failing test](docs/WORKSPACE.md#repair-a-failing-python-test) | `/repair-python TASK` | Reproduce one failing `unittest` alongside at least one pass, then stage a fix and allow up to two repairs. `/retry-repair TASK` can reopen a saved partial fix for fresh review. |
 | [Recover after interruption](docs/WORKSPACE.md#execution-journal-and-recovery) | `/journal` then `/recover` | Inspect and acknowledge an unknown operation before continuing. Recovery never repeats the operation. |
 
-Python checks need Bubblewrap, util-linux and user namespaces. Review each edit and test request in a terminal. Only typing exactly `yes` approves it. Project tests can misreport success. [What the decisions mean](docs/WORKSPACE.md#python-change-checks)
+Python checks need Bubblewrap, util-linux and user namespaces. Review each edit and test request in a terminal. Only typing exactly `yes` approves it. The [recipe digest](docs/WORKSPACE.md#python-change-checks) covers the three executables. A stage with an older receipt that omitted executable hashes needs fresh verification before grading. Project tests can misreport success.
 
 ### Optional controls
 
@@ -75,7 +75,7 @@ Python checks need Bubblewrap, util-linux and user namespaces. Review each edit 
 
 ### Inspect a session
 
-- `/tools` lists the workspace tools. `/status` reports output tokens per second of provider time when usage is available.
+- `/tools` lists the workspace tools. `/status` shows [model usage by phase](docs/WORKSPACE.md#reading-model-usage), the stop reason and output tokens per provider second when available.
 - `/memory` lists project notes. `/forget 2` removes one after confirmation and clears the chat.
 - `/skills` includes 11 bundled ECC prompt adaptations. Try `/use ecc/verification-loop Check my change`. `/ponytail on` enables compact coding guidance for the session. [Input-cost control](benchmark/README.md#ponytail-input-cost) · [Upstream credits](notices/skills.txt).
 
@@ -137,7 +137,7 @@ OpenRattle is an independent research prototype. It has no official affiliation 
 | Dispatch | Only registered tool names resolve to executable programs. |
 | Call identity | Empty IDs and IDs already pending are refused. Completed IDs can be used again. |
 | Result matching | A result completes only a matching pending call. |
-| Lifecycle | A completed call cannot complete again. |
+| Lifecycle | With unique pending IDs, a repeat is refused until the ID is reserved again. A late result after reuse is ambiguous. |
 | Budget | A tool call cannot be accepted after the configured budget is spent. |
 
 The model can still propose bad code, misunderstand a task, or return malformed output. The purpose of the control plane is narrower: make the program's own tool-call transitions explicit and testable.
@@ -151,7 +151,7 @@ The model can still propose bad code, misunderstand a task, or return malformed 
 | Message model and tool loop | Implemented in Rattle. |
 | [Offline comparison](benchmark/conformance/) | Python and Blood matched 336 measured transitions and identified the same eight seeded failures. The workspace runs without Blood. |
 | [Bounded concurrency](benchmark/README.md#m5-bounded-histories) | Both read completion orders preserved results. Replay separated four consistent histories, five invalid controls and two interrupted writes with unknown outcomes. |
-| Selected Rattle contracts | Discharged for the message and tool-loop modules in the proof-enabled library target. |
+| Selected Rattle contracts | [Dispatch, admission and completion](docs/TOOL-LOOP-TRANSITIONS.md#admission-and-dispatch) on normal return. [Finite histories](docs/TOOL-LOOP-TRANSITIONS.md#history-preservation) of the specified transitions preserve unique nonempty pending IDs, the registry and the budget bound. |
 | AnTT specifications | 17 admitted declarations, 0 rejected, 0 holes across three spec files. The offline replay model is checked separately. |
 | Clean-checkout CI | Fetches pinned Rattle source, builds the checker, runs specs and a negative control, and uploads evidence. |
 | Workspace agent | Full-screen, plain and one-shot requests. Reviewed edits, private multi-file Python staging, isolated tests, repair, rollback and local decision replay. |
@@ -247,7 +247,7 @@ Rattle contracts govern the control logic that is actually in scope. They do not
 
 - [Tool-loop transition table](docs/TOOL-LOOP-TRANSITIONS.md) — transitions, contracts, proof obligations, and negative tests.
 - [Strategy](STRATEGY.md) — architecture and verification boundaries.
-- [2.0 development plan](docs/DEVELOPMENT-PLAN.md) — production requirements, OpenCode workflow parity, milestones and evaluation targets.
+- [2.0 development plan](docs/DEVELOPMENT-PLAN.md) — milestones, [OpenCode and Claude Code workflow criteria](docs/WORKFLOW-EVIDENCE.md) and evaluation targets.
 - [Roadmap](ROADMAP.md) — subsystem status and acceptance criteria.
 - [Contributing](CONTRIBUTING.md) — contributor workflow.
 - [Agent instructions](AGENTS.md) — guidance for coding agents working in this repository.

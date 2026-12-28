@@ -6,6 +6,7 @@ import os
 import re
 import stat
 from pathlib import Path
+from typing import TypeGuard
 from urllib.parse import urlsplit
 
 from benchmark.replay import require, unique_fields
@@ -61,6 +62,77 @@ def tool_schemas(read_pages, repo_search=None):
 
 TOOLS = tool_schemas(False)
 PAGE_TOOLS = tool_schemas(True)
+
+
+class _MessagesUsage(dict):
+    """Only the Messages adapter knows that cache counts are separate inputs."""
+
+
+class RejectedReply(ValueError):
+    """A rejected adapter response can still have incurred inference charges."""
+
+    def __init__(self, message, usage):
+        super().__init__(message)
+        self.usage = usage
+
+
+def _token_count(value: object) -> TypeGuard[int]:
+    return type(value) is int and value >= 0
+
+
+def normalize_usage(usage) -> dict[str, int] | None:
+    """Extract inclusive token counts from raw usage, or None without a reliable total.
+
+    Keep an independently reported total when a detail is missing or invalid.
+    Conflicting counts for the same quantity or a contradictory sum disqualify it.
+    """
+    if not isinstance(usage, dict):
+        return None
+    total = usage.get("total_tokens")
+    pairs = ((usage.get("input_tokens"), usage.get("prompt_tokens")),
+             (usage.get("output_tokens"), usage.get("completion_tokens")))
+    if any(_token_count(count) and _token_count(alias) and count != alias for count, alias in pairs):
+        return None
+    inputs, outputs = (count if _token_count(count) else alias for count, alias in pairs)
+    counts = {}
+    if isinstance(usage, _MessagesUsage):
+        # Messages reports three disjoint inputs and normally omits the total.
+        read, created = usage.get("cache_read_input_tokens", 0), usage.get("cache_creation_input_tokens", 0)
+        parts = (inputs, read, created)
+        known = sum(n for n in parts if _token_count(n))
+        inputs = known if all(map(_token_count, parts)) else None
+        # Even a partial breakdown sets a lower bound on the reported total.
+        if _token_count(total) and known + (outputs if _token_count(outputs) else 0) > total:
+            return None
+        if "total_tokens" not in usage and inputs is not None and _token_count(outputs):
+            total = inputs + outputs
+        if inputs is not None:
+            if "cache_read_input_tokens" in usage:
+                counts["cached_tokens"] = read
+            if "cache_creation_input_tokens" in usage:
+                counts["cache_creation_tokens"] = created
+    if not _token_count(total) or not 0 < total < 2**63:
+        return None
+    if _token_count(inputs) and _token_count(outputs) and inputs + outputs != total:
+        return None
+
+    # Cache reads and reasoning are subsets of the inclusive counts below.
+    counts["total_tokens"] = total
+    for amount, key, alias, subset in ((inputs, "input_tokens", "prompt_tokens", "cached_tokens"),
+                                       (outputs, "output_tokens", "completion_tokens", "reasoning_tokens")):
+        if not _token_count(amount) or amount > total:
+            continue
+        counts[key] = amount
+        for name in (key, alias):
+            details = usage.get(name + "_details")
+            value = details.get(subset) if isinstance(details, dict) else None
+            if _token_count(value) and value <= amount:
+                if subset in counts and counts[subset] != value:
+                    return None
+                if isinstance(usage, _MessagesUsage) and subset == "cached_tokens" and value != usage.get("cache_read_input_tokens", 0):
+                    return None
+                counts[subset] = value
+    return counts
 
 
 def parse_reply(obj):
@@ -203,15 +275,12 @@ def messages_reply(obj):
         else:
             raise ValueError("unsupported Messages block")
     require(obj.get("stop_reason") == ("tool_use" if calls else "end_turn"), "incomplete Messages reply")
-    usage = obj.get("usage")
-    if isinstance(usage, dict):
-        counts = [usage.get("input_tokens"), usage.get("output_tokens"),
-                  usage.get("cache_creation_input_tokens", 0), usage.get("cache_read_input_tokens", 0)]
-        if all(type(n) is int and n >= 0 for n in counts):
-            usage = usage | {"total_tokens": sum(counts)}
-        else:
-            usage = None
-    return envelope("\n".join(text), calls, usage)
+    raw = obj.get("usage")
+    usage = _MessagesUsage(raw) if isinstance(raw, dict) else _MessagesUsage()
+    counts = normalize_usage(usage)
+    if counts:
+        usage["total_tokens"] = counts["total_tokens"]
+    return envelope("\n".join(text), calls, usage if counts else None)
 
 
 class Provider:
@@ -243,8 +312,8 @@ class Provider:
                      for f in (tool["function"] for tool in self.tools)]
             payload = {"model": self.model, "system": messages[0]["content"], "max_tokens": 4096,
                        "messages": messages_input(messages[1:]), "tools": tools, "stream": False}
-            return messages_reply(post(self.endpoint, self.path, self.headers, payload))
-        if self.path.endswith("/responses"):
+            adapt = messages_reply
+        elif self.path.endswith("/responses"):
             payload = {"model": self.model, "instructions": messages[0]["content"], "stream": False,
                        "store": False, "input": list(responses_input(messages[1:])),
                        "tools": [{"type": "function", **t["function"]} for t in self.tools]}
@@ -253,9 +322,18 @@ class Provider:
                 params = tool["parameters"]
                 if len(params["properties"]) > len(params["required"]):
                     tool["strict"] = False
-            return responses_reply(post(self.endpoint, self.path, self.headers, payload))
-        return post(self.endpoint, self.path, self.headers,
-                    {"model": self.model, "messages": messages, "tools": self.tools, "stream": False})
+            adapt = responses_reply
+        else:
+            return post(self.endpoint, self.path, self.headers,
+                        {"model": self.model, "messages": messages, "tools": self.tools, "stream": False})
+        raw = post(self.endpoint, self.path, self.headers, payload)
+        try:
+            return adapt(raw)
+        except (ValueError, RecursionError) as exc:
+            usage = raw.get("usage") if isinstance(raw, dict) else None
+            if adapt is messages_reply and isinstance(usage, dict):
+                usage = _MessagesUsage(usage)
+            raise RejectedReply(str(exc), usage) from exc
 
 
 FORMAT = """You supply the next step for OpenRattle. Reply with exactly one JSON object, no Markdown.

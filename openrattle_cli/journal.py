@@ -12,6 +12,7 @@ from .evidence import replay_check
 from .policy import TOOLS, promotion_check
 from .runner import file_id, snapshot_id, sources
 from .state import MAX_BYTES, digest, read_private, save_private
+from .usage import check_inference, describe
 from .workspace import Refused
 
 SCHEMA = "openrattle/journal-v1"
@@ -197,9 +198,13 @@ class Journal:
             end = request["end"]
             if end is None:
                 continue
-            require(end.keys() == {"outcome", "decision", "reason", "tokens", "output", "observed"}
+            keys = {"outcome", "decision", "reason", "tokens", "output", "observed"}
+            require(end.keys() in (keys, keys | {"inference"})
                     and end["decision"] in (None, "Blocked", "CandidateReady", "VerificationFailed", "VerificationIncomplete", "Accepted"),
                     "invalid journal decision")
+            if "inference" in end:
+                require(request["scope"] in ("chat", *PYTHON_SCOPES), "unexpected inference record")
+                check_inference(request)
             if end["decision"] == "Accepted" or (request["scope"] == "review-python" and (
                     end["outcome"] == "failed" or end["decision"] == "VerificationFailed")):
                 check = review_check(request, self.requests)
@@ -258,12 +263,14 @@ class Journal:
         del self.requests[:-16]
         self.save()
 
-    def end(self, outcome, decision=None, tokens=None, output=None, observed=None):
+    def end(self, outcome, decision=None, tokens=None, output=None, observed=None, *, inference=None):
         if self.active is None or self.failed:
             return
         self.active["end"] = {"outcome": outcome, "decision": decision[0] if decision else None,
                               "reason": decision[1] if decision else None, "tokens": tokens, "output": output,
                               "observed": observed}
+        if inference is not None:
+            self.active["end"]["inference"] = inference
         self.active = None
         self.save()
 
@@ -355,8 +362,20 @@ class Journal:
         self._advance(ticket, 1, target)
         op["events"].append("started")
         self.save()
-        if clock() >= ticket.expires:
+        try:
+            self.require_live(ticket)
+        except Refused:
             self.result(ticket, {"outcome": "expired"})
+            raise
+
+    def require_live(self, ticket):
+        """Recheck after potentially slow persistence or executable checks."""
+        try:
+            now = clock()
+        except OSError as exc:
+            # A durable start without a result must stop the turn for recovery.
+            raise RuntimeError("Execution clock unavailable. Inspect /journal and /recover.") from exc
+        if self.ticket is not ticket or now >= ticket.expires:
             raise Refused("Approval expired. Request fresh review.")
 
     def result(self, ticket, observation):
@@ -375,6 +394,12 @@ class Journal:
         end = request["end"] or {}
         label = end.get("decision") or end.get("outcome") or "interrupted"
         lines = [f"Last request · historical only · {request['scope']} · {label}"]
+        if "inference" in end:
+            info = end["inference"]
+            n = info["requests"]
+            tokens = f"{end['tokens']:,} tokens" if end["tokens"] is not None else "tokens unknown"
+            lines.append(f"Stop · {info['stop'].replace('_', ' ')} · {n} model request{'' if n == 1 else 's'} · {tokens}")
+            lines.extend(describe(info["phases"]))
         if end.get("reason"):
             lines.append(str(end["reason"]))
         if request["omitted"]:

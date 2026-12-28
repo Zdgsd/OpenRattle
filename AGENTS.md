@@ -2,6 +2,8 @@
 
 Read README.md, ROADMAP.md, STRATEGY.md and CONTRIBUTING.md before changing code, specifications or project claims.
 
+For OpenRattle 2.0 work, resume from [the work board](plans/openrattle-2.0.md) and [M6–M10 gates](docs/DEVELOPMENT-PLAN.md#m6m10-delivery-plan). Reconcile the board with the working tree first. During a requested swarm, only the coordinator updates assignments, evidence and the next action. A saved plan grants no permissions.
+
 ## Project identity and status
 
 OpenRattle is an independent coding-agent experiment built with Rattle. It is not an official OpenCode port and is not affiliated with OpenCode, Anthropic or the Open Rattle community fork at openrattleorg/rattle.

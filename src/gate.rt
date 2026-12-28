@@ -32,14 +32,6 @@ fn bit(text: &str) -> bool {
     text == "1"
 }
 
-// A batch reserves admitted IDs until every proposal in it is decided.
-fn close_batch(state: &mut Loop) {
-    while state.pending.len() > 0 {
-        let id = state.pending[0].id.clone();
-        assert!(state.complete(&id));
-    }
-}
-
 #[unconfined]
 fn main() -> ExitCode {
     let stdin = io::stdin();
@@ -48,7 +40,7 @@ fn main() -> ExitCode {
         let mut line = String::new();
         match stdin.read_line(&mut line) {
             Ok(0) => {
-                close_batch(&mut state);
+                state.close_batch();
                 return ExitCode::SUCCESS;
             }
             Err(_) => return ExitCode::FAILURE,
@@ -130,7 +122,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
         if op == "batch" && b.len() == 0 {
-            close_batch(&mut state);
+            state.close_batch();
             state = batch(number(a));
         } else if op == "call" && b.len() > 0 {
             let id = if number(a) == 0 { "" } else { a };

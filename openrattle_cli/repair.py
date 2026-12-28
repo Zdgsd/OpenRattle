@@ -1,6 +1,7 @@
 """Public unittest feedback for a single staged request. No access to private checks."""
 import re
 
+from . import runner
 from .workspace import Refused
 
 
@@ -32,6 +33,9 @@ class Repair:
         self.count, names = failures(receipt, report)
         if self.count < 2 or len(names) != 1:
             raise StopRepair("Reproduce one failing test alongside at least one passing test before repair.")
+        self.recipe = receipt.recipe
+        if self.recipe != runner.recipe_id():
+            raise StopRepair("Test recipe changed during the original run. Start a fresh repair.")
         self.target = names[0]
         self.seen.add(receipt.snapshot)
         return (f"Original public check: {self.target} failed; {self.count - 1} passed. Fix the failing behavior "
@@ -42,6 +46,8 @@ class Repair:
         receipt = evidence.receipt
         if not receipt or evidence.gap(work):
             raise StopRepair("No current test of a reviewed change. Inspect /candidate.")
+        if receipt.recipe != self.recipe:
+            raise StopRepair("Test recipe changed since the original run. Start a fresh repair.")
         if receipt.code == 0:
             if receipt.tests != self.count:
                 raise StopRepair("Test count changed or unconfirmed. Recheck the original suite.")

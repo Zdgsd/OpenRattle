@@ -241,9 +241,14 @@ class Candidate(Workspace):
         if not end or end["decision"] not in ("CandidateReady", "VerificationFailed"):
             return end["decision"] if end else "Blocked · interrupted request"
         edits = [op["target"] for op in request["calls"] if op.get("result") == {"outcome": "applied"}]
-        tests = [op["target"] for op in request["calls"] if op["tool"] == "test" and "result" in op]
+        tests = [op for op in request["calls"] if op["tool"] == "test" and "result" in op]
+        # Repairs start with a controller-run baseline. Ordinary staging needs only the latest test.
+        if tests and tests[0]["provider"] is not None:
+            tests = tests[-1:]
+        recipe = runner.recipe_id()
         after = {path: fingerprint(c.after) for path, c in self.changes.items()}
-        if (not edits or edits[0]["snapshot"] != self.initial or not tests or tests[-1]["recipe"] != runner.recipe_id()
+        if (not edits or edits[0]["snapshot"] != self.initial or not tests
+                or any(op["target"]["recipe"] != recipe for op in tests)
                 or end["observed"] != {"snapshot": snapshot, "reviewed": digest(after)}):
             return "VerificationIncomplete · stale candidate or test recipe"
         return end["decision"]

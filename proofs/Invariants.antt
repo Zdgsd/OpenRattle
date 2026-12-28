@@ -1,15 +1,19 @@
 -- Copyright 2026
 -- SPDX-License-Identifier: Apache-2.0
 
--- Loop invariants for the agent crate. Each invariant states what a loop's
--- iteration boundary knows: the accumulator, the iterator's remainder, and
--- the parts they must add up to.
+-- Loop invariants for the agent crate.
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    List, None, Some, ThisTarget, [], length, ℕ, ◌+◌, ◌≡◌
-from Rattle.agent.crate.given use message-text_of-given
-from Rattle.agent.contracts use message-Part-Value
+    List, None, Some, ThisTarget, [], length, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌
+from Rattle.agent.crate.given use
+    message-text_of-given, tool_loop-impl-Loop-complete-given, tool_loop-impl-Loop-is_pending-given,
+    tool_loop-impl-Loop-lookup-given, tool_loop-impl-Loop-close_batch-given
+from native.List use get_elem?
+from Rattle.agent.contracts use message-Part-Value, tool_loop-Loop-Value,
+    tool_loop-impl-Loop-complete-Ghosts, tool_loop-impl-Loop-complete-ensures
+from RattleOwnership.References use MutValue, RefValue
+from RattleDescriptions.Calls use ThisCall
 from Rattle.agent.specs use text_of
 from Rattle.core.specs.Traits.Iterator use YieldsFirstRef
 from std.Logic use Lift
@@ -18,6 +22,19 @@ from std.List use ◌++◌, ◌∷◌, append-nil, append_assoc
 
 mod invariants ⦃this_target : ThisTarget⦄ where
 
+-- Each successful call consumes the head. The prefix lives only in the proof.
+pub data Closing {𝓁} (start : tool_loop-Loop-Value) : tool_loop-Loop-Value → List (List ℕ) → Type 𝓁 where
+  begin_close : Closing start start []
+  close_head : (g : tool_loop-impl-Loop-complete-Ghosts {𝓁}) (c : ThisCall)
+    (s : MutValue tool_loop-Loop-Value) (id : RefValue (List ℕ)) (ids : List (List ℕ)) →
+    Closing start s.old ids → get_elem? s.old.pending 0 ≡ Some record { id = id.now; } →
+    tool_loop-impl-Loop-complete-ensures {𝓁} g c s id true → Closing start s.new (ids ++ [ id.now ])
+
+abbrev pub tool_loop-impl-Loop-close_batch {𝓁} : tool_loop-impl-Loop-close_batch-given {𝓁, _}
+tool_loop-impl-Loop-close_batch = record {
+  loop-self = λ now. (ids : List (List ℕ)) × Closing {𝓁} now.args.self.old now.self.old ids;
+}
+
 -- message-text_of: the accumulator holds the text of the parts already
 -- consumed, the iterator holds what is left, and together they are the
 -- message's text. At loop exit the iterator is empty, so this invariant IS
@@ -25,4 +42,24 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 abbrev pub message-text_of {𝓁} : message-text_of-given {𝓁, _}
 message-text_of = record {
   loop-part = λ now. now.out ++ text_of now.part-iterator ≡ text_of now.args.message.now.parts;
+}
+
+-- No tool in the scanned prefix matches, regardless of its program.
+abbrev pub tool_loop-impl-Loop-lookup {𝓁} : tool_loop-impl-Loop-lookup-given {𝓁, _}
+tool_loop-impl-Loop-lookup = record {
+  loop-index = λ now. (j : ℕ) (p : List ℕ) → j < now.index →
+    get_elem? now.args.self.now.tools j ≢ Some record { name = now.args.name.now; program = p; };
+}
+
+-- Every entry strictly before the scan index has already failed the ID comparison.
+abbrev pub tool_loop-impl-Loop-is_pending {𝓁} : tool_loop-impl-Loop-is_pending-given {𝓁, _}
+tool_loop-impl-Loop-is_pending = record {
+  loop-index = λ now. (j : ℕ) → j < now.index →
+    get_elem? now.args.self.now.pending j ≢ Some record { id = now.args.id.now; };
+}
+
+abbrev pub tool_loop-impl-Loop-complete {𝓁} : tool_loop-impl-Loop-complete-given {𝓁, _}
+tool_loop-impl-Loop-complete = record {
+  loop-index = λ now. (j : ℕ) → j < now.index →
+    get_elem? now.args.self.old.pending j ≢ Some record { id = now.args.id.now; };
 }

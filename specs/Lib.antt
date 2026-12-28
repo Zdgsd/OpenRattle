@@ -9,3 +9,31 @@ pub mod spawn
 -- be named from a contract as `specs.text_of` (the monorepo's own idiom:
 -- tests/programs/cp/specs/Lib.antt re-exports Claim and Steps the same way).
 pub from Rattle.agent.specs.message use text_of
+
+-- Shared by the normal-return contracts for turn and a charged attempt.
+from Prim.Native.Nat use ℕ, ◌<◌
+from RattleGenerated.Prelude use List, Some, [], ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌
+from Rattle.agent.types use tool_loop-Pending as Pending, tool_loop-Tool as Tool,
+    tool_loop-Verdict as Verdict, Duplicate, EmptyId, Run, Unknown
+from native.List use get_elem?
+
+abbrev pub identity : List Pending → List ℕ → Verdict → Type 0
+identity _ requested EmptyId = requested ≡ []
+identity old requested (Duplicate id) =
+    (id ≡ requested) × (requested ≢ []) × (i : ℕ) × get_elem? old i ≡ Some record { id = requested; }
+identity old requested _ =
+    (requested ≢ []) × ((j : ℕ) → get_elem? old j ≢ Some record { id = requested; })
+
+abbrev pub selection : List Tool → List ℕ → List ℕ → List ℕ → Verdict → Type 0
+selection tools requested tool input (Run id program arguments) =
+    (id ≡ requested) × (arguments ≡ input) × (i : ℕ) ×
+    (get_elem? tools i ≡ Some record { name = tool; program = program; }) ×
+    ((j : ℕ) (p : List ℕ) → j < i → get_elem? tools j ≢ Some record { name = tool; program = p; })
+selection tools requested tool _ (Unknown id name) =
+    (id ≡ requested) × (name ≡ tool) ×
+    ((j : ℕ) (p : List ℕ) → get_elem? tools j ≢ Some record { name = tool; program = p; })
+selection _ _ _ _ _ = Unit
+
+abbrev pub reservations : List Pending → List ℕ → Verdict → List Pending
+reservations old id (Run _ _ _) = old ++ [ record { id = id; } ]
+reservations old _ _ = old

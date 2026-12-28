@@ -1,6 +1,7 @@
 """Current Python change evidence and historical replay. Neither grants approval."""
 from benchmark.replay import require
 
+from . import runner
 from .policy import evidence_check
 from .runner import TestReceipt, file_id, snapshot_id, sources
 from .state import digest
@@ -97,6 +98,9 @@ class ChangeEvidence:
             return self.missing
         if not self.continuous or (self.candidate is not None and self.receipt.snapshot != self.candidate):
             return "Python snapshot changed outside reviewed edits; start a fresh request"
+        if self.receipt.recipe != runner.recipe_id():
+            # Leave observed unset so replay keeps this decision even if the recipe changes again.
+            return "Test recipe changed since testing; run tests again"
         try:
             files = sources(workspace)
         except (OSError, Refused):

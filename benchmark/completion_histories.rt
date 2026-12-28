@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0
+// Test-only: one generated history on stdin, one observation per step.
+#![targets("x86_64-linux")]
+mod message;
+mod tool_loop;
+
+use std::io;
+use tool_loop::{Loop, Tool, Verdict};
+
+fn step(state: &mut Loop, name: &str, id: &str) -> &'static str {
+    if name == "complete" {
+        return if state.complete(id) { "done" } else { "missing" };
+    }
+    assert!(name == "read" || name == "edit" || name == "other");
+    let payload = if name == "edit" { "quoted \"猫\"\n" } else { "" };
+    match state.attempt(id, name, payload) {
+        None => "cut",
+        Some(Verdict::EmptyId) => "empty_id",
+        Some(Verdict::Duplicate { id: key }) => {
+            assert!(key.as_str() == id);
+            "duplicate"
+        }
+        Some(Verdict::Unknown { id: key, name: tool }) => {
+            assert!(key.as_str() == id && tool.as_str() == name);
+            "unknown"
+        }
+        Some(Verdict::Run { id: key, program, arguments }) => {
+            assert!(key.as_str() == id);
+            let expected = if name == "read" { "reader" } else { "editor" };
+            if program.as_str() != expected { return "wrong_program"; }
+            if arguments.as_str() != payload { return "wrong_arguments"; }
+            "run"
+        }
+    }
+}
+
+#[unconfined]
+fn main() {
+    let mut line = String::new();
+    io::stdin().read_line(&mut line).unwrap();
+    assert!(line.len() <= 4096);
+    let mut fields = line.split_whitespace();
+    let cap: usize = fields.next().unwrap().parse().unwrap();
+    // First matching registration wins. No program is ever executed by this probe.
+    let tools = vec![Tool { name: String::from("read"), program: String::from("reader") },
+                     Tool { name: String::from("edit"), program: String::from("editor") },
+                     Tool { name: String::from("edit"), program: String::from("shadow") }];
+    let mut state = Loop::new(tools, cap);
+    for field in fields {
+        let (name, id) = field.split_once(':').unwrap();
+        let verdict = step(&mut state, name, id);
+        assert!(state.tools.len() == 3);
+        assert!(state.tools[0].name == "read" && state.tools[0].program == "reader");
+        assert!(state.tools[1].name == "edit" && state.tools[1].program == "editor");
+        assert!(state.tools[2].name == "edit" && state.tools[2].program == "shadow");
+        let mut pending = String::new();
+        for entry in state.pending.iter() {
+            pending.push(' ');
+            pending.push_str(entry.id.as_str());
+        }
+        println!("{} {} {} {}{}", state.budget, state.spent, verdict, state.pending.len(), pending);
+    }
+}

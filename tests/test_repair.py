@@ -152,11 +152,18 @@ class RepairTests(unittest.TestCase):
             self.repair(session)
         self.assertIn("verification budget", session.status())
         self.assertEqual((session.attempts, session.requests, session.checks), (5, 4, 2))
+        first = session.workspace.journal.requests[-1]["end"]["inference"]
+        self.assertEqual(first["stop"], "verification_budget")
+        self.assertEqual([(r["phase"], r["requests"]) for r in first["phases"]],
+                         [("initial", 2), ("after_edit", 1), ("repair", 1)])
         self.assertIn("read with path only", session.provider.call_args.args[0][0]["content"])
         retry = self.session(READ, FIX, TEST, ANSWER, budget=7, reserve_verification=True)
         with patch.object(runner, "sandbox", side_effect=[failed("upper"), failed("lower"), PASS]):
             command(retry, RETRY)
         self.assertEqual((retry.attempts, retry.requests, retry.edits, retry.checks), (6, 4, 2, 3))
+        resumed = self.session().workspace.journal.requests[-1]["end"]["inference"]
+        self.assertEqual([(r["phase"], r["outcome"], r["requests"]) for r in resumed["phases"]],
+                         [("repair", "tools", 3), ("after_test", "answer", 1)])
         self.assertIn("CandidateReady", retry.status())
         self.assertEqual(self.file.read_text(), SOURCE)
 

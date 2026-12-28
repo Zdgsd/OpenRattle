@@ -187,7 +187,14 @@ class AttemptTests(unittest.TestCase):
                 signal.raise_signal(signal.SIGALRM)
             return next(replies) | {"usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8}}
 
-        with patch.object(bench, "probe") as grade:
+        sessions = []
+
+        class RecordedSession(bench.Session):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                sessions.append(self)
+
+        with patch.object(bench, "probe") as grade, patch.object(bench, "Session", RecordedSession):
             row = bench.attempt(task, "stock", 1, stop)
             grade.assert_not_called()
         self.assertEqual((row["outcome"], row["candidate"], row["edits"]), ("timeout", task.fixed, 1))
@@ -195,6 +202,13 @@ class AttemptTests(unittest.TestCase):
         self.assertIsNone(row["tokens"])
         self.assertFalse(row["passed"])
         self.assertEqual(signal.getsignal(signal.SIGALRM), previous)
+        session, = sessions
+        journal = session.workspace.journal
+        end = journal.requests[-1]["end"]
+        self.assertIsNone(end["tokens"])
+        self.assertEqual(end["inference"]["stop"], "timeout")
+        self.assertEqual(end["inference"]["phases"][-1]["outcome"], "timeout")
+        journal.check()
 
     def test_paired_requests_only_vary_guidance_without_repeating_it(self):
         task = bench.TASKS[0]

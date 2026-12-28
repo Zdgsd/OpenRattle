@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .policy import ROOT, Policy, model_checker
 from .provider import Astra, Provider, descriptions
-from .runner import test_tools_installed
+from .runner import TOOLS_REQUIRED, test_tools_installed
 from .session import Session, count
 from .skills import BUILTINS
 from .state import SKILL, project, valid_text
@@ -18,7 +18,7 @@ HELP = """Enter a coding request, or use a local command:
   /journal    Last request    /recover  Inspect an interrupted operation
   /python-change TASK         Require a reviewed Python edit and current unittest results
   /stage-python TASK          Review and test Python changes in a private candidate
-  /map [NAME]                 Python import map or scopes referencing a name
+  /map [NAME]                 Python imports, definitions, aliases and referencing scopes
   /plan [FILE.py ...]         Select or refresh a local staged edit checklist
   /stage-plan TASK            Stage Python edits limited to the selected files
   /repair-python TASK         Reproduce one failure, stage a fix and allow two repairs
@@ -114,10 +114,13 @@ def command(session, line, screen=None):
 
         session.clear()
         session.decision = None
-        session.accepted = None
+        session.accepted = session.failed_review = None
         session.last = "Blocked · review did not complete. Inspect /journal."
         if cmd == "/review-python":
-            session.last, session.accepted = review(w, Path(arg))
+            path = Path(arg)
+            session.last, session.accepted = review(w, path)
+            if session.accepted is None:
+                session.failed_review = (path, w.journal.requests[-1]["calls"][0]["target"])
         else:
             session.last = rollback(w)
         tell(session.status())
@@ -125,7 +128,7 @@ def command(session, line, screen=None):
         schemas = descriptions(session.read_pages, session.repo_search)
         tools = {name: text for name, (text, _) in schemas.items()}
         if not test_tools_installed():
-            tools["test"] = "unavailable · Bubblewrap and util-linux required."
+            tools["test"] = f"unavailable · {TOOLS_REQUIRED}"
         tell("\n".join(f"{name} · {text}" for name, text in tools.items()))
     elif cmd == "/check":
         policy.check(state.early)

@@ -16,7 +16,7 @@ from native.Bool use eqb-eq-true_iff, eqb-eq-false_iff
 
 -- Structural equality over the model world: there is no `compare` on a list of
 -- bytes, so equality is ordinary structural recursion over `eqb`.
-pub same : List ℕ → List ℕ → Bool
+unfoldable pub same : List ℕ → List ℕ → Bool
 same [] [] = true
 same (_ ∷ _) [] = false
 same [] (_ ∷ _) = false
@@ -30,8 +30,8 @@ same-refl [] = refl
 same-refl (x ∷ xs) = ap (λ b. cond b (same xs xs) false) ((eqb-eq-true_iff x x).1 refl) ∙ ap (λ b. cond true b false) (same-refl xs)
 
 -- A tool call is dispatched iff its name appears in the dispatch table.
--- This is the loop's first invariant: every call the model makes reaches a tool.
-pub dispatched : List (List ℕ) → List ℕ → Bool
+-- This predicate checks the registry alone. Turn admission also checks the ID.
+unfoldable pub dispatched : List (List ℕ) → List ℕ → Bool
 dispatched (tool ∷ tools) name = cond (same tool name) true (dispatched tools name)
 dispatched [] _ = false
 
@@ -53,12 +53,9 @@ text_of [] = []
 text_of (Text s ∷ rest) = s ++ text_of rest
 text_of (_ ∷ rest) = text_of rest
 
--- The loop's completion step over a list of pending ids: completing an id
--- removes the FIRST pending entry with that id, so a result cannot satisfy
--- the wrong call and a call cannot complete twice. `remove_first` is the
--- library's own removal shape (Vec::remove in alloc, over a list here); the
--- twin states what the .rt's `complete` encodes — the id is found in the
--- pending list, or the completion is refused.
+-- Completion removes the first matching entry, preserving the other ids in order.
+-- With unique pending ids, a repeat fails until a fresh reservation of that id.
+-- The list does not distinguish a late result after reuse.
 abbrev pub remove_first : List ℕ → List (List ℕ) → List (List ℕ)
 remove_first id [] = []
 remove_first id (head ∷ rest) =

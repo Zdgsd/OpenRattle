@@ -1,9 +1,10 @@
-"""One opt-in test recipe. No shell, user-supplied argv or unsandboxed fallback."""
+"""Fixed Python discovery and private checks. No shell, user argv or host fallback."""
 import hashlib
 import os
 import re
 import selectors
 import signal
+import stat
 import subprocess
 import tempfile
 import time
@@ -18,6 +19,9 @@ from .workspace import Declined, Refused
 BWRAP = Path("/usr/bin/bwrap")
 if not BWRAP.exists():
     BWRAP = Path(__file__).resolve().parents[1] / "runtime/bwrap"
+PRLIMIT = Path("/usr/bin/prlimit")
+MAX_EXECUTABLE = 64 * 1024 * 1024
+TOOLS_REQUIRED = "Check Bubblewrap, prlimit (util-linux) and Python 3. All must be readable and executable."
 LIMIT = 16384
 SECONDS = 15
 RECIPE = ("/usr/bin/python3", "-I", "-B", "-S", "-m", "unittest", "discover", "-s", ".")
@@ -40,6 +44,7 @@ print(repr(results))
 @dataclass(frozen=True)
 class TestReceipt:
     snapshot: str
+    recipe: str
     code: int
     tests: int | None
 
@@ -98,7 +103,7 @@ def sandbox_argv(folder, *, probe=False):
             "--ro-bind", "/usr/lib64", "/usr/lib64", "--symlink", "usr/lib", "/lib",
             "--symlink", "usr/lib64", "/lib64", "--ro-bind", "/dev/null", "/dev/null",
             "--ro-bind", folder, "/work", "--chdir", "/work", "--remount-ro", "/",
-            "--cap-drop", "ALL", "--", "/usr/bin/prlimit", "--cpu=8", "--as=536870912",
+            "--cap-drop", "ALL", "--", str(PRLIMIT), "--cpu=8", "--as=536870912",
             "--fsize=1048576", "--nofile=64", "--nproc=16", "--core=0", "--", *(PROBE if probe else RECIPE)]
 
 
@@ -133,12 +138,49 @@ def sandbox(folder, *, probe=False):
                 proc.wait()
 
 
+def _executable_id(path, info):
+    # Follow the system python3 link, but never wait for a FIFO or read a device.
+    if (not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_EXECUTABLE
+            or not info.st_mode & 0o444 or not os.access(path, os.R_OK | os.X_OK)):
+        return None
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        if not os.path.samestat(info, os.fstat(fd)):
+            return None
+        checksum = hashlib.sha256()
+        remaining = info.st_size
+        while remaining:
+            chunk = stream.read(min(remaining, 256 * 1024))
+            if not chunk:
+                return None
+            checksum.update(chunk)
+            remaining -= len(chunk)
+    return checksum.hexdigest()
+
+
+def recipe_id(*, probe=False) -> str | None:
+    """None means unavailable: it cannot authorize a launch or identify a receipt."""
+    argv = sandbox_argv("<snapshot>", probe=probe)
+    paths = (BWRAP, PRLIMIT, Path((PROBE if probe else RECIPE)[0]))
+    if not all(path.is_absolute() for path in paths):
+        return None
+    try:
+        inputs = [(path, path.stat()) for path in paths]
+        tools = [_executable_id(path, info) for path, info in inputs]
+        if None in tools:
+            return None
+        # Recheck the whole set after hashing. The OS still resolves paths at launch.
+        for path, info in inputs:
+            current = path.stat()
+            if not os.path.samestat(info, current) or info.st_ctime_ns != current.st_ctime_ns:
+                return None
+    except (OSError, ValueError):
+        return None
+    return digest(["probe" if probe else "unittest", argv, SECONDS, LIMIT, tools])
+
+
 def test_tools_installed():
-    return BWRAP.is_file() and Path("/usr/bin/prlimit").is_file()
-
-
-def recipe_id(*, probe=False):
-    return digest([sandbox_argv("<snapshot>", probe=probe), SECONDS, LIMIT])
+    return recipe_id() is not None
 
 
 def copy_sources(files, folder):
@@ -149,18 +191,15 @@ def copy_sources(files, folder):
 
 
 def run_tests(workspace):
-    if not test_tools_installed():
-        raise Refused("Tests unavailable: install Bubblewrap and util-linux. No host execution fallback.")
+    recipe = recipe_id()
+    if recipe is None:
+        raise Refused(f"Tests unavailable. {TOOLS_REQUIRED} No host fallback.")
     files = sources(workspace)
     snapshot = snapshot_id(files)
     journal = workspace.journal
-
-    def target():
-        # Bind the complete isolation recipe, normalizing only the private copy's location.
-        return {"snapshot": snapshot, "recipe": recipe_id()}
-
-    with journal.operation("test", target()) as ticket:
-        workspace.tell(f"Test /work · {len(files)} Python files · snapshot {snapshot[:16]}\n"
+    reviewed = {"snapshot": snapshot, "recipe": recipe}
+    with journal.operation("test", reviewed) as ticket:
+        workspace.tell(f"Test /work · {len(files)} Python files · snapshot {snapshot[:16]}\nLocal recipe · {recipe}\n"
                        f"{' '.join(RECIPE)}\nRead-only copy, isolated network. Output goes to the model.")
         if not journal.approve(ticket, "Run this project's Python code in Bubblewrap?"):
             raise Declined("Test declined. Request stopped.")
@@ -168,13 +207,16 @@ def run_tests(workspace):
             raise Refused("Snapshot changed. Request fresh test approval.")
         with tempfile.TemporaryDirectory() as tmp:
             copy_sources(files, tmp)
-            journal.start(ticket, target())
+            journal.start(ticket, {"snapshot": snapshot, "recipe": recipe_id()})
             try:
+                if recipe_id() != recipe:
+                    raise Refused("Test recipe changed before launch. Request fresh test approval.")
+                journal.require_live(ticket)
                 code, output = sandbox(tmp)
             except (Refused, OSError, KeyboardInterrupt):
                 journal.result(ticket, {"outcome": "no-report"})
                 raise
-            receipt = TestReceipt(snapshot, code, clean_count(output))
+            receipt = TestReceipt(snapshot, recipe, code, clean_count(output))
             journal.result(ticket, {"code": code, "tests": receipt.tests})
     workspace.tell(f"Test process exited {code}.\n{output}")
     return receipt, f"Test process exit {code}. Inspect output for discovery and failures:\n{output}"
