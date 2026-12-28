@@ -19,15 +19,25 @@ All notable changes to OpenRattle are documented here. The format follows [Keep 
 - Optional line ranges, filename globs, Python name search and [verification budget reservation](docs/WORKSPACE.md#reserving-time-to-verify).
 - Workspace `/map`, `/plan` and `/stage-plan` commands for bounded Python inspection and staged edit scope.
 - Opt-in `--compact-context` and `--parallel-reads`, with [Qwen4 35B measurements](benchmark/README.md#m42-and-m43-context) for context and [offline fixtures](benchmark/README.md#m5-bounded-histories) for concurrency. Rebuild the native gate with the CLI.
+- [Per-phase usage and stop reasons](docs/WORKSPACE.md#reading-model-usage), including incomplete counts and interrupted requests, with local journal replay.
+- [Tool-loop contracts and checked results](docs/TOOL-LOOP-TRANSITIONS.md#history-preservation) for ordered reservations, completion, spending and the next verdict given a matching batch of normal returns. The driver and external effects remain outside this proof.
+- [Coding efficiency plan](plans/coding-efficiency.md), [experiment register](benchmark/REGISTER.md) and offline controls for comparing context reduction and prompts to finish. Live calibration remains blocked.
 
 ### Changed
 
 - The Linux preview instructions pin `01ea63a`, which includes the [M0–M5 workspace changes](docs/DEVELOPMENT-PLAN.md#milestones). The [production release gate](docs/DEVELOPMENT-PLAN.md#production-release-gate) remains open.
 - Plain and one-shot workspace approvals now require exactly `yes`, matching the full-screen prompt. Surrounding spaces decline the request.
 - The full-screen partial restore review displays the proposed replacement and requires reaching the last page before approval.
+- Python verification now checks the reviewed executables and invalidates stale results before grading, retry or promotion. Older checkpoints without executable digests need fresh verification.
+- `/map` includes unambiguous absolute and package-relative Python import aliases and their referencing scopes.
 - Renamed rattle-agent to OpenRattle, including the repository, module, package and OPENRATTLE environment-variable prefix.
 - Clarified that OpenRattle is an independent coding-agent experiment, distinct from the Open Rattle community language fork and unrelated to OpenCode's maintainers.
 - Corrected the documented implementation status: the REPL and session loop run, while the package and REPL binary remain unproved.
 - Distinguished checker-admitted AnTT declarations from implementation-level proof claims.
 - Documented the current shell execution boundary and missing sandbox/approval controls.
 - Replaced the stale port-plan wording with the current architecture, staged roadmap and verification rules.
+
+### Fixed
+
+- Malformed gate commands now stop with exit 1. An invalid batch limit leaves the preceding batch untouched. The workspace rejects incomplete replies, including a valid prefix from a failed worker.
+- Interrupted parallel reads clear stale edit context. A late result cannot satisfy a different read in the local collector solely because the provider reused a call ID.

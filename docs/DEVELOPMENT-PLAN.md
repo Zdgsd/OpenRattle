@@ -143,7 +143,7 @@ Build on the existing [workspace agent](WORKSPACE.md), [`Loop::attempt`](../src/
 
 ## M6–M10 delivery plan
 
-**Open as of December 27, 2026.** Develop M6 and M7 together. Each new effect waits for its own policy, refusal cases and recovery checks. Start measuring cost and quality immediately. Keep one writer, bounded independent reads and fresh human review of promotion. Leave compaction, verification reservation and parallel reads opt-in.
+**Open as of December 28, 2026.** Develop M6 and M7 together. Each new effect waits for its own policy, refusal cases and recovery checks. Start measuring cost and quality immediately. Keep one writer, bounded independent reads and fresh human review of promotion. Leave compaction, verification reservation and parallel reads opt-in.
 
 ### M6 — Complete the coding workflow
 
@@ -158,7 +158,7 @@ The [Python map](WORKSPACE.md#map-and-plan-python-changes) lists top-level defin
 
 For each row extend the [transition evidence](TOOL-LOOP-TRANSITIONS.md) with the implementation, contract, corresponding model property, counterexample on a weakened rule and remaining assumptions. Specify the mapping between model states and implementation states, then check preservation by each transition and across a batch. Track correspondence separately from differential tests.
 
-The [admission and completion proofs](TOOL-LOOP-TRANSITIONS.md#admission-and-dispatch) connect the normal-return contracts to registration, exact payloads, ordered append, refusal and first-match removal. [Induction over finite histories](TOOL-LOOP-TRANSITIONS.md#history-preservation) establishes unique nonempty pending IDs, unchanged registry and cap, and spend within cap. [Batch closure](TOOL-LOOP-TRANSITIONS.md#batch-closure) joins a fresh sequence of attempts to the library loop's generated exit evidence. Driver correspondence and identity across clients remain open. Local runtime tests exercise reset, EOF and a stale parallel read after provider ID reuse.
+The [admission and completion proofs](TOOL-LOOP-TRANSITIONS.md#admission-and-dispatch) connect the normal-return contracts to registration, exact payloads, ordered append, refusal and first-match removal. [Induction over finite histories](TOOL-LOOP-TRANSITIONS.md#history-preservation) establishes unique nonempty pending IDs, unchanged registry and cap, and spend within cap. A batch prefix determines the [next verdict label](TOOL-LOOP-TRANSITIONS.md#batch-reply) given the next proposal and its generated normal-return contract. [Batch closure](TOOL-LOOP-TRANSITIONS.md#batch-closure) joins a fresh sequence of attempts to the library loop's generated exit evidence. Local runtime tests exercise command-to-attempt matching, invalid input, reset, EOF and a stale parallel read after provider ID reuse. Driver correspondence and identity across clients remain open.
 
 | Obligation | Required behavior and negative case |
 |---|---|
@@ -178,6 +178,8 @@ The [admission and completion proofs](TOOL-LOOP-TRANSITIONS.md#admission-and-dis
 - [ ] **Exit:** replay the same approval, denial, partial response, cancellation, restart and recovery scenarios through every supported client. Publish unsupported combinations and missing integrations per workflow.
 
 ### M9 — Measure efficiency and reliability
+
+See the [coding efficiency plan](../plans/coding-efficiency.md) for the forecast assumptions and implementation order. The [experiment register](../benchmark/REGISTER.md) tracks offline evidence and the prerequisites for each proposed comparison. Live M9 still requires a separate preregistration.
 
 **Primary metric:** `1,000,000 × independently accepted changes / total inference tokens`. Count all attempts, failures, retries, summaries, reviews, repairs and children, including the final answer. Count cached input once. Report fresh input, cache, output, reasoning where known, actual cost, energy when measured, p50/p95 latency, human effort and first-attempt and three-run success separately. Missing usage blocks a full savings claim. Tokens per acceptance are undefined at zero acceptances. Grade the submitted diff independently on a clean tree; human approval remains separate.
 
